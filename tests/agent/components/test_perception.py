@@ -1232,3 +1232,67 @@ class TestRadiusConsistency:
         expected[4, 6] = 1.0
         expected[6, 0] = 0.2
         assert torch.allclose(tensor[Channel.RESOURCES], expected)
+
+    def test_spatial_cache_does_not_hide_agents_when_radii_collide(self):
+        """A resources-only world-layer query at R+1 must not hide agents from get_perception."""
+        resource = Mock(position=(51.0, 50.0), amount=5.0)
+        other_agent = Mock(position=(50.0, 52.0), agent_id="other_agent")
+
+        component = self._attached_component(perception_radius=5, observation_radius=4)
+
+        def get_nearby(pos, radius, index_names):
+            result = {}
+            if "resources" in index_names:
+                result["resources"] = [resource]
+            if "agents" in index_names:
+                result["agents"] = [other_agent]
+            return result
+
+        component.services.spatial_service.get_nearby.side_effect = get_nearby
+
+        # Populates cache for radius R+1 == 5 with only "resources"
+        component._create_world_layers()
+
+        # get_perception queries radius 5 for ["resources", "agents"]
+        perception = component.get_perception()
+
+        # Agent at (50, 50), radius 5 -> center at (5, 5)
+        assert perception.grid[5, 6] == 1  # resource at (51, 50)
+        assert perception.grid[7, 5] == 2  # other_agent at (50, 52)
+        assert component.services.spatial_service.get_nearby.call_args_list == [
+            (((50.0, 50.0), 5, ["resources"]),),
+            (((50.0, 50.0), 5, ["agents"]),),
+        ]
+
+    def test_observation_fallback_keeps_nearby_agents_when_radii_collide(self):
+        """Fallback get_perception after failed perceive_world still includes nearby agents."""
+        other_agent = Mock(position=(52.0, 50.0), agent_id="other_agent")
+        component = self._attached_component(perception_radius=5, observation_radius=4)
+        component.services.spatial_service.get_nearby.side_effect = lambda pos, radius, index_names: {
+            name: ([other_agent] if name == "agents" else []) for name in index_names
+        }
+        component.agent_observation.perceive_world = Mock(side_effect=RuntimeError("boom"))
+
+        tensor = component.get_observation_tensor()
+
+        assert tensor.shape == (1, 11, 11)
+        assert tensor[0, 5, 7] == 2.0
+
+    def test_spatial_cache_clears_stale_indices_when_radius_changes(self):
+        """Changing radius clears previously cached indices so stale results are not reused."""
+        old_agent = Mock(position=(51.0, 50.0), agent_id="old_agent")
+        new_agent = Mock(position=(49.0, 50.0), agent_id="new_agent")
+        component = self._attached_component(perception_radius=5, observation_radius=4)
+
+        def get_nearby(pos, radius, index_names):
+            agents = [old_agent] if radius == 5 else [new_agent]
+            return {name: (agents if name == "agents" else []) for name in index_names}
+
+        component.services.spatial_service.get_nearby.side_effect = get_nearby
+
+        # Populate both indices at radius 5
+        assert component._get_cached_spatial_query(5, ["resources", "agents"])["agents"] == [old_agent]
+        # Query only resources at radius 6 — must clear stale "agents" from radius 5
+        component._get_cached_spatial_query(6, ["resources"])
+        # Querying agents at radius 6 must fetch new_agent, not return stale old_agent
+        assert component._get_cached_spatial_query(6, ["agents"])["agents"] == [new_agent]

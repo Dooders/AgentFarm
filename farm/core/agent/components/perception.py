@@ -128,36 +128,45 @@ class PerceptionComponent(AgentComponent):
         current_position = self.core.position
         current_radius = radius
 
-        # Check if we can use cached results
-        cache_valid = (
+        position_and_radius_match = (
             self._spatial_cache["last_position"] == current_position
             and self._spatial_cache["last_radius"] == current_radius
         )
 
-        if cache_valid:
-            # Return cached results for requested index names
-            result = {}
-            for name in index_names:
-                if name in self._spatial_cache:
-                    result[name] = self._spatial_cache[name] or []
-                else:
-                    result[name] = []
-            return result
+        if position_and_radius_match:
+            missing_names = [name for name in index_names if self._spatial_cache.get(name) is None]
+            if not missing_names:
+                return {name: self._spatial_cache[name] for name in index_names}
+            query_names = missing_names
+        else:
+            query_names = index_names
 
         # Perform new spatial query
         try:
-            nearby = self.spatial_service.get_nearby(current_position, current_radius, index_names)
+            nearby = self.spatial_service.get_nearby(current_position, current_radius, query_names)
 
-            # Update cache
-            self._spatial_cache["last_position"] = current_position
-            self._spatial_cache["last_radius"] = current_radius
-            for name in index_names:
-                self._spatial_cache[name] = nearby.get(name, [])
+            # Update cache; clear stale entries when position or radius changes
+            if not position_and_radius_match:
+                self._spatial_cache = {
+                    "resources": None,
+                    "agents": None,
+                    "last_position": current_position,
+                    "last_radius": current_radius,
+                }
+            for name in query_names:
+                self._spatial_cache[name] = nearby.get(name) or []
 
-            return nearby
+            return {name: self._spatial_cache[name] for name in index_names}
         except Exception as e:
             logger.warning(f"Failed to query nearby entities: {e}")
-            return {name: [] for name in index_names}
+            return {
+                name: (
+                    self._spatial_cache[name]
+                    if position_and_radius_match and self._spatial_cache.get(name) is not None
+                    else []
+                )
+                for name in index_names
+            }
 
     def get_perception(self) -> PerceptionData:
         """
