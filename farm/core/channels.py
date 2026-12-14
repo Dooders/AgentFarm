@@ -819,6 +819,65 @@ class EnemiesHPHandler(ChannelHandler):
         self._safe_store_sparse_points(observation, channel_idx, points, accumulate=False)
 
 
+def _localize_world_layer(
+    layer: Any,
+    layer_name: str,
+    config: ObservationConfig,
+    agent_world_pos: tuple[int, int],
+    agent_orientation: float = 0.0,
+    world_shape: tuple[int, int] | None = None,
+) -> torch.Tensor:
+    """
+    Return a dense world layer as the agent's egocentric ``(2R+1, 2R+1)`` window.
+
+    ``layer`` is either that window already, or a full world grid that is cropped
+    around ``agent_world_pos``. The two cases are told apart by shape alone, so a
+    window built for a different radius would be cropped as if it were the world and
+    yield a blank or misplaced channel. Callers that know the world size pass
+    ``world_shape`` so that such a layer is rejected instead.
+
+    Args:
+        layer: Tensor or array-like, either ``(2R+1, 2R+1)`` or ``(H, W)``
+        layer_name: Key of the layer in ``world_layers`` (used in the error message)
+        config: Observation configuration (window radius, device, dtype)
+        agent_world_pos: Agent's world position (y, x)
+        agent_orientation: Agent's facing orientation in degrees
+        world_shape: World grid size ``(H, W)``, or None when the caller does not state it
+
+    Returns:
+        The local window, rotated to the agent's orientation
+
+    Raises:
+        ValueError: If ``world_shape`` is given and ``layer`` matches neither the local
+            window nor ``world_shape``
+    """
+    # farm.core.observations imports this module, so its helpers are imported lazily.
+    from farm.core.observations import crop_local, crop_local_rotated, rotate_local_grid
+
+    if isinstance(layer, torch.Tensor):
+        if layer.device != config.device or layer.dtype != config.torch_dtype:
+            layer = layer.to(device=config.device, dtype=config.torch_dtype)
+    else:
+        layer = torch.as_tensor(layer, device=config.device, dtype=config.torch_dtype)
+
+    layer_shape = tuple(layer.shape[-2:])
+    local_shape = config.get_local_observation_size()
+    angle = float(agent_orientation) % 360.0
+
+    if layer_shape == local_shape:
+        return rotate_local_grid(layer, angle, pad_val=0.0) if angle != 0.0 else layer
+
+    if world_shape is not None and layer_shape != tuple(world_shape):
+        raise ValueError(
+            f"World layer '{layer_name}' has shape {layer_shape}, which is neither the local "
+            f"observation window {local_shape} (R={config.R}) nor the world grid {tuple(world_shape)}"
+        )
+
+    if angle != 0.0:
+        return crop_local_rotated(layer, agent_world_pos, config.R, orientation=angle, pad_val=0.0)
+    return crop_local(layer, agent_world_pos, config.R, pad_val=0.0)
+
+
 class WorldLayerHandler(ChannelHandler):
     """
     Base handler for world layer data (resources, obstacles, terrain cost).
@@ -867,37 +926,14 @@ class WorldLayerHandler(ChannelHandler):
         if self.layer_key not in world_layers:
             return
 
-        from farm.core.observations import (  # Import here to avoid circular import
-            crop_local,
-            crop_local_rotated,
-            rotate_local_grid,
+        final_layer = _localize_world_layer(
+            world_layers[self.layer_key],
+            self.layer_key,
+            config,
+            agent_world_pos,
+            agent_orientation=kwargs.get("agent_orientation", 0.0),
+            world_shape=kwargs.get("world_shape"),
         )
-
-        # Accept either a full world grid (H, W) or a pre-cropped local grid (S, S)
-        layer = world_layers[self.layer_key]
-
-        # Convert numpy arrays to torch on the configured device/dtype
-        # Optimize: check if already torch tensor with correct device/dtype
-        if isinstance(layer, torch.Tensor):
-            if layer.device != config.device or layer.dtype != config.torch_dtype:
-                layer = layer.to(device=config.device, dtype=config.torch_dtype)
-        else:
-            layer = torch.as_tensor(layer, device=config.device, dtype=config.torch_dtype)
-
-        # If already local sized (2R+1, 2R+1), use directly; otherwise crop from world
-        R = config.R
-        expected_size = config.get_local_observation_size()
-        angle = float(kwargs.get("agent_orientation", 0.0)) % 360.0
-        if tuple(layer.shape[-2:]) == expected_size:
-            if angle != 0.0:
-                final_layer = rotate_local_grid(layer, angle, pad_val=0.0)
-            else:
-                final_layer = layer
-        else:
-            if angle != 0.0:
-                final_layer = crop_local_rotated(layer, agent_world_pos, R, orientation=angle, pad_val=0.0)
-            else:
-                final_layer = crop_local(layer, agent_world_pos, R, pad_val=0.0)
 
         # Use sparse storage utility method for consistent handling
         self._safe_store_sparse_grid(observation, channel_idx, final_layer)
@@ -1101,38 +1137,14 @@ class TransientEventHandler(ChannelHandler):
             # Dense path: identical to WorldLayerHandler.process. The world
             # grid was already decayed at world level, so AgentObservation
             # marks this channel ``world_driven`` and skips per-agent decay.
-            from farm.core.observations import (  # local import to avoid cycles
-                crop_local,
-                crop_local_rotated,
-                rotate_local_grid,
+            final_layer = _localize_world_layer(
+                world_layers[self.name],
+                self.name,
+                config,
+                agent_world_pos,
+                agent_orientation=kwargs.get("agent_orientation", 0.0),
+                world_shape=kwargs.get("world_shape"),
             )
-
-            layer = world_layers[self.name]
-            if isinstance(layer, torch.Tensor):
-                if layer.device != config.device or layer.dtype != config.torch_dtype:
-                    layer = layer.to(device=config.device, dtype=config.torch_dtype)
-            else:
-                layer = torch.as_tensor(
-                    layer, device=config.device, dtype=config.torch_dtype
-                )
-
-            R = config.R
-            expected_size = config.get_local_observation_size()
-            angle = float(kwargs.get("agent_orientation", 0.0)) % 360.0
-            if tuple(layer.shape[-2:]) == expected_size:
-                final_layer = (
-                    rotate_local_grid(layer, angle, pad_val=0.0)
-                    if angle != 0.0
-                    else layer
-                )
-            else:
-                if angle != 0.0:
-                    final_layer = crop_local_rotated(
-                        layer, agent_world_pos, R, orientation=angle, pad_val=0.0
-                    )
-                else:
-                    final_layer = crop_local(layer, agent_world_pos, R, pad_val=0.0)
-
             self._safe_store_sparse_grid(observation, channel_idx, final_layer)
             return
 

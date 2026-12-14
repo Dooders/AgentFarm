@@ -2242,6 +2242,7 @@ class Environment(AECEnv):
             spatial_index=self.spatial_index,
             agent_object=agent,
             agent_orientation=getattr(agent, "orientation", 0.0),
+            world_shape=(height, width),
         )
 
         tensor = obs.tensor().cpu().numpy()

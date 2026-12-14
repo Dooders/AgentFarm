@@ -1581,6 +1581,7 @@ class AgentObservation:
         spatial_index: Optional["SpatialIndex"] = None,
         agent_object: Optional[object] = None,
         agent_orientation: float = 0.0,
+        world_shape: tuple[int, int] | None = None,  # (H, W) of the world grid
         **kwargs,  # Additional data for custom channels
     ):
         """
@@ -1617,7 +1618,15 @@ class AgentObservation:
             agent_object: Optional agent instance for spatial index queries. Used to determine
                          ally/enemy relationships based on agent types.
             agent_orientation: Agent's facing orientation in degrees (clockwise). 0=north/up.
+            world_shape: World grid size as (H, W). When given, every dense world layer must
+                        be either a pre-cropped (2R+1, 2R+1) window or exactly this shape;
+                        any other shape raises ``ValueError`` instead of being cropped as
+                        if it were the world.
             **kwargs: Additional keyword arguments passed to custom channel handlers.
+
+        Raises:
+            ValueError: If ``world_shape`` is given and a dense world layer matches neither
+                       the local window nor ``world_shape``.
         """
         # Identify channels that will be replaced wholesale by an
         # externally-supplied dense world layer this tick. They must be
@@ -1660,6 +1669,7 @@ class AgentObservation:
             "spatial_index": spatial_index,
             "agent_object": agent_object,
             "agent_orientation": float(agent_orientation or 0.0),
+            "world_shape": world_shape,
             **kwargs,  # Include any additional custom channel data
         }
 

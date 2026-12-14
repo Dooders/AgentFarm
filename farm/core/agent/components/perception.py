@@ -454,6 +454,7 @@ class PerceptionComponent(AgentComponent):
                     spatial_index=env.spatial_index if hasattr(env, "spatial_index") else None,
                     agent_object=self.core,
                     agent_orientation=getattr(self.core, "orientation", 0.0),
+                    world_shape=(height, width),
                 )
 
                 # Get the observation tensor - it should already be on the correct device
