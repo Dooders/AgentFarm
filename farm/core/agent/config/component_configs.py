@@ -10,6 +10,7 @@ from dataclasses import dataclass, field
 from typing import Optional
 
 from farm.core.decision.config import DecisionConfig
+from farm.core.observations import resolve_observation_config
 
 
 @dataclass(frozen=True)
@@ -65,7 +66,12 @@ class PerceptionConfig:
     """Configuration for agent perception and observation."""
     
     perception_radius: int = 5
-    """Radius for perception grid."""
+    """Radius for perception queries and the fallback perception grid.
+
+    ``AgentComponentConfig.from_simulation_config`` sets this to the observation window
+    radius (``ObservationConfig.R``). World layers for the observation system are always
+    built at the window radius, whatever this value is.
+    """
     
     position_discretization_method: str = "floor"
     """How to discretize positions: 'floor', 'ceil', or 'round'."""
@@ -362,6 +368,11 @@ class AgentComponentConfig:
                 starting_health=starting_health,
                 base_attack_strength=base_attack_strength,
                 base_defense_strength=base_defense_strength,
+            ),
+            # The observation window is the single source of truth for how far an agent
+            # perceives, so every perception query covers the same area the agent observes.
+            perception=PerceptionConfig(
+                perception_radius=resolve_observation_config(sim_config).R,
             ),
             reproduction=ReproductionConfig(
                 offspring_cost=offspring_cost,

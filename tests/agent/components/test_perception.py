@@ -15,6 +15,7 @@ from unittest.mock import Mock, patch
 from farm.core.agent.components.perception import PerceptionComponent
 from farm.core.agent.config.component_configs import PerceptionConfig
 from farm.core.agent.services import AgentServices
+from farm.core.channels import NUM_CHANNELS, Channel
 from farm.core.perception import PerceptionContent, PerceptionData
 from farm.core.observations import ObservationConfig
 
@@ -1125,7 +1126,7 @@ class TestErrorHandlingAndLogging:
 
 
 class TestRadiusConsistency:
-    """Test that perception uses consistent radius from PerceptionConfig."""
+    """Test which radius each perception output uses."""
 
     def test_perception_config_radius_consistency(self):
         """Test that PerceptionConfig radius is used consistently across systems."""
@@ -1159,22 +1160,19 @@ class TestRadiusConsistency:
         for layer_name, layer_tensor in world_layers.items():
             assert layer_tensor.shape == (expected_size, expected_size), f"Layer {layer_name} has wrong size"
 
-    def test_radius_independence_from_environment(self):
-        """Test that perception radius is independent of environment observation config."""
+    @staticmethod
+    def _attached_component(perception_radius, observation_radius, resources=()):
+        """Attach a component to a mock environment whose observation window differs."""
         services = Mock(spec=AgentServices)
         services.spatial_service = Mock()
-        services.spatial_service.get_nearby.return_value = {"resources": [], "agents": []}
+        services.spatial_service.get_nearby.return_value = {"resources": list(resources), "agents": []}
         services.validation_service = Mock()
         services.validation_service.is_valid_position.return_value = True
 
-        # PerceptionConfig with radius 5
-        perception_radius = 5
-        config = PerceptionConfig(perception_radius=perception_radius)
-        component = PerceptionComponent(services, config)
+        component = PerceptionComponent(services, PerceptionConfig(perception_radius=perception_radius))
 
-        # Environment with different observation radius
         env = Mock()
-        env.observation_config = ObservationConfig(R=10)  # Different radius!
+        env.observation_config = ObservationConfig(R=observation_radius)
         env.height = 100
         env.width = 100
         env.config = Mock()
@@ -1182,6 +1180,9 @@ class TestRadiusConsistency:
         env.config.environment.position_discretization_method = "floor"
         env.config.environment.use_bilinear_interpolation = True
         env.spatial_index = Mock()
+        env.spatial_index.get_nearby.return_value = {"resources": [], "agents": []}
+        env.resource_manager = Mock()
+        env.resource_manager.has_memmap = False
         env.max_resource = 10.0
 
         core = Mock()
@@ -1190,15 +1191,44 @@ class TestRadiusConsistency:
         core.device = torch.device('cpu')
         core.current_health = 80.0
         core.starting_health = 100.0
+        core.orientation = 0.0
         core.environment = env
         component.attach(core)
+        return component
 
-        # Test that perception still uses PerceptionConfig radius, not environment radius
+    def test_world_layers_follow_observation_window(self):
+        """World layers are sized to the observation window, not to perception_radius."""
+        component = self._attached_component(perception_radius=5, observation_radius=10)
+
+        assert component.observation_radius == 10
+
+        # The fallback perception grid keeps using PerceptionConfig radius
         perception = component.get_perception()
-        expected_size = 2 * perception_radius + 1  # Should be 11x11, not 21x21
-        assert perception.grid.shape == (expected_size, expected_size)
+        assert perception.grid.shape == (11, 11)
 
-        # Test that world layers use PerceptionConfig radius
+        # The layers consumed by the observation system match its 21x21 window
         world_layers = component._create_world_layers()
         for layer_name, layer_tensor in world_layers.items():
-            assert layer_tensor.shape == (expected_size, expected_size), f"Layer {layer_name} should use perception radius, not environment radius"
+            assert layer_tensor.shape == (21, 21), f"Layer {layer_name} does not match the observation window"
+
+    @pytest.mark.parametrize("perception_radius", [5, 6, 9])
+    def test_resources_channel_shows_nearby_resources(self, perception_radius):
+        """Nearby resources reach the RESOURCES channel whatever perception_radius is."""
+        observation_radius = 6
+        # (x, y) world positions around the agent at (50, 50)
+        resources = [
+            Mock(position=(52.0, 50.0), amount=5.0),
+            Mock(position=(50.0, 48.0), amount=10.0),
+            Mock(position=(44.0, 50.0), amount=2.0),
+        ]
+        component = self._attached_component(perception_radius, observation_radius, resources)
+
+        tensor = component.get_observation_tensor()
+
+        size = 2 * observation_radius + 1
+        assert tensor.shape == (NUM_CHANNELS, size, size)
+        expected = torch.zeros((size, size))
+        expected[6, 8] = 0.5
+        expected[4, 6] = 1.0
+        expected[6, 0] = 0.2
+        assert torch.allclose(tensor[Channel.RESOURCES], expected)

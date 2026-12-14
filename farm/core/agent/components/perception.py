@@ -82,6 +82,17 @@ class PerceptionComponent(AgentComponent):
             logger.warning("Environment has no observation_config - observation system not initialized")
             self.agent_observation = None
 
+    @property
+    def observation_radius(self) -> int:
+        """Radius of the egocentric window that world layers are built for.
+
+        The attached observation system defines the window; ``perception_radius`` only
+        applies when no observation system consumes the layers.
+        """
+        if self.agent_observation is not None:
+            return self.agent_observation.config.R
+        return self.config.perception_radius
+
     def on_step_start(self) -> None:
         """Called at start of step."""
         # Invalidate spatial cache at the start of each step to ensure fresh data
@@ -237,10 +248,13 @@ class PerceptionComponent(AgentComponent):
         Returns:
             Dictionary mapping layer names to tensors
         """
+        # The layers must match the observation window exactly: the channel handlers
+        # treat any other shape as a full world grid and crop it at world coordinates.
+        R = self.observation_radius
+        S = 2 * R + 1
+
         if not self.core or not hasattr(self.core, "environment") or not self.core.environment:
             # Return empty layers if no environment
-            R = self.config.perception_radius
-            S = 2 * R + 1
             empty_layer = torch.zeros((S, S), dtype=torch.float32, device=device)
             return {
                 "RESOURCES": empty_layer,
@@ -249,10 +263,6 @@ class PerceptionComponent(AgentComponent):
             }
 
         env = self.core.environment
-
-        # Use PerceptionConfig radius for consistency with perception component
-        R = self.config.perception_radius
-        S = 2 * R + 1
 
         # Get discretization method from config
         if env.config and getattr(env.config, "environment", None) is not None:

@@ -468,6 +468,17 @@ class ObservationConfig(BaseModel):
     model_config = {"arbitrary_types_allowed": True}
 
 
+def resolve_observation_config(config: Any | None) -> ObservationConfig:
+    """Return the observation settings that apply to a simulation config.
+
+    The environment's observation space and the agents' perception settings must be
+    derived from the same ``ObservationConfig``, including when the simulation config
+    leaves ``observation`` unset and the defaults apply.
+    """
+    observation = getattr(config, "observation", None)
+    return observation if observation is not None else ObservationConfig()
+
+
 def crop_local(
     grid: torch.Tensor,  # (H, W)
     center: Tuple[int, int],  # (y, x) in world coords

@@ -9,9 +9,10 @@ This module tests the core configuration dataclasses including:
 
 import unittest
 from types import SimpleNamespace
-from farm.config import RedisMemoryConfig, VisualizationConfig
+from farm.config import RedisMemoryConfig, SimulationConfig, VisualizationConfig
 from farm.config.config import DeviceConfig, PerformanceConfig
 from farm.core.agent.config.component_configs import AgentComponentConfig
+from farm.core.observations import ObservationConfig
 
 
 class TestVisualizationConfig(unittest.TestCase):
@@ -273,6 +274,20 @@ class TestAgentComponentConfig(unittest.TestCase):
         self.assertEqual(component_config.decision.tau, 0.02)
         self.assertEqual(component_config.reproduction.min_reproduction_resources, 12.0)
         self.assertEqual(component_config.reproduction.reproduction_chance, 0.75)
+
+    def test_from_simulation_config_derives_perception_radius_from_observation(self):
+        simulation_config = SimpleNamespace(observation=ObservationConfig(R=9))
+
+        component_config = AgentComponentConfig.from_simulation_config(simulation_config)
+
+        self.assertEqual(component_config.perception.perception_radius, 9)
+
+    def test_from_simulation_config_uses_default_observation_radius_when_unset(self):
+        """Without an observation section the environment falls back to ObservationConfig()."""
+        for simulation_config in (SimulationConfig(), SimpleNamespace()):
+            component_config = AgentComponentConfig.from_simulation_config(simulation_config)
+
+            self.assertEqual(component_config.perception.perception_radius, ObservationConfig().R)
 
 
 class TestPerformanceConfig(unittest.TestCase):
