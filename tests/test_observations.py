@@ -432,6 +432,37 @@ class TestAgentObservation:
         assert agent_obs.tensor()[Channel.RESOURCES, 3, 3] == 1.0
         assert agent_obs.tensor()[Channel.OBSTACLES, 4, 4] == 1.0
 
+    def test_perceive_world_accepts_world_grid_and_local_window_with_world_shape(self, agent_obs):
+        """Both layer forms are accepted when the world size is stated."""
+        world_grid = torch.zeros(10, 12)
+        world_grid[5, 6] = 1.0
+        local_window = torch.zeros(7, 7)
+        local_window[4, 4] = 1.0
+
+        agent_obs.perceive_world(
+            world_layers={"RESOURCES": world_grid, "OBSTACLES": local_window},
+            agent_world_pos=(5, 5),
+            self_hp01=0.8,
+            allies=[],
+            enemies=[],
+            world_shape=(10, 12),
+        )
+
+        assert agent_obs.tensor()[Channel.RESOURCES, 3, 4] == 1.0
+        assert agent_obs.tensor()[Channel.OBSTACLES, 4, 4] == 1.0
+
+    def test_perceive_world_rejects_window_built_for_another_radius(self, agent_obs):
+        """A 5x5 window is neither the 7x7 window nor the 10x10 world."""
+        with pytest.raises(ValueError, match=r"'RESOURCES' has shape \(5, 5\)"):
+            agent_obs.perceive_world(
+                world_layers={"RESOURCES": torch.ones(5, 5)},
+                agent_world_pos=(5, 5),
+                self_hp01=0.8,
+                allies=[],
+                enemies=[],
+                world_shape=(10, 10),
+            )
+
     def test_perceive_world_with_orientation_entities(self, agent_obs):
         """Entities rotate so facing direction is up."""
         world_layers = {"RESOURCES": torch.zeros(10, 10)}

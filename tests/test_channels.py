@@ -645,6 +645,57 @@ class TestWorldLayerHandler(unittest.TestCase):
         # Should not change observation
         self.assertTrue(torch.allclose(observation, torch.zeros(1, 11, 11)))
 
+    def test_process_stores_local_window_without_cropping(self):
+        """A layer that already has the window size is stored as-is."""
+        observation = torch.zeros(1, 11, 11)
+        window = torch.rand(11, 11)
+
+        self.handler.process(
+            observation,
+            0,
+            self.config_mock,
+            (50, 50),
+            world_layers={"TEST_LAYER": window},
+            world_shape=(100, 100),
+        )
+
+        self.assertTrue(torch.equal(observation[0], window))
+
+    def test_process_crops_world_grid_matching_world_shape(self):
+        """A full world grid is cropped around the agent's world position."""
+        observation = torch.zeros(1, 11, 11)
+        world = torch.zeros(20, 30)
+        world[7, 9] = 1.0
+
+        self.handler.process(
+            observation,
+            0,
+            self.config_mock,
+            (5, 8),
+            world_layers={"TEST_LAYER": world},
+            world_shape=(20, 30),
+        )
+
+        # World cell (7, 9) is 2 rows below and 1 column right of the agent at (5, 8).
+        self.assertEqual(observation[0, 7, 6].item(), 1.0)
+        self.assertEqual(observation.sum().item(), 1.0)
+
+    def test_process_rejects_layer_matching_neither_window_nor_world(self):
+        """A window built for another radius must not be cropped as if it were the world."""
+        observation = torch.zeros(1, 11, 11)
+
+        with self.assertRaisesRegex(ValueError, r"'TEST_LAYER' has shape \(9, 9\)"):
+            self.handler.process(
+                observation,
+                0,
+                self.config_mock,
+                (50, 50),
+                world_layers={"TEST_LAYER": torch.ones(9, 9)},
+                world_shape=(100, 100),
+            )
+
+        self.assertEqual(observation.sum().item(), 0.0)
+
 
 class TestVisibilityHandler(unittest.TestCase):
     """Test cases for VisibilityHandler."""
@@ -782,6 +833,25 @@ class TestTransientEventHandler(unittest.TestCase):
 
         # Should take the maximum intensity
         self.assertAlmostEqual(observation[0, 7, 5].item(), 0.8)
+
+    def test_process_rejects_dense_layer_matching_neither_window_nor_world(self):
+        """The dense world-layer path applies the same shape check as WorldLayerHandler."""
+        observation = torch.zeros(1, 11, 11)
+        self.config_mock.device = torch.device("cpu")
+        self.config_mock.torch_dtype = torch.float32
+        self.config_mock.get_local_observation_size = Mock(return_value=(11, 11))
+
+        with self.assertRaisesRegex(ValueError, r"'TEST_EVENT' has shape \(9, 9\)"):
+            self.handler.process(
+                observation,
+                0,
+                self.config_mock,
+                (50, 50),
+                world_layers={"TEST_EVENT": torch.ones(9, 9)},
+                world_shape=(100, 100),
+            )
+
+        self.assertEqual(observation.sum().item(), 0.0)
 
 
 class TestGoalHandler(unittest.TestCase):
