@@ -2,7 +2,7 @@
 Advanced tests for SpatialIndex to cover missing functionality.
 
 This module covers:
-- Flush policies (time-based and size-based)
+- Batch-size flush behavior and ignored legacy flush settings
 - Stale reads functionality
 - Clear pending updates
 - Error handling and edge cases
@@ -35,30 +35,39 @@ class MockEntity:
 
 
 class TestSpatialIndexFlushPolicies:
-    """Test flush policy mechanisms."""
+    """Test batch-size flushing and legacy flush settings."""
 
-    def test_time_based_flush_policy_mechanism(self):
-        """Test that time-based flush policy is checked."""
+    def test_legacy_flush_settings_do_not_trigger_flush(self):
+        """Legacy time and pending-count settings do not trigger automatic flushes."""
         spatial_index = SpatialIndex(
             width=100.0,
             height=100.0,
             enable_batch_updates=True,
             max_batch_size=1000,  # High to avoid size-based flush
-            flush_interval_seconds=0.01,  # 10ms
-            max_pending_updates_before_flush=1000,  # High to avoid size-based flush
+            flush_interval_seconds=0.01,
+            max_pending_updates_before_flush=1,
         )
 
         entity = MockEntity("e1")
-
-        # Add first update
         spatial_index.add_position_update(entity, (10.0, 10.0), (20.0, 20.0))
-        initial_count = len(spatial_index._pending_position_updates)
+        spatial_index._last_flush_time = 0.0
 
-        # Wait for flush interval
-        time.sleep(0.05)
+        assert spatial_index._should_flush_updates() is False
+        assert len(spatial_index._pending_position_updates) == 1
 
-        # Check that _should_flush_updates returns True after timeout
-        assert spatial_index._should_flush_updates() is True or initial_count == 0
+    def test_default_settings_keep_60_updates_pending(self):
+        """The legacy 50-update setting does not flush before max_batch_size."""
+        spatial_index = SpatialIndex(width=100.0, height=100.0)
+
+        for i in range(60):
+            entity = MockEntity(f"e{i}")
+            spatial_index.add_position_update(
+                entity,
+                (float(i), float(i)),
+                (float(i + 1), float(i + 1)),
+            )
+
+        assert len(spatial_index._pending_position_updates) == 60
 
     def test_size_based_flush_policy_mechanism(self):
         """Test that size-based flush policy is checked."""
