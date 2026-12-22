@@ -41,4 +41,5 @@ def test_no_profile_mode_reports_unprofiled_wall_time(tmp_path: Path) -> None:
     assert completed.returncode == 0, completed.stderr
     assert "Wall-clock summary (unprofiled)" in completed.stdout
     assert "profile:  off" in completed.stdout
+    assert f"farm_path: {repo_root / 'farm' / '__init__.py'}" in completed.stdout
     assert not (tmp_path / "unused.prof").exists()
