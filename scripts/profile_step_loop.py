@@ -118,10 +118,13 @@ def _resolve_run_output_path(base_out: str, run_idx: int, repeats: int) -> str:
 
 
 def _collect_runtime_metadata() -> Dict[str, Any]:
+    import farm
+
     metadata: Dict[str, Any] = {
         "python_version": platform.python_version(),
         "platform": platform.platform(),
         "machine": platform.machine(),
+        "farm_path": farm.__file__,
     }
 
     try:
