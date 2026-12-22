@@ -150,7 +150,7 @@ def capture_fingerprint_state(environment: Any) -> Dict[str, Any]:
     for agent in sorted(environment._agent_objects.values(), key=lambda a: a.agent_id):
         agent_state: Dict[str, Any] = {
             "id": agent.agent_id,
-            "type": agent.__class__.__name__,
+            "type": agent.agent_type,
             "position": agent.position,
             "resource_level": agent.resource_level,
             "alive": agent.alive,
