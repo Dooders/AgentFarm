@@ -44,7 +44,7 @@ from farm.core.policy_inheritance import (
     apply_p4_policy_warmstart,
 )
 from farm.core.state import AgentState, AgentStateManager
-from farm.core.services.interfaces import IValidationService
+from farm.core.services.interfaces import IMetricsService, IValidationService
 from farm.utils.logging import get_logger
 
 if TYPE_CHECKING:
@@ -522,11 +522,19 @@ class AgentCore:
         self._invalidate_obs_cache()
 
         # Call on_step_start on all components
-        for component in self._components.values():
+        for component_name, component in self._components.items():
             try:
                 component.on_step_start()
-            except Exception:
-                pass
+            except Exception as exc:
+                logger.warning(
+                    "agent_component_hook_failed",
+                    agent_id=self.agent_id,
+                    component=component_name,
+                    hook="on_step_start",
+                    error_type=type(exc).__name__,
+                    error_message=str(exc),
+                    exc_info=True,
+                )
 
         # Check if agent should die from starvation
         resource_comp = self.get_component("resource")
@@ -564,11 +572,19 @@ class AgentCore:
                 telemetry.record_decide_action_failure(type(exc).__name__)
 
         # Call on_step_end on all components
-        for component in self._components.values():
+        for component_name, component in self._components.items():
             try:
                 component.on_step_end()
-            except Exception:
-                pass
+            except Exception as exc:
+                logger.warning(
+                    "agent_component_hook_failed",
+                    agent_id=self.agent_id,
+                    component=component_name,
+                    hook="on_step_end",
+                    error_type=type(exc).__name__,
+                    error_message=str(exc),
+                    exc_info=True,
+                )
 
     def train_learning_if_ready(self) -> bool:
         """Run one deferred learning update if the behavior exposes it."""
@@ -861,18 +877,32 @@ class AgentCore:
         self.state.set_dead(self.services.get_current_time())
 
         # Notify all components
-        for component in self._components.values():
+        for component_name, component in self._components.items():
             try:
                 component.on_terminate()
-            except Exception:
-                pass
+            except Exception as exc:
+                logger.warning(
+                    "agent_component_hook_failed",
+                    agent_id=self.agent_id,
+                    component=component_name,
+                    hook="on_terminate",
+                    error_type=type(exc).__name__,
+                    error_message=str(exc),
+                    exc_info=True,
+                )
 
         # Remove from lifecycle service
         if self.services.lifecycle_service:
             try:
                 self.services.lifecycle_service.remove_agent(self)
-            except Exception:
-                pass
+            except Exception as exc:
+                logger.warning(
+                    "agent_lifecycle_remove_failed",
+                    agent_id=self.agent_id,
+                    error_type=type(exc).__name__,
+                    error_message=str(exc),
+                    exc_info=True,
+                )
 
     # Properties delegating to components
 
@@ -1023,6 +1053,18 @@ class AgentCore:
     def validation_service(self, value: IValidationService | None) -> None:
         """Set validation in the shared services container for all components."""
         self.services.validation_service = value
+
+    @property
+    def metrics_service(self) -> IMetricsService | None:
+        """Get the metrics service from the shared services container."""
+        if self.services is None:
+            return None
+        return self.services.metrics_service
+
+    @metrics_service.setter
+    def metrics_service(self, value: IMetricsService | None) -> None:
+        """Set metrics in the shared services container for all components."""
+        self.services.metrics_service = value
 
     def _derive_child_chromosome(
         self, parent_chromosome: HyperparameterChromosome

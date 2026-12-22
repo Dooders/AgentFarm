@@ -95,6 +95,19 @@ For cross-process reproducibility (verifying that results do not depend on per-p
 pytest -o addopts='' tests/test_cross_process_determinism.py
 ```
 
+Those checks prove that one commit agrees with itself. To compare two checkouts, run the fingerprint script on the same machine, virtual environment, and `PYTHONHASHSEED=0`:
+
+```bash
+PYTHONHASHSEED=0 python -m scripts.fingerprint_simulation
+PYTHONHASHSEED=0 python -m scripts.ci.cross_commit_fingerprint --base origin/dev
+```
+
+The script prints `farm.__file__` and the commit, then hashes world state, learned policy weights, and `random` / NumPy / torch generator state at several steps. Default coverage is three seeds with training on, one training-off run, and one larger population, over 40 steps so training updates actually occur. Compare hashes across checkouts; do not commit them as golden values, because floating-point results vary across machines and library versions.
+
+The `fingerprint` job in [`.github/workflows/tests.yml`](../../.github/workflows/tests.yml) runs that comparison on every pull request and push to `dev` and `main`. It checks out the baseline in a second worktree, copies in this commit's fingerprint script, and fails unless every scenario hash matches. Pull requests into `dev` compare against the PR base. Pull requests into `main` compare against `origin/dev`, so a release ships the same results as the integration branch. Apply the `allow-fingerprint-change` label when a pull request intentionally changes simulation results, then re-run the `fingerprint` job. Push comparisons after merge upload reports and do not fail the gate.
+
+Until the script is merged, copy `scripts/fingerprint_simulation.py` into the other worktree uncommitted. Run `python -m` from inside each worktree and confirm from the printed path that each side imported its own `farm`.
+
 ## Common Issues and Solutions
 
 ### Non-deterministic Behavior
