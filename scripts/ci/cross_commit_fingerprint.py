@@ -120,7 +120,7 @@ def _scenario_map(report: Mapping[str, Any]) -> Dict[str, Mapping[str, Any]]:
 def first_divergent_step(base_scenario: Mapping[str, Any], head_scenario: Mapping[str, Any]) -> Optional[str]:
     base_hashes = base_scenario.get("snapshot_hashes") or {}
     head_hashes = head_scenario.get("snapshot_hashes") or {}
-    steps = sorted({*base_hashes, *head_hashes}, key=lambda step: int(step))
+    steps = sorted({*base_hashes, *head_hashes}, key=int)
     for step in steps:
         if base_hashes.get(step) != head_hashes.get(step):
             return str(step)
