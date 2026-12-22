@@ -117,6 +117,78 @@ class TestSparsePoints(unittest.TestCase):
         self.assertTrue(torch.all(dense == 0))
 
 
+@pytest.mark.parametrize("reduction", ["max", "sum", "overwrite"])
+def test_small_sparse_points_match_scatter(reduction):
+    generator = torch.Generator().manual_seed(12345)
+    for count in range(1, 9):
+        for _ in range(20):
+            coordinates = torch.randperm(25, generator=generator)[:count].tolist()
+            values = torch.randn(count, generator=generator).tolist()
+            points = [(index // 5, index % 5, value) for index, value in zip(coordinates, values)]
+            points[0] = (-1, 5, values[0])
+
+            sparse = SparsePoints("cpu", torch.float32)
+            sparse.add_points(points)
+            reference = SparsePoints("cpu", torch.float32)
+            reference.add_points(points + [(-1, -1, 0.0)] * (9 - count))
+            dense = torch.randn(5, 5, generator=generator)
+            expected = dense.clone()
+
+            sparse.apply_to_dense(dense, reduction=reduction)
+            reference.apply_to_dense(expected, reduction=reduction)
+
+            assert torch.equal(dense.view(torch.int32), expected.view(torch.int32))
+            assert sparse._apply_calls == 1
+            assert sparse._apply_time_s_total >= 0
+
+
+@pytest.mark.parametrize("reduction", ["max", "sum", "overwrite"])
+def test_small_sparse_single_center_write(reduction, monkeypatch):
+    sparse = SparsePoints("cpu", torch.float32)
+    sparse.add_point(6, 6, 0.25)
+    dense = torch.full((13, 13), 0.75)
+
+    def unexpected_scatter(*args, **kwargs):
+        raise AssertionError("small unique points should not use scatter")
+
+    monkeypatch.setattr(torch.Tensor, "scatter_reduce_", unexpected_scatter)
+    monkeypatch.setattr(torch.Tensor, "index_put_", unexpected_scatter)
+    sparse.apply_to_dense(dense, reduction=reduction)
+
+    assert dense[6, 6].item() == (1.0 if reduction == "sum" else 0.25)
+    assert dense[0, 0].item() == 0.75
+    assert sparse._apply_calls == 1
+    assert sparse._apply_time_s_total > 0
+
+
+@pytest.mark.parametrize("reduction,expected", [("max", 0.8), ("sum", 2.0), ("overwrite", 0.3)])
+def test_small_sparse_duplicates_use_existing_reductions(reduction, expected):
+    sparse = SparsePoints("cpu", torch.float32)
+    sparse.add_points([(2, 3, 0.8), (-1, 3, 7.0), (2, 3, 0.3)])
+    dense = torch.full((5, 5), 0.9)
+    sparse.apply_to_dense(dense, reduction=reduction)
+    assert dense[2, 3].item() == pytest.approx(expected)
+
+
+def test_small_sparse_all_invalid_preserves_metrics():
+    sparse = SparsePoints("cpu", torch.float32)
+    sparse.add_points([(-1, 0, 1.0), (5, 0, 2.0)])
+    dense = torch.ones(5, 5)
+    sparse.apply_to_dense(dense, reduction="not-a-reduction")
+    assert torch.equal(dense, torch.ones_like(dense))
+    assert sparse._apply_calls == 1
+    assert sparse._apply_time_s_total == 0
+
+
+def test_small_sparse_coo_overwrite_keeps_backend_semantics():
+    sparse = SparsePoints("cpu", torch.float32)
+    sparse.add_point(2, 3, 0.5)
+    dense = torch.ones(5, 5)
+    sparse.apply_to_dense(dense, reduction="overwrite", backend="coo")
+    assert dense[2, 3].item() == 0.5
+    assert dense.sum().item() == 0.5
+
+
 class TestCreateObservationTensor(unittest.TestCase):
     """Test create_observation_tensor factory function."""
 

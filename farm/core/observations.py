@@ -176,6 +176,38 @@ class SparsePoints:
             return
         t0: float = _time.perf_counter()
         S = dense_plane.shape[-1]
+        if (
+            backend == "scatter"
+            and reduction in ("max", "sum", "overwrite")
+            and len(self) <= 8
+            and self.indices.device.type == "cpu"
+            and self.values.device.type == "cpu"
+            and dense_plane.device.type == "cpu"
+            and self.values.dtype == dense_plane.dtype == torch.float32
+            and dense_plane.ndim == 2
+            and dense_plane.shape[0] == S
+            and dense_plane.is_contiguous()
+        ):
+            ys_list, xs_list = self.indices.tolist()
+            values = self.values.tolist()
+            points = [
+                (y, x, value)
+                for y, x, value in zip(ys_list, xs_list, values)
+                if 0 <= y < S and 0 <= x < S
+            ]
+            if not points:
+                self._apply_calls += 1
+                return
+            coords = {(y, x) for y, x, _ in points}
+            if len(coords) == len(points) and all(math.isfinite(v) for _, _, v in points):
+                for y, x, value in points:
+                    if reduction == "sum":
+                        dense_plane[y, x].add_(value)
+                    else:
+                        dense_plane[y, x] = value
+                self._apply_calls += 1
+                self._apply_time_s_total += max(0.0, _time.perf_counter() - t0)
+                return
         ys = self.indices[0]
         xs = self.indices[1]
 
