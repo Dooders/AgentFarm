@@ -119,14 +119,21 @@ class SparsePoints:
         """Append a batch of (y, x, value) points."""
         if not points:
             return
-        ys = torch.tensor([p[0] for p in points], dtype=torch.long, device=self.device)
-        xs = torch.tensor([p[1] for p in points], dtype=torch.long, device=self.device)
+        indices = torch.tensor(
+            [[p[0] for p in points], [p[1] for p in points]],
+            dtype=torch.long,
+            device=self.device,
+        )
         vals = torch.tensor(
             [float(p[2]) for p in points], dtype=self.dtype, device=self.device
         )
 
-        self.indices = torch.cat([self.indices, torch.stack([ys, xs], dim=0)], dim=1)
-        self.values = torch.cat([self.values, vals], dim=0)
+        if len(self) == 0:
+            self.indices = indices
+            self.values = vals
+        else:
+            self.indices = torch.cat([self.indices, indices], dim=1)
+            self.values = torch.cat([self.values, vals], dim=0)
 
     def add_point(self, y: int, x: int, value: float) -> None:
         self.add_points([(y, x, value)])

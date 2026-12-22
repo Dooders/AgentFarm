@@ -56,6 +56,14 @@ class TestSparsePoints(unittest.TestCase):
 
         self.assertEqual(len(sparse), 0)
 
+    def test_add_points_preserves_large_indices_and_appends(self):
+        sparse = SparsePoints(self.device, self.dtype)
+        sparse.add_points([(2**54 + 1, -3, 0.25), (4, 5, 0.5)])
+        sparse.add_points([(6, 7, 0.75)])
+
+        assert sparse.indices.tolist() == [[2**54 + 1, 4, 6], [-3, 5, 7]]
+        assert sparse.values.tolist() == [0.25, 0.5, 0.75]
+
     def test_decay(self):
         """Test decay operation."""
         sparse = SparsePoints(self.device, self.dtype)
