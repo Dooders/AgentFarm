@@ -48,7 +48,7 @@ Dependabot (`.github/dependabot.yml`) opens weekly grouped minor/patch PRs for p
 | `package` | `python -m build`, `twine check dist/*`, install the wheel into a fresh venv constrained by the lock, run `scripts/ci/package_smoke.py` from outside the checkout (imports the main subsystems, checks the bundled YAML config ships, runs a 5-step simulation). Uploads `dist/`. | Yes, via `python` |
 | `lint` | `ruff check . --output-format=github` (Ruff `0.15.18`) and `make lock-check` (uv `0.14.0`). | Yes, via `python` |
 | `docs-links` | `python scripts/check_docs_links.py` (internal markdown links). | Yes, via `python` |
-| `fingerprint` | Same-runner comparison of `scripts/fingerprint_simulation.py` hashes against the PR baseline (`dev` PRs) or `origin/dev` (`main` PRs). Fails on a hash mismatch unless the PR has the `allow-fingerprint-change` label. Uploads both JSON reports. | Yes, via `python` |
+| `fingerprint` | Same-runner comparison of `scripts/fingerprint_simulation.py` hashes against the PR baseline (`dev` PRs) or `origin/dev` (`main` PRs). Fails on a hash mismatch unless the PR currently has the `allow-fingerprint-change` label. Push comparisons upload reports but do not fail the gate. | Yes, via `python` |
 | `python` | Gate job: `needs: [pytest, lint, docs-links, package, fingerprint]`, fails if any of them did not succeed. This is the status-check name the branch ruleset requires. | **Required status check** |
 | `js-ui` | `npm ci && npm test -- --runInBand` in `farm/editor/`. Node 20. | **Required status check** |
 | `typecheck` | `mypy` scoped by `[tool.mypy]` in `pyproject.toml` to `farm/core`, `farm/api`, `farm/config`. | No — `continue-on-error: true` until the baseline (~400 errors) is cleared |
@@ -63,7 +63,7 @@ Runs on Python 3.10 with `PYTHONHASHSEED=0` and a 20-minute job timeout:
 3. `python -m scripts.ci.cross_commit_fingerprint --base <sha>` creates a worktree of the baseline, copies in this commit's fingerprint script, runs the default fingerprint matrix on both trees, and fails unless every scenario hash matches.
 4. Upload `fingerprint-head.json` and `fingerprint-base.json`.
 
-A pull request that intentionally changes simulation results can carry the `allow-fingerprint-change` label. The job still runs and uploads the reports, but a mismatch does not fail the gate.
+A pull request that intentionally changes simulation results can carry the `allow-fingerprint-change` label. The job reads the pull request's current labels from the API, so adding the label and re-running the failed `fingerprint` job is enough; a re-run does not reuse a stale event payload. After that labeled change merges, the push comparison on `dev` or `main` still uploads reports but does not fail the gate.
 
 ### `Deterministic Simulation Check` steps
 

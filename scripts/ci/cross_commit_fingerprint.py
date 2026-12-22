@@ -271,7 +271,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         return 0
     print(
         "Simulation results changed relative to the baseline. "
-        "If that change is intentional, apply the allow-fingerprint-change label and re-run CI."
+        "If that change is intentional, apply the allow-fingerprint-change label and re-run the fingerprint job."
     )
     return 1
 

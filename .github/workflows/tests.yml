@@ -8,6 +8,7 @@ on:
 
 permissions:
   contents: read
+  pull-requests: read
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -131,12 +132,20 @@ jobs:
       - name: Compare fingerprints against the baseline
         if: steps.baseline.outputs.skip != 'true'
         env:
-          ALLOW_MISMATCH: ${{ github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'allow-fingerprint-change') }}
+          GH_TOKEN: ${{ github.token }}
+          EVENT_NAME: ${{ github.event_name }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
         run: |
           extra=()
-          if [ "$ALLOW_MISMATCH" = "true" ]; then
+          if [ "$EVENT_NAME" != "pull_request" ]; then
             extra+=(--allow-mismatch)
-            echo "PR has the allow-fingerprint-change label; mismatches will be reported without failing."
+            echo "Push comparison is informational; the pull request already gated this change."
+          else
+            labels=$(gh api "repos/${GITHUB_REPOSITORY}/issues/${PR_NUMBER}/labels" --jq '.[].name')
+            if printf '%s\n' "$labels" | grep -qx 'allow-fingerprint-change'; then
+              extra+=(--allow-mismatch)
+              echo "PR currently has the allow-fingerprint-change label; mismatches will be reported without failing."
+            fi
           fi
           python -m scripts.ci.cross_commit_fingerprint \
             --base "${{ steps.baseline.outputs.sha }}" \
