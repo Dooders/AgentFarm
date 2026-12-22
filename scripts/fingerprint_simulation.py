@@ -162,7 +162,13 @@ def capture_fingerprint_state(environment: Any) -> Dict[str, Any]:
 
         if hasattr(agent, "_components"):
             for name, component in agent._components.items():
-                if name == "resource":
+                if name == "combat":
+                    agent_state["components"][name] = {
+                        "health": component.health,
+                        "is_defending": component.is_defending,
+                        "defense_timer": component.defense_timer,
+                    }
+                elif name == "resource":
                     agent_state["components"][name] = {
                         "level": getattr(component, "level", None),
                         "starvation_counter": getattr(component, "starvation_counter", None),
