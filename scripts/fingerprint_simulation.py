@@ -89,7 +89,7 @@ def canonicalize(value: Any) -> Any:
     if isinstance(value, (list, tuple)):
         return [canonicalize(item) for item in value]
     if isinstance(value, (set, frozenset)):
-        return [canonicalize(item) for item in sorted(value, key=lambda item: repr(item))]
+        return [canonicalize(item) for item in sorted(value, key=repr)]
     return {"__repr__": repr(value)}
 
 
