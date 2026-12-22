@@ -95,6 +95,16 @@ For cross-process reproducibility (verifying that results do not depend on per-p
 pytest -o addopts='' tests/test_cross_process_determinism.py
 ```
 
+Those checks prove that one commit agrees with itself. To compare two checkouts, run the fingerprint script on the same machine, virtual environment, and `PYTHONHASHSEED=0`:
+
+```bash
+PYTHONHASHSEED=0 python -m scripts.fingerprint_simulation
+```
+
+The script prints `farm.__file__` and the commit, then hashes world state, learned policy weights, and `random` / NumPy / torch generator state at several steps. Default coverage is three seeds with training on, one training-off run, and one larger population, over 40 steps so training updates actually occur. Compare hashes across checkouts; do not commit them as golden values, because floating-point results vary across machines and library versions.
+
+Until the script is merged, copy `scripts/fingerprint_simulation.py` into the other worktree uncommitted. Run `python -m` from inside each worktree and confirm from the printed path that each side imported its own `farm`.
+
 ## Common Issues and Solutions
 
 ### Non-deterministic Behavior
