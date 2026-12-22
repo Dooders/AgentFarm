@@ -114,9 +114,9 @@ class SpatialIndex:
         max_batch_size : int, default 100
             Maximum number of updates to process in a single batch
         flush_interval_seconds : float, default 1.0
-            Time-based flush policy: automatically flush pending updates after this many seconds
+            Deprecated and ignored. Retained for backward compatibility; flushes are not time-based.
         max_pending_updates_before_flush : int, default 50
-            Size-based flush policy: automatically flush when this many updates are pending
+            Deprecated and ignored. Retained for backward compatibility; ``max_batch_size`` controls automatic flushes.
         dirty_region_batch_size : int, default 10
             Number of dirty regions to process per batch
         use_gpu : bool, default False
@@ -160,7 +160,7 @@ class SpatialIndex:
             else SpatialGpuKernels(use_gpu=False)
         )
 
-        # Flush policy settings
+        # Deprecated flush settings retained for backward compatibility.
         self.flush_interval_seconds = flush_interval_seconds
         self.max_pending_updates_before_flush = max_pending_updates_before_flush
 
@@ -339,25 +339,11 @@ class SpatialIndex:
             self.process_batch_updates()
 
     def _should_flush_updates(self) -> bool:
-        """Check if pending updates should be flushed based on policies."""
+        """Check whether pending updates have reached the configured batch size."""
         if not self._batch_update_enabled or not self._pending_position_updates:
             return False
 
-        current_time = time.time()
-
-        # Size-based flush: if we have too many pending updates
-        if len(self._pending_position_updates) >= self.max_pending_updates_before_flush:
-            return True
-
-        # Time-based flush: if enough time has passed since last flush
-        if current_time - self._last_flush_time >= self.flush_interval_seconds:
-            return True
-
-        # Original batch size limit (backwards compatibility)
-        if len(self._pending_position_updates) >= self.max_batch_size:
-            return True
-
-        return False
+        return len(self._pending_position_updates) >= self.max_batch_size
 
     def process_batch_updates(
         self, force: bool = False, max_updates: Optional[int] = None
