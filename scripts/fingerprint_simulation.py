@@ -85,7 +85,7 @@ def canonicalize(value: Any) -> Any:
             "sha256": hashlib.sha256(tensor.numpy().tobytes()).hexdigest(),
         }
     if isinstance(value, Mapping):
-        return {str(key): canonicalize(value[key]) for key in sorted(value, key=lambda item: str(item))}
+        return {str(key): canonicalize(value[key]) for key in sorted(value, key=str)}
     if isinstance(value, (list, tuple)):
         return [canonicalize(item) for item in value]
     if isinstance(value, (set, frozenset)):
