@@ -9,7 +9,7 @@ This page is the single reference for the CI suite. Keep it in sync when adding,
 AgentFarm is a simulation and analysis platform whose headline claims are **deterministic, reproducible simulations**, a **tested RL/evolution stack**, and an **installable Python package** with a REST/WebSocket API. The CI suite proves, on every change:
 
 1. The fast test suite passes on the supported Python versions and the simulation core stays above the coverage gate.
-2. Determinism holds: same seed, same output, within and across processes.
+2. Determinism holds: same seed, same output, within and across processes, and a pull request still matches its baseline commit's simulation fingerprint.
 3. Reproducibility holds: recorded experiments re-run byte-identically in a pinned environment.
 4. Evolution-optimizer behaviour stays inside its regression thresholds.
 5. Code quality is maintained: Ruff passes, the dependency lock is in sync, internal docs links resolve.
@@ -24,7 +24,7 @@ All workflows live under [`.github/workflows/`](../../.github/workflows/). Runne
 
 | Workflow | File | Triggers | Purpose |
 |----------|------|----------|---------|
-| `tests` | `tests.yml` | push / PR to `main`, `dev` | Python/OS matrix, packaging smoke, API smoke, editor Jest, Ruff + lock check, mypy, docs links |
+| `tests` | `tests.yml` | push / PR to `main`, `dev` | Python/OS matrix, packaging smoke, API smoke, editor Jest, Ruff + lock check, mypy, docs links, cross-commit simulation fingerprint |
 | `Deterministic Simulation Check` | `deterministic-simulation.yml` | push / PR to `main`, `dev`; manual | Component, cross-process, and CLI determinism checks |
 | `Evolution Regression` | `evolution-regression.yml` | push / PR to `main`, `dev` (path-scoped); weekly Mon 08:00 UTC; manual | Threshold-based regression checks for the evolution optimizer |
 | `Reproduce consensus experiment` | `reproduce-consensus.yml` | push / PR touching `farm/experiments/consensus/**`, `farm/provenance/**`, `run_experiment.py` | Run, notarize, re-run, and byte-compare the consensus experiment |
@@ -48,10 +48,22 @@ Dependabot (`.github/dependabot.yml`) opens weekly grouped minor/patch PRs for p
 | `package` | `python -m build`, `twine check dist/*`, install the wheel into a fresh venv constrained by the lock, run `scripts/ci/package_smoke.py` from outside the checkout (imports the main subsystems, checks the bundled YAML config ships, runs a 5-step simulation). Uploads `dist/`. | Yes, via `python` |
 | `lint` | `ruff check . --output-format=github` (Ruff `0.15.18`) and `make lock-check` (uv `0.14.0`). | Yes, via `python` |
 | `docs-links` | `python scripts/check_docs_links.py` (internal markdown links). | Yes, via `python` |
-| `python` | Gate job: `needs: [pytest, lint, docs-links, package]`, fails if any of them did not succeed. This is the status-check name the branch ruleset requires. | **Required status check** |
+| `fingerprint` | Same-runner comparison of `scripts/fingerprint_simulation.py` hashes against the PR baseline (`dev` PRs) or `origin/dev` (`main` PRs). Fails on a hash mismatch unless the PR currently has the `allow-fingerprint-change` label. Push comparisons upload reports but do not fail the gate. | Yes, via `python` |
+| `python` | Gate job: `needs: [pytest, lint, docs-links, package, fingerprint]`, fails if any of them did not succeed. This is the status-check name the branch ruleset requires. | **Required status check** |
 | `js-ui` | `npm ci && npm test -- --runInBand` in `farm/editor/`. Node 20. | **Required status check** |
 | `typecheck` | `mypy` scoped by `[tool.mypy]` in `pyproject.toml` to `farm/core`, `farm/api`, `farm/config`. | No — `continue-on-error: true` until the baseline (~400 errors) is cleared |
 | `docs-external-links` | `lychee` over `docs/`, `README.md`, `AGENTS.md`, `CONTRIBUTING.md` using `.lychee.toml`. | No — `continue-on-error: true` (external links flake) |
+
+### `fingerprint` steps
+
+Runs on Python 3.10 with `PYTHONHASHSEED=0` and a 20-minute job timeout:
+
+1. Check out the commit under test and install `requirements-lock.txt`.
+2. Choose a baseline: the PR base SHA for pull requests into `dev`; `origin/dev` for pull requests into `main`; the previous commit for pushes. Skip if a push has no previous commit.
+3. `python -m scripts.ci.cross_commit_fingerprint --base <sha>` creates a worktree of the baseline, copies in this commit's fingerprint script, runs the default fingerprint matrix on both trees, and fails unless every scenario hash matches.
+4. Upload `fingerprint-head.json` and `fingerprint-base.json`.
+
+A pull request that intentionally changes simulation results can carry the `allow-fingerprint-change` label. The job reads the pull request's current labels from the API, so adding the label and re-running the failed `fingerprint` job is enough; a re-run does not reuse a stale event payload. After that labeled change merges, the push comparison on `dev` or `main` still uploads reports but does not fail the gate.
 
 ### `Deterministic Simulation Check` steps
 
@@ -91,7 +103,7 @@ Branch protection is enforced by the repository ruleset **Protect main and dev**
 - Deletions and non-fast-forward pushes are blocked.
 - Required status checks: **`python`** and **`js-ui`**. `strict_required_status_checks_policy` is `false` (branches do not need to be up to date with the base before merging).
 
-Because `python` is a gate job, the required pytest legs, `lint`, `docs-links`, and `package` all block merges without a ruleset change. The following still do **not** block and should be added to the ruleset's required checks by a repository admin:
+Because `python` is a gate job, the required pytest legs, `lint`, `docs-links`, `package`, and `fingerprint` all block merges without a ruleset change. The following still do **not** block and should be added to the ruleset's required checks by a repository admin:
 
 - `deterministic-test` (from `Deterministic Simulation Check`)
 - `pip-audit (3.10)` and `pip-audit (3.12)` (from `security`, path-filtered so they only appear on dependency changes)
