@@ -27,18 +27,30 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Dict, Iterator, List, Mapping, Optional, Sequence, Tuple
 
-# Bind this checkout before importing farm. A setuptools editable install
-# registers a MetaPathFinder that otherwise always loads the original tree.
 _REPO_ROOT = Path(__file__).resolve().parents[1]
-_REPO_ROOT_STR = str(_REPO_ROOT)
-if sys.path[:1] != [_REPO_ROOT_STR]:
-    sys.path.insert(0, _REPO_ROOT_STR)
-sys.meta_path[:] = [
-    finder
-    for finder in sys.meta_path
-    if "editable" not in getattr(type(finder), "__module__", "").lower()
-    and "editable" not in type(finder).__name__.lower()
-]
+
+
+def bind_local_checkout() -> None:
+    """Prefer this checkout over an editable install that points at another tree.
+
+    A setuptools editable install registers a MetaPathFinder that otherwise
+    always loads the original tree. Call this only from the CLI. Importing the
+    module must not rewrite ``sys.path`` or ``sys.meta_path``.
+    """
+    repo_root = str(_REPO_ROOT)
+    if sys.path[:1] != [repo_root]:
+        sys.path.insert(0, repo_root)
+    sys.meta_path[:] = [
+        finder
+        for finder in sys.meta_path
+        if "editable" not in getattr(type(finder), "__module__", "").lower()
+        and "editable" not in type(finder).__name__.lower()
+    ]
+
+
+# Bind before importing farm, and only for ``python -m scripts.fingerprint_simulation``.
+if __name__ == "__main__":
+    bind_local_checkout()
 
 import numpy as np  # noqa: E402
 import torch  # noqa: E402

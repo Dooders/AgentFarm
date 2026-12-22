@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import random
+import subprocess
+import sys
 
 import numpy as np
 import pytest
@@ -18,6 +20,18 @@ from scripts.fingerprint_simulation import (
     parse_args,
     run_scenario,
 )
+
+
+def test_import_does_not_rewrite_import_hooks() -> None:
+    script = (
+        "import sys\n"
+        "before_path = list(sys.path)\n"
+        "before_meta = list(sys.meta_path)\n"
+        "import scripts.fingerprint_simulation\n"
+        "assert sys.path == before_path\n"
+        "assert all(finder in sys.meta_path for finder in before_meta)\n"
+    )
+    subprocess.run([sys.executable, "-c", script], check=True)
 
 
 def test_default_scenarios_cover_required_matrix() -> None:
