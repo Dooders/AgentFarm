@@ -119,21 +119,14 @@ class SparsePoints:
         """Append a batch of (y, x, value) points."""
         if not points:
             return
-        indices = torch.tensor(
-            [[p[0] for p in points], [p[1] for p in points]],
-            dtype=torch.long,
-            device=self.device,
-        )
+        ys = torch.tensor([p[0] for p in points], dtype=torch.long, device=self.device)
+        xs = torch.tensor([p[1] for p in points], dtype=torch.long, device=self.device)
         vals = torch.tensor(
             [float(p[2]) for p in points], dtype=self.dtype, device=self.device
         )
 
-        if len(self) == 0:
-            self.indices = indices
-            self.values = vals
-        else:
-            self.indices = torch.cat([self.indices, indices], dim=1)
-            self.values = torch.cat([self.values, vals], dim=0)
+        self.indices = torch.cat([self.indices, torch.stack([ys, xs], dim=0)], dim=1)
+        self.values = torch.cat([self.values, vals], dim=0)
 
     def add_point(self, y: int, x: int, value: float) -> None:
         self.add_points([(y, x, value)])
@@ -183,38 +176,6 @@ class SparsePoints:
             return
         t0: float = _time.perf_counter()
         S = dense_plane.shape[-1]
-        if (
-            backend == "scatter"
-            and reduction in ("max", "sum", "overwrite")
-            and len(self) <= 8
-            and self.indices.device.type == "cpu"
-            and self.values.device.type == "cpu"
-            and dense_plane.device.type == "cpu"
-            and self.values.dtype == dense_plane.dtype == torch.float32
-            and dense_plane.ndim == 2
-            and dense_plane.shape[0] == S
-            and dense_plane.is_contiguous()
-        ):
-            ys_list, xs_list = self.indices.tolist()
-            values = self.values.tolist()
-            points = [
-                (y, x, value)
-                for y, x, value in zip(ys_list, xs_list, values)
-                if 0 <= y < S and 0 <= x < S
-            ]
-            if not points:
-                self._apply_calls += 1
-                return
-            coords = {(y, x) for y, x, _ in points}
-            if len(coords) == len(points) and all(math.isfinite(v) for _, _, v in points):
-                for y, x, value in points:
-                    if reduction == "sum":
-                        dense_plane[y, x].add_(value)
-                    else:
-                        dense_plane[y, x] = value
-                self._apply_calls += 1
-                self._apply_time_s_total += max(0.0, _time.perf_counter() - t0)
-                return
         ys = self.indices[0]
         xs = self.indices[1]
 
