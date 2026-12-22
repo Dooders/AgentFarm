@@ -9,7 +9,11 @@ functions by cumulative and total (self) time. Saves a binary
 Usage:
     python -m scripts.profile_step_loop --steps 100
     python -m scripts.profile_step_loop --steps 200 --no-train
+    python -m scripts.profile_step_loop --steps 100 --warmup-steps 5 --no-profile
     snakeviz simulations/profile_step_loop.prof
+
+Wall times printed by the default cProfile path are inflated for code that
+makes many small Python calls. Use ``--no-profile`` for headline timings.
 """
 
 from __future__ import annotations
@@ -210,11 +214,14 @@ def _run_single_profile(
     )
     print(f"  seed:     {args.seed}")
     print(f"  in-mem db: {config.database.use_in_memory_db}")
-    print(f"  out:      {out_path}")
+    print(f"  profile:  {'off' if args.no_profile else 'on'}")
+    if not args.no_profile:
+        print(f"  out:      {out_path}")
     print()
 
     total_steps = args.warmup_steps + args.steps
-    profiler = cProfile.Profile()
+    profile = not args.no_profile
+    profiler = cProfile.Profile() if profile else None
     profile_wall_start: Optional[float] = None
     run_start = time.perf_counter()
 
@@ -222,11 +229,13 @@ def _run_single_profile(
         nonlocal profile_wall_start
         if step_idx == args.warmup_steps - 1:
             profile_wall_start = time.perf_counter()
-            profiler.enable()
+            if profiler is not None:
+                profiler.enable()
 
     if args.warmup_steps == 0:
         profile_wall_start = time.perf_counter()
-        profiler.enable()
+        if profiler is not None:
+            profiler.enable()
 
     env = run_simulation(
         num_steps=total_steps,
@@ -237,19 +246,18 @@ def _run_single_profile(
         disable_console_logging=True,
         on_step_end=on_step_end if args.warmup_steps > 0 else None,
     )
-    profiler.disable()
+    if profiler is not None:
+        profiler.disable()
     run_end = time.perf_counter()
     if args.warmup_steps > 0 and profile_wall_start is not None:
         print(f"  warmup wall: {profile_wall_start - run_start:.2f}s")
     wall = run_end - profile_wall_start if profile_wall_start is not None else 0.0
 
-    profiler.dump_stats(out_path)
-
     n_alive_end = sum(1 for a in getattr(env, "agent_objects", []) if getattr(a, "alive", False))
     steps_per_sec = args.steps / wall if wall > 0 else float("inf")
     print()
     print("=" * 72)
-    print("Wall-clock summary")
+    print("Wall-clock summary" + ("" if profile else " (unprofiled)"))
     print("=" * 72)
     print(f"  wall:           {wall:.3f} s")
     print(f"  steps:          {args.steps}")
@@ -257,6 +265,19 @@ def _run_single_profile(
     print(f"  ms / step:      {wall * 1000.0 / max(1, args.steps):.2f}")
     print(f"  alive at end:   {n_alive_end}")
 
+    result: Dict[str, Any] = {
+        "run_index": run_index + 1,
+        "profiled": profile,
+        "wall_seconds": wall,
+        "steps_per_second": steps_per_sec,
+        "ms_per_step": wall * 1000.0 / max(1, args.steps),
+        "alive_at_end": n_alive_end,
+    }
+
+    if profiler is None:
+        return result
+
+    profiler.dump_stats(out_path)
     stats = pstats.Stats(profiler)
     total_tt = sum(v[2] for v in stats.stats.values())
 
@@ -281,15 +302,9 @@ def _run_single_profile(
     print(f"Saved binary profile: {out_path}")
     print(f"Saved text  profile: {text_out}")
     print(f"View interactively:  snakeviz {out_path}")
-    return {
-        "run_index": run_index + 1,
-        "profile_path": out_path,
-        "text_profile_path": text_out,
-        "wall_seconds": wall,
-        "steps_per_second": steps_per_sec,
-        "ms_per_step": wall * 1000.0 / max(1, args.steps),
-        "alive_at_end": n_alive_end,
-    }
+    result["profile_path"] = out_path
+    result["text_profile_path"] = text_out
+    return result
 
 
 def main() -> int:
@@ -325,6 +340,11 @@ def main() -> int:
         type=int,
         default=1,
         help="Number of repeated runs to capture timing variance (profiles each run).",
+    )
+    parser.add_argument(
+        "--no-profile",
+        action="store_true",
+        help="Time the step loop without cProfile. Use this for headline wall-clock numbers.",
     )
     args = parser.parse_args()
     _validate_args(args)
@@ -371,6 +391,7 @@ def main() -> int:
             "stdev": statistics.stdev(sps) if len(sps) > 1 else 0.0,
         },
         "runtime_metadata": runtime_metadata,
+        "profiled": not args.no_profile,
         "runs": run_results,
     }
 
