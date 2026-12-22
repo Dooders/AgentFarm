@@ -12,6 +12,7 @@ weights plus ``random``, NumPy, and torch generator state.
 Usage:
     PYTHONHASHSEED=0 python -m scripts.fingerprint_simulation
     PYTHONHASHSEED=0 python -m scripts.fingerprint_simulation --json
+    PYTHONHASHSEED=0 python -m scripts.ci.cross_commit_fingerprint --base origin/dev
 """
 
 from __future__ import annotations
