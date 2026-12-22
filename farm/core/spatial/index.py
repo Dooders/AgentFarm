@@ -116,7 +116,9 @@ class SpatialIndex:
         flush_interval_seconds : float, default 1.0
             Deprecated and ignored. Retained for backward compatibility; flushes are not time-based.
         max_pending_updates_before_flush : int, default 50
-            Deprecated and ignored. Retained for backward compatibility; ``max_batch_size`` controls automatic flushes.
+            Deprecated and ignored. Retained for backward compatibility.
+            Queuing an update triggers a flush when at least ``max_batch_size`` updates
+            are pending. Queries that disallow stale reads can flush smaller batches.
         dirty_region_batch_size : int, default 10
             Number of dirty regions to process per batch
         use_gpu : bool, default False
