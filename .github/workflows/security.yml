@@ -59,10 +59,13 @@ jobs:
       - name: Audit the locked dependency set
         # protobuf 3.19.x: pinned by tianshou 0.4.11 (protobuf~=3.19.0); fix
         #   needs tianshou>=0.5, which is held back for NumPy compatibility.
+        # Pillow CVE-2026-137940: fixed version 13.1.0 is not yet published.
+        # LightGBM CVE-2026-92786: no fix available; avoid untrusted model files.
         # Python 3.10-only exceptions: filelock 4.1.x, Pillow 12.x, and
         #   tornado 6.5.x are the latest releases compatible with Python 3.10;
         #   their audited fixes require Python 3.11+. CVE-2026-126347 is fixed
         #   in tornado 6.6.1 (Python >= 3.11; the 3.10 pin stays at 6.5.10).
+        #   The CVE-2026-144xxx filelock fixes require 4.2.12 or 4.3.0.
         #   PYSEC-2026-4363, CVE-2026-128066, and CVE-2026-128067 are fixed in
         #   Pillow 13, which also requires Python >= 3.11. Remove these
         #   exceptions when Python 3.10 support is dropped.
@@ -73,9 +76,38 @@ jobs:
             --ignore-vuln CVE-2026-96640
             --ignore-vuln CVE-2026-96778
             --ignore-vuln GHSA-78g4-xqwv-q3g8
+            --ignore-vuln CVE-2026-137940
+            --ignore-vuln CVE-2026-92786
           )
           if [[ "${{ matrix.python }}" == "3.10" ]]; then
             ignores+=(
+              --ignore-vuln CVE-2026-144352
+              --ignore-vuln CVE-2026-144336
+              --ignore-vuln CVE-2026-144404
+              --ignore-vuln CVE-2026-144391
+              --ignore-vuln CVE-2026-144393
+              --ignore-vuln CVE-2026-144386
+              --ignore-vuln CVE-2026-144385
+              --ignore-vuln CVE-2026-144333
+              --ignore-vuln CVE-2026-144382
+              --ignore-vuln CVE-2026-144335
+              --ignore-vuln CVE-2026-144342
+              --ignore-vuln CVE-2026-144395
+              --ignore-vuln CVE-2026-144403
+              --ignore-vuln CVE-2026-144353
+              --ignore-vuln CVE-2026-144394
+              --ignore-vuln CVE-2026-144340
+              --ignore-vuln CVE-2026-144387
+              --ignore-vuln CVE-2026-144405
+              --ignore-vuln CVE-2026-144383
+              --ignore-vuln CVE-2026-144384
+              --ignore-vuln CVE-2026-144389
+              --ignore-vuln CVE-2026-144392
+              --ignore-vuln CVE-2026-144339
+              --ignore-vuln CVE-2026-144334
+              --ignore-vuln CVE-2026-144338
+              --ignore-vuln CVE-2026-144381
+              --ignore-vuln CVE-2026-144388
               --ignore-vuln CVE-2026-112906
               --ignore-vuln CVE-2026-112940
               --ignore-vuln CVE-2026-112914
