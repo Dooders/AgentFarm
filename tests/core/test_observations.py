@@ -189,6 +189,22 @@ def test_small_sparse_coo_overwrite_keeps_backend_semantics():
     assert dense.sum().item() == 0.5
 
 
+@pytest.mark.parametrize("reduction", ["max", "sum", "overwrite"])
+@pytest.mark.parametrize("dtype,value", [(torch.float32, float("nan")), (torch.float64, 0.25)])
+def test_small_sparse_other_values_match_scatter(reduction, dtype, value):
+    sparse = SparsePoints("cpu", dtype)
+    sparse.add_point(1, 1, value)
+    reference = SparsePoints("cpu", dtype)
+    reference.add_points([(1, 1, value)] + [(-1, -1, 0.0)] * 8)
+    dense = torch.ones(3, 3, dtype=dtype)
+    expected = dense.clone()
+
+    sparse.apply_to_dense(dense, reduction=reduction)
+    reference.apply_to_dense(expected, reduction=reduction)
+
+    torch.testing.assert_close(dense, expected, rtol=0, atol=0, equal_nan=True)
+
+
 class TestCreateObservationTensor(unittest.TestCase):
     """Test create_observation_tensor factory function."""
 
