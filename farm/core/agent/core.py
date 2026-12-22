@@ -44,7 +44,7 @@ from farm.core.policy_inheritance import (
     apply_p4_policy_warmstart,
 )
 from farm.core.state import AgentState, AgentStateManager
-from farm.core.services.interfaces import IValidationService
+from farm.core.services.interfaces import IMetricsService, IValidationService
 from farm.utils.logging import get_logger
 
 if TYPE_CHECKING:
@@ -1053,6 +1053,18 @@ class AgentCore:
     def validation_service(self, value: IValidationService | None) -> None:
         """Set validation in the shared services container for all components."""
         self.services.validation_service = value
+
+    @property
+    def metrics_service(self) -> IMetricsService | None:
+        """Get the metrics service from the shared services container."""
+        if self.services is None:
+            return None
+        return self.services.metrics_service
+
+    @metrics_service.setter
+    def metrics_service(self, value: IMetricsService | None) -> None:
+        """Set metrics in the shared services container for all components."""
+        self.services.metrics_service = value
 
     def _derive_child_chromosome(
         self, parent_chromosome: HyperparameterChromosome
