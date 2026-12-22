@@ -10,6 +10,9 @@ from farm.core.services.interfaces import (
     ITimeService,
     IValidationService,
 )
+from farm.utils.logging import get_logger
+
+logger = get_logger(__name__)
 
 
 class EnvironmentValidationService(IValidationService):
@@ -189,8 +192,16 @@ class EnvironmentLoggingService(ILoggingService):
                     cause=cause,
                     details=details,
                 )
-            except Exception:
-                pass
+            except Exception as exc:
+                logger.warning(
+                    "health_incident_log_failed",
+                    agent_id=agent_id,
+                    cause=cause,
+                    step_number=step_number,
+                    error_type=type(exc).__name__,
+                    error_message=str(exc),
+                    exc_info=True,
+                )
 
     def update_agent_death(
         self, agent_id: str, death_time: int, cause: str = "starvation"

@@ -6,8 +6,11 @@ Handles health, attacks, defense status, and combat mechanics.
 
 from farm.core.agent.config.component_configs import CombatConfig
 from farm.core.agent.services import AgentServices
+from farm.utils.logging import get_logger
 
 from .base import AgentComponent
+
+logger = get_logger(__name__)
 
 
 class CombatComponent(AgentComponent):
@@ -93,8 +96,15 @@ class CombatComponent(AgentComponent):
                         "defense_reduction": self.config.defense_damage_reduction if self.is_defending else 1.0,
                     },
                 )
-            except Exception:
-                pass
+            except Exception as exc:
+                logger.warning(
+                    "health_incident_log_failed",
+                    agent_id=self.core.agent_id if self.core else "unknown",
+                    cause="combat_damage",
+                    error_type=type(exc).__name__,
+                    error_message=str(exc),
+                    exc_info=True,
+                )
 
         # Check for death
         if self.health <= 0 and self.core:
@@ -124,8 +134,15 @@ class CombatComponent(AgentComponent):
                         "health_capped": self.health == self.config.starting_health,
                     },
                 )
-            except Exception:
-                pass
+            except Exception as exc:
+                logger.warning(
+                    "health_incident_log_failed",
+                    agent_id=self.core.agent_id if self.core else "unknown",
+                    cause="healing",
+                    error_type=type(exc).__name__,
+                    error_message=str(exc),
+                    exc_info=True,
+                )
 
     def start_defense(self) -> None:
         """Start defensive stance for configured duration."""

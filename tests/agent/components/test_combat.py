@@ -6,7 +6,7 @@ defense mechanics, attack/defense strength calculations, and service integration
 """
 
 import pytest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 from farm.core.agent.components.combat import CombatComponent
 from farm.core.agent.config.component_configs import CombatConfig
@@ -656,3 +656,53 @@ class TestIntegrationScenarios:
         component.on_step_start()
         component.on_step_end()
         component.on_terminate()
+
+
+class TestHealthIncidentLoggingFailures:
+    """Failed health-incident writes should warn without changing combat outcomes."""
+
+    def _component_with_failing_logger(self):
+        services = Mock(spec=AgentServices)
+        logging_service = Mock()
+        logging_service.log_health_incident.side_effect = RuntimeError("db write failed")
+        services.logging_service = logging_service
+        services.get_current_time.return_value = 4
+        component = CombatComponent(services, CombatConfig(starting_health=100.0))
+        core = Mock()
+        core.agent_id = "agent-1"
+        component.attach(core)
+        return component
+
+    def test_take_damage_warns_when_health_log_fails(self):
+        component = self._component_with_failing_logger()
+
+        with patch("farm.core.agent.components.combat.logger") as logger:
+            damage = component.take_damage(10.0)
+
+        assert damage == 10.0
+        assert component.health == 90.0
+        logger.warning.assert_called_once_with(
+            "health_incident_log_failed",
+            agent_id="agent-1",
+            cause="combat_damage",
+            error_type="RuntimeError",
+            error_message="db write failed",
+            exc_info=True,
+        )
+
+    def test_heal_warns_when_health_log_fails(self):
+        component = self._component_with_failing_logger()
+        component.health = 80.0
+
+        with patch("farm.core.agent.components.combat.logger") as logger:
+            component.heal(10.0)
+
+        assert component.health == 90.0
+        logger.warning.assert_called_once_with(
+            "health_incident_log_failed",
+            agent_id="agent-1",
+            cause="healing",
+            error_type="RuntimeError",
+            error_message="db write failed",
+            exc_info=True,
+        )
