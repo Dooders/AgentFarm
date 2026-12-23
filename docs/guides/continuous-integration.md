@@ -43,20 +43,20 @@ Dependabot (`.github/dependabot.yml`) opens weekly grouped minor/patch PRs for p
 
 | Job | What it runs | Blocking? |
 |-----|--------------|-----------|
-| `pytest (3.10, ubuntu-latest)`, `pytest (3.12, ubuntu-latest)` | `pytest -m "not slow and not integration" --ignore=tests/test_deterministic_pytest.py --cov=farm --cov-fail-under=90 --cov-report=xml`, two determinism/ID smoke tests, then `scripts/ci/api_smoke.sh` (starts `uvicorn farm.api.server:app`, probes `/openapi.json`, `/docs`, `/api/simulations`, `/api/analysis/modules`). Uploads `coverage.xml` as an artifact. | Yes, via `python` |
+| `pytest (3.11, ubuntu-latest)`, `pytest (3.12, ubuntu-latest)` | `pytest -m "not slow and not integration" --ignore=tests/test_deterministic_pytest.py --cov=farm --cov-fail-under=90 --cov-report=xml`, two determinism/ID smoke tests, then `scripts/ci/api_smoke.sh` (starts `uvicorn farm.api.server:app`, probes `/openapi.json`, `/docs`, `/api/simulations`, `/api/analysis/modules`). Uploads `coverage.xml` as an artifact. | Yes, via `python` |
 | `pytest (3.13, ubuntu-latest)`, `pytest (3.12, windows-latest)`, `pytest (3.12, macos-latest)` | Same suite without the coverage gate. `continue-on-error: true`. | No (informational) |
 | `package` | `python -m build`, `twine check dist/*`, install the wheel into a fresh venv constrained by the lock, run `scripts/ci/package_smoke.py` from outside the checkout (imports the main subsystems, checks the bundled YAML config ships, runs a 5-step simulation). Uploads `dist/`. | Yes, via `python` |
 | `lint` | `ruff check . --output-format=github` (Ruff `0.15.18`) and `make lock-check` (uv `0.14.0`). | Yes, via `python` |
 | `docs-links` | `python scripts/check_docs_links.py` (internal markdown links). | Yes, via `python` |
 | `fingerprint` | Same-runner comparison of `scripts/fingerprint_simulation.py` hashes against the PR baseline (`dev` PRs) or `origin/dev` (`main` PRs). Fails on a hash mismatch unless the PR currently has the `allow-fingerprint-change` label. Push comparisons upload reports but do not fail the gate. | Yes, via `python` |
 | `python` | Gate job: `needs: [pytest, lint, docs-links, package, fingerprint]`, fails if any of them did not succeed. This is the status-check name the branch ruleset requires. | **Required status check** |
-| `js-ui` | `npm ci && npm test -- --runInBand` in `farm/editor/`. Node 20. | **Required status check** |
+| `js-ui` | `npm ci && npm test -- --runInBand` in `farm/editor/`. Node 22. | **Required status check** |
 | `typecheck` | `mypy` scoped by `[tool.mypy]` in `pyproject.toml` to `farm/core`, `farm/api`, `farm/config`. | No — `continue-on-error: true` until the baseline (~400 errors) is cleared |
 | `docs-external-links` | `lychee` over `docs/`, `README.md`, `AGENTS.md`, `CONTRIBUTING.md` using `.lychee.toml`. | No — `continue-on-error: true` (external links flake) |
 
 ### `fingerprint` steps
 
-Runs on Python 3.10 with `PYTHONHASHSEED=0` and a 20-minute job timeout:
+Runs on Python 3.11 with `PYTHONHASHSEED=0` and a 20-minute job timeout:
 
 1. Check out the commit under test and install `requirements-lock.txt`.
 2. Choose a baseline: the PR base SHA for pull requests into `dev`; `origin/dev` for pull requests into `main`; the previous commit for pushes. Skip if a push has no previous commit.
@@ -86,7 +86,7 @@ Both jobs open or comment on a `ci-failure` issue when they fail (see [Scheduled
 
 ### `Reproduce consensus experiment`
 
-Installs from `requirements-ci-lock.txt` (pinned `numpy`, `pandas`, `matplotlib`, `scipy`) plus `pip install -e . --no-deps` and `farm-notary@v0.1.0` on Python 3.12, then:
+Installs from `requirements-ci-lock.txt` (pinned `numpy`, `pandas`, `matplotlib`, `scipy`) plus `pip install -e . --no-deps` and `farm-notary>=0.2.0,<0.3.0` on Python 3.12, then:
 
 1. `run_experiment.py` with a fixed seed into `/tmp/consensus-run`
 2. `run_experiment.py verify-report` (derived artifacts follow from `trials.csv`)
@@ -106,7 +106,7 @@ Branch protection is enforced by the repository ruleset **Protect main and dev**
 Because `python` is a gate job, the required pytest legs, `lint`, `docs-links`, `package`, and `fingerprint` all block merges without a ruleset change. The following still do **not** block and should be added to the ruleset's required checks by a repository admin:
 
 - `deterministic-test` (from `Deterministic Simulation Check`)
-- `pip-audit (3.10)` and `pip-audit (3.12)` (from `security`, path-filtered so they only appear on dependency changes)
+- `pip-audit (3.11)` and `pip-audit (3.12)` (from `security`, path-filtered so they only appear on dependency changes)
 
 ```bash
 # Admin only. Adds deterministic-test to the required checks; keeps the existing ones.
@@ -149,21 +149,21 @@ Local equivalents are listed in [AGENTS.md](../../AGENTS.md) and [Development se
 ## Dependencies and environment pinning
 
 - **Source of truth:** `pyproject.toml` `[project.dependencies]` (runtime) and the `dev` extra (test tooling). `requirements.txt` only contains `-e .[dev]`. Optional extras: `media` (moviepy, for `scripts/animate_simulation.py`) and `notary`.
-- **Lock:** `requirements-lock.txt`, generated by `make lock` (`uv pip compile`, universal across platforms for Python >= 3.10). Without `--upgrade`, uv keeps existing pins, so the file only changes when `pyproject.toml` changes; `make lock-upgrade` moves every pin forward. `make lock-check` (run in the `lint` job) fails when the lock is stale. CI and the Makefile pin uv `0.14.0` because newer uv releases can rewrite environment-marker formatting and fail the check even when package pins are unchanged.
+- **Lock:** `requirements-lock.txt`, generated by `make lock` (`uv pip compile`, universal across platforms for Python >= 3.11). Without `--upgrade`, uv keeps existing pins, so the file only changes when `pyproject.toml` changes; `make lock-upgrade` moves every pin forward. `make lock-check` (run in the `lint` job) fails when the lock is stale. CI and the Makefile pin uv `0.14.0` because newer uv releases can rewrite environment-marker formatting and fail the check even when package pins are unchanged.
 - **Who installs what:**
 
 | Workflow | Python | Dependency source |
 |----------|--------|-------------------|
-| `tests` (`pytest`, `package`, `typecheck`), `nightly-heavy-tests`, `Deterministic Simulation Check`, `Evolution Regression`, `Release` | 3.10 / 3.12 / 3.13 (matrix) or 3.10 | `requirements-lock.txt` + `pip install -e . --no-deps` |
+| `tests` (`pytest`, `package`, `typecheck`), `nightly-heavy-tests`, `Deterministic Simulation Check`, `Evolution Regression`, `Release` | 3.11 / 3.12 / 3.13 (matrix) or 3.11 | `requirements-lock.txt` + `pip install -e . --no-deps` |
 | `latest-deps` | 3.12 | unpinned `pip install -e .[dev]` |
 | `Reproduce consensus experiment` | 3.12 | `requirements-ci-lock.txt` (4 pins) + `--no-deps` |
 
-- **Python floor:** `requires-python = ">=3.10"`. Pillow forks in the lock (12.x on 3.10, 13 on 3.11+) because Pillow 13 fixes advisories but needs 3.11.
+- **Python floor:** `requires-python = ">=3.11"`. Pillow 13 is the floor because it carries the advisory fixes that 12.x does not.
 - **Actions:** SHA-pinned in every workflow; Dependabot keeps them current.
 
 ## Security scanning
 
-- `security.yml` → `pip-audit` runs against `requirements-lock.txt` on Python 3.10 and 3.12 with `--strict`. Advisories that cannot be fixed under current constraints are ignored explicitly, with the reason, in the workflow: the `protobuf` 3.19 advisories pinned by `tianshou 0.4.11`, and the Pillow 12.x advisories on the 3.10 leg (fixed in Pillow 13, which needs 3.11+). Remove an ignore as soon as its constraint lifts.
+- `security.yml` → `pip-audit` runs against `requirements-lock.txt` on Python 3.11 and 3.12 with `--strict`. Advisories that cannot be fixed under current constraints are ignored explicitly, with the reason, in the workflow: Pillow CVE-2026-137940 (no fixed release published) and LightGBM CVE-2026-92786 (no fix available). Remove an ignore as soon as its constraint lifts.
 - `npm audit --audit-level=high` on `farm/editor` is informational; the Jest toolchain carries advisories whose fixes are major upgrades that Dependabot proposes separately.
 - CodeQL is managed through the repository's default setup; findings appear under Security → Code scanning. Do not add a `codeql-action` workflow unless the default setup is disabled.
 

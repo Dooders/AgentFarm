@@ -24,7 +24,7 @@ AgentFarm depends on FarmNotary as an optional extra, not a git submodule:
 pip install -e ".[notary]"
 ```
 
-That extra pins [FarmNotary `v0.1.0`](https://github.com/Dooders/FarmNotary/tree/v0.1.0). A sibling clone (`pip install -e ../FarmNotary`) is still valid for local FarmNotary development.
+That extra pins `farm-notary>=0.2.0,<0.3.0` from PyPI. A sibling clone (`pip install -e ../FarmNotary`) is still valid for local FarmNotary development.
 
 Call site after a runner writes a run directory:
 
