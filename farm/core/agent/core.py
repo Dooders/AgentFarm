@@ -29,6 +29,7 @@ from farm.core.hyperparameter_chromosome import (
     crossover_chromosomes,
     default_reward_weights,
     mutate_chromosome,
+    observation_radius_from_sources,
     reward_weights_from_chromosome,
 )
 from farm.core.environment import _AgentList
@@ -298,7 +299,12 @@ class AgentCore:
         # Maintain a typed hyperparameter track in parallel with action/module genome data.
         self._validate_decision_config_for_hyperparameters()
         try:
-            self.hyperparameter_chromosome = chromosome_from_learning_config(self.config.decision)
+            self.hyperparameter_chromosome = chromosome_from_learning_config(
+                self.config.decision,
+                observation_radius=observation_radius_from_sources(
+                    environment=self.environment,
+                ),
+            )
         except ValueError as exc:
             raise ValueError(
                 "Invalid config.decision values for hyperparameter chromosome initialization: "
@@ -1459,7 +1465,12 @@ class AgentCore:
             # observe a homogeneous population.
             parent_chromosome = getattr(self, "hyperparameter_chromosome", None)
             if parent_chromosome is None:
-                parent_chromosome = chromosome_from_learning_config(self.config.decision)
+                parent_chromosome = chromosome_from_learning_config(
+                    self.config.decision,
+                    observation_radius=observation_radius_from_sources(
+                        environment=self.environment,
+                    ),
+                )
                 self.hyperparameter_chromosome = deepcopy(parent_chromosome)
 
             child_chromosome = self._derive_child_chromosome(parent_chromosome)

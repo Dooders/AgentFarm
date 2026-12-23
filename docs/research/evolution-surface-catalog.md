@@ -108,7 +108,7 @@ Extends `DEFAULT_HYPERPARAMETER_GENES`.
 | `learning_rate` *(existing)* | 1e-6 – 1.0 | 0.001 | log | already there |
 | `gamma` *(existing)* | 0.0 – 1.0 | 0.99 | linear | already there |
 | `epsilon_decay` *(existing)* | ~0 – 1.0 | 0.995 | linear | already there |
-| `memory_size` *(existing)* | 1 – 1e6 | 10000 | linear | already projected to int |
+| `memory_size` *(existing)* | 1 – R-scaled cap (20,000 at default `R=6`) | 10000 | log | already projected to int; upper bound from observation footprint and per-agent budget |
 | `epsilon_start` | 0.0 – 1.0 | 1.0 | linear | exploration aggressiveness |
 | `epsilon_min` | 0.0 – 0.5 | 0.01 | log | floor for exploration |
 | `tau` | 1e-4 – 0.5 | 0.005 | log | soft-update speed; major behaviour driver |
