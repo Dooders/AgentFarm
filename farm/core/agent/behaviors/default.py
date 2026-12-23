@@ -66,6 +66,7 @@ class DefaultAgentBehavior(IAgentBehavior):
         next_state: torch.Tensor,
         done: bool,
         train_now: bool = True,
+        log_action: bool = True,
     ) -> None:
         """
         No learning in default behavior.
@@ -77,6 +78,7 @@ class DefaultAgentBehavior(IAgentBehavior):
             next_state: State after action
             done: Whether episode ended
             train_now: Whether to execute training immediately (unused)
+            log_action: Whether to write an action log row (unused)
         """
         pass
     

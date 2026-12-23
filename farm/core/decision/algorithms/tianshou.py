@@ -144,6 +144,7 @@ class TianshouWrapper(RLAlgorithm):
 
         # Initialize algorithm
         self.policy = None
+        self.training_enabled = bool(getattr(type(self), "training_enabled", True))
         self._initialize_policy()
         self._apply_eps_to_policy(initial=True)
 
@@ -1420,7 +1421,12 @@ class TianshouWrapper(RLAlgorithm):
         centered_rewards = rewards - float(np.mean(rewards))
         return np.abs(centered_rewards) + 1e-6
 
-    def train_on_batch(self, batch: Dict[str, Any], **kwargs: Any) -> Dict[str, float]:
+    def train_on_batch(
+        self,
+        batch: Dict[str, Any],
+        include_latest: bool = False,
+        **kwargs: Any,
+    ) -> Dict[str, float]:
         """Train the algorithm on a batch of experiences.
 
         Args:
@@ -1438,9 +1444,30 @@ class TianshouWrapper(RLAlgorithm):
             import torch
             from tianshou.data import Batch
 
-            if len(self.replay_buffer) >= self.batch_size:
-                sampled_batch = self.replay_buffer.sample(self.batch_size)
+            buffer_size = len(self.replay_buffer)
+            train_batch_size = self.batch_size if not include_latest else min(self.batch_size, buffer_size)
+            if buffer_size >= train_batch_size > 0:
+                sampled_batch = self.replay_buffer.sample(train_batch_size)
                 indices = np.asarray(sampled_batch["indices"])
+                if include_latest:
+                    latest_index = (
+                        len(self.replay_buffer) - 1
+                        if len(self.replay_buffer) < self.replay_buffer.max_size
+                        else (self.replay_buffer.position - 1) % self.replay_buffer.max_size
+                    )
+                    if latest_index not in set(int(index) for index in indices):
+                        indices = indices.copy()
+                        indices[-1] = latest_index
+                        latest = self.replay_buffer.buffer[latest_index]
+                        sampled_batch = dict(sampled_batch)
+                        for key in ("state", "action", "reward", "next_state", "done"):
+                            values = list(sampled_batch[key])
+                            values[-1] = latest[key]
+                            sampled_batch[key] = values
+                        if "is_weights" in sampled_batch:
+                            weights = list(sampled_batch["is_weights"])
+                            weights[-1] = 1.0
+                            sampled_batch["is_weights"] = weights
                 is_weights = np.asarray(sampled_batch["is_weights"], dtype=np.float32)
 
                 states_np = np.asarray(sampled_batch["state"])
@@ -1486,7 +1513,7 @@ class TianshouWrapper(RLAlgorithm):
 
                 # Train the policy
                 result = self.policy.learn(
-                    tianshou_batch, batch_size=self.batch_size, repeat=1  # type: ignore
+                    tianshou_batch, batch_size=train_batch_size, repeat=1  # type: ignore
                 )
 
                 # Update PER priorities after optimizer step (uniform sampling ignores them).
