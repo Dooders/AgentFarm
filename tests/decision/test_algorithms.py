@@ -505,11 +505,13 @@ class TestAlgorithmBenchmark(unittest.TestCase):
             print(f"Benchmark state_dim: {benchmark.state_dim}")
             raise
 
-    @patch("time.time")
+    @patch("farm.core.decision.algorithms.benchmark.time")
     def test_run_single_algorithm(self, mock_time):
         """Test running benchmark for a single algorithm."""
-        # Provide enough time values for logging system and benchmark
-        mock_time.side_effect = [0.0, 1.0, 1.5, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0, 10.0]
+        # Mock the clock only where the benchmark reads it. Patching ``time.time`` globally also
+        # feeds these values to logging on every thread, so a record logged by a leftover
+        # background thread could exhaust them mid-test.
+        mock_time.time.side_effect = [0.0, 1.0]
 
         result = self.benchmark.run_single_algorithm(
             "mlp", {"hidden_layer_sizes": (4,), "max_iter": 10}, seed=42
@@ -523,9 +525,8 @@ class TestAlgorithmBenchmark(unittest.TestCase):
 
     def test_run_benchmark(self):
         """Test running full benchmark."""
-        # Provide enough time values for logging system and benchmark
-        time_values = [float(i) for i in range(20)]  # More values for logging system
-        with patch("time.time", side_effect=time_values):
+        with patch("farm.core.decision.algorithms.benchmark.time") as mock_time:
+            mock_time.time.side_effect = [float(i) for i in range(20)]
             results = self.benchmark.run_benchmark(seeds=[42, 43])
 
         self.assertEqual(len(results), 2)

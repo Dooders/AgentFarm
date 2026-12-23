@@ -287,10 +287,12 @@ class TestAlgorithmBenchmarkingIntegration(unittest.TestCase):
 
         # Run with different seeds - these should produce different results
         # because the algorithm will use different random states
-        with patch("time.time", side_effect=range(10)):
+        with patch("farm.core.decision.algorithms.benchmark.time") as mock_time:
+            mock_time.time.side_effect = range(10)
             results1 = benchmark.run_benchmark(seeds=[42])
 
-        with patch("time.time", side_effect=range(10, 20)):
+        with patch("farm.core.decision.algorithms.benchmark.time") as mock_time:
+            mock_time.time.side_effect = range(10, 20)
             results2 = benchmark.run_benchmark(seeds=[123])
 
         # Results should be different due to different seeds affecting algorithm initialization
