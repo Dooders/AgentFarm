@@ -163,8 +163,9 @@ class LearningAgentBehavior(IAgentBehavior):
                 log_action=log_action,
             )
         except Exception as e:
-            # Log but don't crash on update failure
+            # Log but don't crash here; callers decide whether to swallow.
             logger.warning(f"Failed to update decision module: {e}", exc_info=True)
+            raise
     
     def reset(self) -> None:
         """Reset behavior state."""

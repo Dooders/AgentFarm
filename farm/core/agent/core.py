@@ -797,7 +797,6 @@ class AgentCore:
         # once by ``terminate()``; skip a second write in that case.
         try:
             if not self._terminal_transition_stored:
-                experiences_before = self._experience_count()
                 self.behavior.update(
                     state=state_tensor,
                     action=action,
@@ -806,11 +805,8 @@ class AgentCore:
                     done=not self.alive,
                     train_now=train_now,
                 )
-                experiences_after = self._experience_count()
-                stored = experiences_before is None or (
-                    experiences_after is not None and experiences_after > experiences_before
-                )
-                if not self.alive and stored:
+                if not self.alive:
+                    self._train_terminal_transition()
                     self._terminal_transition_stored = True
         except Exception as e:
             # Log but don't crash on behavior update failure
@@ -982,7 +978,6 @@ class AgentCore:
             # Store first; deferred training never revisits a removed agent, and
             # train-frequency gating would otherwise skip the only chance for
             # this terminal sample to reach a Q-target.
-            experiences_before = self._experience_count()
             self.behavior.update(
                 state=state_tensor,
                 action=action,
@@ -992,19 +987,6 @@ class AgentCore:
                 train_now=False,
                 log_action=pending is not None,
             )
-            experiences_after = self._experience_count()
-            if (
-                experiences_before is not None
-                and experiences_after is not None
-                and experiences_after <= experiences_before
-            ):
-                logger.warning(
-                    "terminal_transition_not_stored",
-                    agent_id=self.agent_id,
-                    experiences_before=experiences_before,
-                    experiences_after=experiences_after,
-                )
-                return
             self._train_terminal_transition()
             self._terminal_transition_stored = True
             self._last_observation = next_state
@@ -1022,20 +1004,6 @@ class AgentCore:
         if torch.is_tensor(observation):
             return observation.detach().clone()
         return observation
-
-    def _experience_count(self) -> Optional[int]:
-        """Return replay size for learning agents, or ``None`` if there is no buffer."""
-        decision_module = getattr(self.behavior, "decision_module", None)
-        algorithm = getattr(decision_module, "algorithm", None) if decision_module is not None else None
-        if algorithm is None:
-            return None
-        buffer = getattr(algorithm, "replay_buffer", None)
-        if buffer is not None:
-            return len(buffer)
-        memory = getattr(algorithm, "memory", None)
-        if memory is not None:
-            return len(memory)
-        return None
 
     def _train_terminal_transition(self) -> None:
         """Run one learning update so the death penalty can reach a Q-target."""

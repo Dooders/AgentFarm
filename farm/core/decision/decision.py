@@ -880,6 +880,7 @@ class DecisionModule:
 
         except Exception as e:
             logger.error(f"Error updating DecisionModule for agent {self.agent_id}: {e}")
+            raise
 
     def get_action_probabilities(self, state: torch.Tensor) -> np.ndarray:
         """Get action probabilities for the given state.

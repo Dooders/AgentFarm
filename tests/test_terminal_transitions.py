@@ -7,7 +7,7 @@ import pytest
 import torch
 
 from farm.config import SimulationConfig
-from farm.core.action import Action
+from farm.core.action import Action, action_name_to_index
 from farm.core.agent import AgentComponentConfig, AgentFactory, AgentServices
 from farm.core.environment import Environment
 from farm.core.hyperparameter_chromosome import default_reward_weights
@@ -223,6 +223,24 @@ def test_failed_step_clears_pending_transition(learning_world):
     assert len(terminals) == 1
     death_penalty = default_reward_weights()["reward_death_penalty"]
     assert terminals[0]["reward"] <= -death_penalty
+    assert terminals[0]["action"] == action_name_to_index("pass")
+
+
+def test_full_replay_buffer_still_stores_one_terminal_transition(learning_world):
+    _, agent, _, _ = learning_world
+    buffer = agent.behavior.decision_module.algorithm.replay_buffer
+    observation = agent._create_observation().detach().cpu().numpy()
+    buffer.max_size = 2
+    buffer.append(observation, 0, 0.1, observation, False)
+    buffer.append(observation, 0, 0.1, observation, False)
+    assert len(buffer) == 2
+
+    agent.take_damage(1000.0)
+
+    assert not agent.alive
+    terminals = _terminal(agent)
+    assert len(terminals) == 1
+    assert agent._terminal_transition_stored
 
 
 def test_off_turn_death_reuses_last_observation(learning_world):
