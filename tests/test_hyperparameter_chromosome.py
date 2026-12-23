@@ -1354,6 +1354,36 @@ class TestMemorySizeGeneBound(unittest.TestCase):
         encoded_high = gene.encode(10_000.0)
         self.assertLess(encoded_low, encoded_high)
 
+    def test_memory_size_log_decode_round_trips_upper_bound(self):
+        chromosome = chromosome_from_values({"memory_size": 20_000.0})
+        gene = chromosome.get_gene("memory_size")
+        encoded = gene.encode(gene.max_value)
+        self.assertEqual(encoded, 255)
+        decoded = gene.decode(encoded)
+        self.assertEqual(decoded, gene.max_value)
+        restored = decode_chromosome(encode_chromosome(chromosome), template=chromosome)
+        self.assertEqual(restored.get_value("memory_size"), gene.max_value)
+        restored_vector = decode_chromosome_vector(
+            encode_chromosome_vector(chromosome),
+            template=chromosome,
+        )
+        self.assertEqual(restored_vector.get_value("memory_size"), gene.max_value)
+
+        r12 = default_hyperparameter_chromosome(observation_radius=12)
+        r12_gene = r12.get_gene("memory_size")
+        r12_chromosome = r12.with_overrides({"memory_size": r12_gene.max_value})
+        r12_decoded = r12_gene.decode(r12_gene.encode(r12_gene.max_value))
+        self.assertEqual(r12_decoded, r12_gene.max_value)
+        r12_restored = decode_chromosome(
+            encode_chromosome(r12_chromosome),
+            template=r12_chromosome,
+        )
+        self.assertEqual(r12_restored.get_value("memory_size"), r12_gene.max_value)
+
+    def test_budget_smaller_than_one_transition_is_rejected(self):
+        with self.assertRaises(ValueError):
+            compute_max_memory_size(per_agent_budget_bytes=1000)
+
     def test_larger_radius_rejects_default_r_cap_value(self):
         with self.assertRaises(ValueError):
             chromosome_from_values(

@@ -1108,7 +1108,10 @@ def _denormalize_real_value(
     min_log = math.log10(min_value)
     max_log = math.log10(max_value)
     decoded_log = min_log + normalized_value * (max_log - min_log)
-    return math.pow(10.0, decoded_log)
+    decoded = math.pow(10.0, decoded_log)
+    # log10/pow round-trips can overshoot the inclusive gene bounds by a few ULPs,
+    # which would otherwise make decode reject a valid encoded maximum.
+    return min(max(decoded, min_value), max_value)
 
 
 def _resolve_encoding_spec(
