@@ -551,7 +551,7 @@ class AgentCore:
 
         # Get current state and decision
         state_tensor = self._create_observation()
-        self._last_observation = state_tensor
+        self._last_observation = self._clone_observation(state_tensor)
 
         # Get enabled actions (for curriculum learning)
         enabled_actions = self._get_enabled_actions()
@@ -686,7 +686,7 @@ class AgentCore:
 
         # Store pre-action state
         pre_action_state = self.state.snapshot(self.services.get_current_time())
-        self._pending_transition = (state_tensor, action, pre_action_state)
+        self._pending_transition = (self._clone_observation(state_tensor), action, pre_action_state)
         try:
             self._execute_action_body(action, state_tensor, pre_action_state)
         finally:
@@ -816,7 +816,7 @@ class AgentCore:
             # Log but don't crash on behavior update failure
             logger.warning(f"Failed to update behavior for agent {self.agent_id}: {e}", exc_info=True)
         if self.alive:
-            self._last_observation = next_state_tensor
+            self._last_observation = self._clone_observation(next_state_tensor)
 
     def _reward_weights(self) -> Dict[str, float]:
         """Return this agent's intrinsic-reward (goal) weights.
@@ -955,14 +955,20 @@ class AgentCore:
 
         pending = self._pending_transition
         try:
-            self._invalidate_obs_cache()
-            next_state = self._create_observation()
             if pending is not None:
                 state_tensor, action, pre_state = pending
+                self._invalidate_obs_cache()
+                next_state = self._clone_observation(self._create_observation())
             else:
-                state_tensor = self._last_observation if self._last_observation is not None else next_state
                 action = action_registry.get("pass")
                 pre_state = self.state.snapshot(self.services.get_current_time())
+                if self._last_observation is not None:
+                    state_tensor = self._last_observation
+                    next_state = self._last_observation
+                else:
+                    self._invalidate_obs_cache()
+                    state_tensor = self._clone_observation(self._create_observation())
+                    next_state = state_tensor
             if action is None:
                 logger.warning(
                     "terminal_transition_missing_action",
@@ -984,6 +990,7 @@ class AgentCore:
                 next_state=next_state,
                 done=True,
                 train_now=False,
+                log_action=pending is not None,
             )
             experiences_after = self._experience_count()
             if (
@@ -1010,6 +1017,12 @@ class AgentCore:
                 exc_info=True,
             )
 
+    def _clone_observation(self, observation: torch.Tensor) -> torch.Tensor:
+        """Return an independent copy so later cache rebuilds cannot rewrite it."""
+        if torch.is_tensor(observation):
+            return observation.detach().clone()
+        return observation
+
     def _experience_count(self) -> Optional[int]:
         """Return replay size for learning agents, or ``None`` if there is no buffer."""
         decision_module = getattr(self.behavior, "decision_module", None)
@@ -1031,20 +1044,22 @@ class AgentCore:
         if algorithm is None:
             return
 
+        if getattr(algorithm, "training_enabled", True) is False:
+            return
+
         buffer = getattr(algorithm, "replay_buffer", None)
         if buffer is None:
             buffer = getattr(algorithm, "memory", None)
-        batch_size = int(getattr(algorithm, "batch_size", 0) or 0)
-        if buffer is None or batch_size <= 0 or len(buffer) < batch_size:
+        if buffer is None or len(buffer) <= 0:
             return
 
-        # Bypass ``should_train()`` / train-frequency gating: this is the last
-        # update the agent will ever receive.
+        # Bypass train-frequency gating, but keep explicit training-disable
+        # switches used by fingerprint and profiling runs.
         train_on_batch = getattr(algorithm, "train_on_batch", None)
         train_fn = getattr(algorithm, "train", None)
         try:
             if callable(train_on_batch):
-                train_on_batch({})
+                train_on_batch({}, include_latest=True)
             elif callable(train_fn):
                 train_fn(batch=None)
             else:

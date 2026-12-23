@@ -766,6 +766,7 @@ class DecisionModule:
         done: bool,
         enabled_actions: Optional[List[int]] = None,
         train_now: bool = True,
+        log_action: bool = True,
     ):
         """Update the decision module with experience, respecting curriculum restrictions.
 
@@ -777,6 +778,7 @@ class DecisionModule:
             done: Whether episode is done
             enabled_actions: Optional list of enabled action indices at time of action
             train_now: Whether to execute an immediate training update if ready
+            log_action: Whether to write an ``agent_actions`` row for this update
         """
         try:
             # Convert action index back to full action space if curriculum is active
@@ -798,7 +800,7 @@ class DecisionModule:
                 )
 
                 # Log learning experience to database if available
-                if self._has_database_logger():
+                if log_action and self._has_database_logger():
                     try:
                         # Get step number - use a fallback if time_service is not available
                         step_number = None

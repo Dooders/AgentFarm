@@ -259,15 +259,18 @@ def _patched_no_training(enabled: bool) -> Iterator[None]:
     from farm.core.decision.algorithms.tianshou import TianshouWrapper
 
     original_should_train = TianshouWrapper.should_train
+    original_training_enabled = getattr(TianshouWrapper, "training_enabled", True)
 
     def _no_train(self) -> bool:
         return False
 
     TianshouWrapper.should_train = _no_train
+    TianshouWrapper.training_enabled = False
     try:
         yield
     finally:
         TianshouWrapper.should_train = original_should_train
+        TianshouWrapper.training_enabled = original_training_enabled
 
 
 def default_scenarios(seeds: Sequence[int] = DEFAULT_SEEDS) -> List[Dict[str, Any]]:

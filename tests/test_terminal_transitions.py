@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import numpy as np
 import pytest
+import torch
 
 from farm.config import SimulationConfig
 from farm.core.action import Action
@@ -221,6 +223,86 @@ def test_failed_step_clears_pending_transition(learning_world):
     assert len(terminals) == 1
     death_penalty = default_reward_weights()["reward_death_penalty"]
     assert terminals[0]["reward"] <= -death_penalty
+
+
+def test_off_turn_death_reuses_last_observation(learning_world):
+    _, agent, _, _ = learning_world
+    agent.step()
+    last = agent._last_observation
+    assert last is not None
+    agent.take_damage(1000.0)
+
+    terminal = _terminal(agent)[0]
+    assert torch_equal(terminal["state"], last)
+    assert torch_equal(terminal["next_state"], last)
+
+
+def test_in_action_death_keeps_pre_action_observation(learning_world):
+    _, agent, _, _ = learning_world
+    observed = {}
+
+    def fatal_pass(target):
+        observed["pre"] = target._clone_observation(target._create_observation())
+        target.take_damage(1000.0)
+        return {"success": True, "error": None, "details": {}}
+
+    agent.behavior.decide_action = lambda *_args, **_kwargs: Action("pass", 0.05, fatal_pass)
+    agent.step()
+
+    terminal = _terminal(agent)[0]
+    assert torch_equal(terminal["state"], observed["pre"])
+
+
+def test_terminal_training_respects_disable_switch(learning_world):
+    environment, agent, _, _ = learning_world
+    environment.defer_learning_training = True
+    resource = agent.get_component("resource")
+    resource.level = 20.0
+    agent.state.update_resource_level(20.0)
+    for _ in range(8):
+        agent.step()
+
+    algorithm = agent.behavior.decision_module.algorithm
+    algorithm.training_enabled = False
+    train_calls = {"count": 0}
+    original_train = algorithm.train_on_batch
+
+    def counting_train(*args, **kwargs):
+        train_calls["count"] += 1
+        return original_train(*args, **kwargs)
+
+    algorithm.train_on_batch = counting_train
+    agent.take_damage(1000.0)
+
+    assert not agent.alive
+    assert len(_terminal(agent)) == 1
+    assert train_calls["count"] == 0
+
+
+def test_terminal_training_runs_before_full_batch(learning_world):
+    _, agent, _, _ = learning_world
+    algorithm = agent.behavior.decision_module.algorithm
+    train_calls = {"count": 0, "include_latest": None}
+    original_train = algorithm.train_on_batch
+
+    def counting_train(*args, **kwargs):
+        train_calls["count"] += 1
+        train_calls["include_latest"] = kwargs.get("include_latest")
+        return original_train(*args, **kwargs)
+
+    algorithm.train_on_batch = counting_train
+    agent.step()
+    agent.take_damage(1000.0)
+
+    assert len(_transitions(agent)) < algorithm.batch_size
+    assert train_calls["count"] == 1
+    assert train_calls["include_latest"] is True
+
+
+def torch_equal(left, right) -> bool:
+    left_t = left if torch.is_tensor(left) else torch.as_tensor(np.asarray(left))
+    right_t = right if torch.is_tensor(right) else torch.as_tensor(np.asarray(right))
+    return bool(torch.equal(left_t.cpu(), right_t.cpu()))
 
 
 def test_terminal_transition_counts_are_deterministic():
