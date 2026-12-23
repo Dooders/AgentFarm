@@ -1,0 +1,167 @@
+"""Terminal learning transitions are stored once per death with the death penalty."""
+
+from __future__ import annotations
+
+import pytest
+
+from farm.config import SimulationConfig
+from farm.core.agent import AgentComponentConfig, AgentFactory, AgentServices
+from farm.core.environment import Environment
+from farm.core.hyperparameter_chromosome import default_reward_weights
+from farm.core.simulation import init_random_seeds
+
+
+def _learning_world(*, seed: int = 11, starvation_threshold: int = 3, initial_resources: float = 5.0):
+    init_random_seeds(seed)
+    config = SimulationConfig.from_centralized_config(environment="testing")
+    config.database.use_in_memory_db = True
+    config.agent_behavior.starvation_threshold = starvation_threshold
+    config.seed = seed
+    environment = Environment(
+        width=20,
+        height=20,
+        resource_distribution={"amount": 0},
+        config=config,
+        db_path=None,
+    )
+    services = AgentServices(
+        spatial_service=environment.spatial_service,
+        time_service=getattr(environment, "time_service", None),
+        metrics_service=getattr(environment, "metrics_service", None),
+        logging_service=getattr(environment, "logging_service", None),
+        validation_service=getattr(environment, "validation_service", None),
+        lifecycle_service=getattr(environment, "lifecycle_service", None),
+    )
+    factory = AgentFactory(services)
+    agent_config = AgentComponentConfig.from_simulation_config(config)
+    agent = factory.create_learning_agent(
+        "learner",
+        (5.0, 5.0),
+        initial_resources=initial_resources,
+        config=agent_config,
+        environment=environment,
+    )
+    environment.add_agent(agent)
+    return environment, agent, factory, agent_config
+
+
+def _transitions(agent) -> list[dict]:
+    algorithm = agent.behavior.decision_module.algorithm
+    buffer = getattr(algorithm, "replay_buffer", None)
+    if buffer is not None and hasattr(buffer, "buffer"):
+        return list(buffer.buffer)
+    memory = getattr(algorithm, "memory", None)
+    if memory is not None:
+        return [
+            {"state": item[0], "action": item[1], "reward": item[2], "next_state": item[3], "done": item[4]}
+            for item in memory
+        ]
+    raise AssertionError("learning agent has no replay buffer")
+
+
+def _terminal(agent) -> list[dict]:
+    return [transition for transition in _transitions(agent) if transition["done"]]
+
+
+@pytest.fixture
+def learning_world():
+    environment, agent, factory, agent_config = _learning_world()
+    try:
+        yield environment, agent, factory, agent_config
+    finally:
+        environment.cleanup()
+
+
+def test_starvation_death_stores_one_terminal_transition(learning_world):
+    environment, agent, _, _ = learning_world
+    resource = agent.get_component("resource")
+    resource.level = 0.0
+    agent.state.update_resource_level(0.0)
+
+    for _ in range(resource.config.starvation_threshold + 1):
+        if agent.alive:
+            agent.step()
+
+    assert not agent.alive
+    terminals = _terminal(agent)
+    assert len(terminals) == 1
+    death_penalty = default_reward_weights()["reward_death_penalty"]
+    assert terminals[0]["reward"] <= -death_penalty
+    living = [transition for transition in _transitions(agent) if not transition["done"]]
+    assert all(transition["reward"] > -death_penalty for transition in living)
+
+
+def test_combat_death_stores_one_terminal_transition(learning_world):
+    _, agent, _, _ = learning_world
+    for _ in range(3):
+        agent.step()
+    living_before = len(_transitions(agent))
+    assert living_before >= 1
+    assert all(not transition["done"] for transition in _transitions(agent))
+
+    agent.take_damage(1000.0)
+
+    assert not agent.alive
+    terminals = _terminal(agent)
+    assert len(terminals) == 1
+    death_penalty = default_reward_weights()["reward_death_penalty"]
+    assert terminals[0]["reward"] <= -death_penalty
+    assert len(_transitions(agent)) == living_before + 1
+
+
+def test_terminate_is_idempotent_for_terminal_storage(learning_world):
+    _, agent, _, _ = learning_world
+    agent.step()
+    agent.terminate()
+    agent.terminate()
+
+    assert not agent.alive
+    assert len(_terminal(agent)) == 1
+
+
+def test_non_learning_agent_death_does_not_raise(learning_world):
+    environment, _, factory, agent_config = learning_world
+    agent = factory.create_default_agent(
+        "random",
+        (8.0, 8.0),
+        initial_resources=0.0,
+        config=agent_config,
+        environment=environment,
+    )
+    environment.add_agent(agent)
+    resource = agent.get_component("resource")
+    resource.level = 0.0
+
+    for _ in range(resource.config.starvation_threshold + 1):
+        if agent.alive:
+            agent.step()
+
+    assert not agent.alive
+    agent.take_damage(1000.0)
+    assert not agent.alive
+
+
+def test_death_penalty_uses_agent_reward_weight(learning_world):
+    _, agent, _, _ = learning_world
+    weights = agent._reward_weights()
+    agent.take_damage(1000.0)
+
+    terminals = _terminal(agent)
+    assert len(terminals) == 1
+    assert terminals[0]["reward"] <= -weights["reward_death_penalty"]
+
+
+def test_terminal_transition_counts_are_deterministic():
+    def run(seed: int) -> tuple[int, int, tuple[float, ...]]:
+        environment, agent, _, _ = _learning_world(seed=seed, starvation_threshold=2, initial_resources=0.0)
+        try:
+            for _ in range(4):
+                if agent.alive:
+                    agent.step()
+            terminals = _terminal(agent)
+            rewards = tuple(round(float(item["reward"]), 6) for item in terminals)
+            return int(not agent.alive), len(terminals), rewards
+        finally:
+            environment.cleanup()
+
+    assert run(22) == run(22)

@@ -260,6 +260,13 @@ class AgentCore:
         self._obs_cache: Optional[torch.Tensor] = None
         self._obs_cache_valid: bool = False
 
+        # Last observation / in-flight action context used to store exactly one
+        # terminal replay transition when ``terminate()`` runs (starvation,
+        # combat on another agent's turn, or death during this agent's action).
+        self._last_observation: Optional[torch.Tensor] = None
+        self._pending_transition: Optional[tuple[torch.Tensor, Action, AgentState]] = None
+        self._terminal_transition_stored: bool = False
+
         # Attach all components
         for component in components:
             self.attach_component(component)
@@ -544,6 +551,7 @@ class AgentCore:
 
         # Get current state and decision
         state_tensor = self._create_observation()
+        self._last_observation = state_tensor
 
         # Get enabled actions (for curriculum learning)
         enabled_actions = self._get_enabled_actions()
@@ -678,6 +686,7 @@ class AgentCore:
 
         # Store pre-action state
         pre_action_state = self.state.snapshot(self.services.get_current_time())
+        self._pending_transition = (state_tensor, action, pre_action_state)
 
         # Capture resource level before action execution for accurate logging
         resources_before = pre_action_state.resource_level
@@ -771,19 +780,25 @@ class AgentCore:
             and getattr(self.environment, "defer_learning_training", False)
         )
 
-        # Update behavior with experience
+        # Update behavior with experience. Death during this action is stored
+        # once by ``terminate()``; skip a second write in that case.
         try:
-            self.behavior.update(
-                state=state_tensor,
-                action=action,
-                reward=reward,
-                next_state=next_state_tensor,
-                done=not self.alive,
-                train_now=train_now,
-            )
+            if not self._terminal_transition_stored:
+                self.behavior.update(
+                    state=state_tensor,
+                    action=action,
+                    reward=reward,
+                    next_state=next_state_tensor,
+                    done=not self.alive,
+                    train_now=train_now,
+                )
         except Exception as e:
             # Log but don't crash on behavior update failure
             logger.warning(f"Failed to update behavior for agent {self.agent_id}: {e}", exc_info=True)
+        finally:
+            self._pending_transition = None
+            if self.alive:
+                self._last_observation = next_state_tensor
 
     def _reward_weights(self) -> Dict[str, float]:
         """Return this agent's intrinsic-reward (goal) weights.
@@ -869,12 +884,17 @@ class AgentCore:
         Terminate the agent.
 
         Calls on_terminate on all components and marks agent as dead.
+        The first successful call stores exactly one terminal learning
+        transition with ``done=True`` and the death penalty applied.
         """
         if not self.alive:
             return
 
         self.alive = False
         self.state.set_dead(self.services.get_current_time())
+        # Store while the agent is still registered so the terminal observation
+        # can be built from the current world state.
+        self._store_terminal_transition()
 
         # Notify all components
         for component_name, component in self._components.items():
@@ -903,6 +923,60 @@ class AgentCore:
                     error_message=str(exc),
                     exc_info=True,
                 )
+
+    def _store_terminal_transition(self) -> None:
+        """Push one ``done=True`` transition with the death penalty applied.
+
+        Starvation and off-turn combat deaths have no in-flight action, so the
+        last observation is used as both ``state`` and ``next_state`` and the
+        stored action is ``pass``. A death during this agent's own action uses
+        the pending pre-action observation and action instead.
+        """
+        if self._terminal_transition_stored:
+            return
+
+        pending = self._pending_transition
+        try:
+            self._invalidate_obs_cache()
+            next_state = self._create_observation()
+            if pending is not None:
+                state_tensor, action, pre_state = pending
+            else:
+                state_tensor = self._last_observation if self._last_observation is not None else next_state
+                action = action_registry.get("pass")
+                pre_state = self.state.snapshot(self.services.get_current_time())
+            if action is None:
+                logger.warning(
+                    "terminal_transition_missing_action",
+                    agent_id=self.agent_id,
+                )
+                return
+
+            self._update_state_snapshot()
+            post_state = self.state.snapshot(self.services.get_current_time())
+            reward = self._calculate_reward(pre_state, post_state, action)
+            train_now = not (
+                self.environment is not None
+                and getattr(self.environment, "defer_learning_training", False)
+            )
+            self.behavior.update(
+                state=state_tensor,
+                action=action,
+                reward=reward,
+                next_state=next_state,
+                done=True,
+                train_now=train_now,
+            )
+            self._terminal_transition_stored = True
+            self._last_observation = next_state
+        except Exception as exc:
+            logger.warning(
+                "terminal_transition_store_failed",
+                agent_id=self.agent_id,
+                error_type=type(exc).__name__,
+                error_message=str(exc),
+                exc_info=True,
+            )
 
     # Properties delegating to components
 

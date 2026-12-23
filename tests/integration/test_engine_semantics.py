@@ -8,9 +8,11 @@ from farm.core.action import ActionType, move_action
 from farm.core.agent import AgentComponentConfig, AgentFactory, AgentServices
 from farm.core.channels import Channel
 from farm.core.environment import Environment
+from farm.core.hyperparameter_chromosome import default_reward_weights
 from farm.core.observations import ObservationConfig
 from farm.core.resources import Resource
 from farm.core.services.implementations import EnvironmentValidationService
+from farm.core.simulation import run_simulation
 
 
 @pytest.fixture
@@ -132,5 +134,61 @@ def test_resources_channel_sees_nearby_resources(agent_position, observation_rad
             expected[observation_radius + dy, observation_radius + dx] = 0.5
         assert resources_layer.shape == (size, size)
         assert torch.allclose(resources_layer, expected)
+    finally:
+        environment.cleanup()
+
+
+def _agent_transitions(agent) -> list[dict]:
+    algorithm = getattr(getattr(agent.behavior, "decision_module", None), "algorithm", None)
+    if algorithm is None:
+        return []
+    buffer = getattr(algorithm, "replay_buffer", None)
+    if buffer is not None and hasattr(buffer, "buffer"):
+        return list(buffer.buffer)
+    memory = getattr(algorithm, "memory", None)
+    if memory is None:
+        return []
+    return [
+        {"reward": item[2], "done": item[4]}
+        for item in memory
+    ]
+
+
+def test_every_death_stores_a_terminal_transition():
+    """Every death stores exactly one ``done=True`` transition with the death penalty."""
+    config = SimulationConfig.from_centralized_config(environment="development")
+    config.database.use_in_memory_db = True
+    config.database.persist_db_on_completion = False
+    config.resources.initial_resources = 0
+    known = {}
+
+    def remember(environment):
+        for agent in environment._agent_objects.values():
+            known[agent.agent_id] = agent
+
+    environment = run_simulation(
+        num_steps=45,
+        config=config,
+        path=None,
+        save_config=False,
+        seed=22,
+        disable_console_logging=True,
+        on_environment_ready=remember,
+        on_step_end=lambda env, _step: remember(env),
+    )
+    try:
+        dead = [agent for agent in known.values() if not agent.alive]
+        assert dead, "expected starvation deaths in a zero-resource run"
+        death_penalty = default_reward_weights()["reward_death_penalty"]
+        terminal_count = 0
+        for agent in known.values():
+            terminals = [transition for transition in _agent_transitions(agent) if transition["done"]]
+            if agent.alive:
+                assert terminals == []
+            else:
+                assert len(terminals) == 1
+                assert terminals[0]["reward"] <= -death_penalty
+                terminal_count += 1
+        assert terminal_count == len(dead)
     finally:
         environment.cleanup()
