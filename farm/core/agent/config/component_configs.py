@@ -190,6 +190,15 @@ class RewardConfig:
     # Reward calculation strategy
     use_delta_rewards: bool = True
     """Whether to use delta-based rewards (better for RL)."""
+
+    include_metabolic_cost: bool = True
+    """Whether the training reward includes this step's base metabolic consumption.
+
+    ``True`` (default) measures resource change from the pre-step baseline captured
+    before ``on_step_start``, so the per-step RL reward includes metabolism.
+    ``False`` measures from the post-metabolism baseline captured after
+    ``on_step_start`` and before the action executes.
+    """
     
     normalize_rewards: bool = False
     """Whether to normalize rewards to [-1, 1] range."""

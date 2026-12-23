@@ -267,6 +267,12 @@ class AgentCore:
         self._pending_transition: Optional[tuple[torch.Tensor, Action, AgentState]] = None
         self._terminal_transition_stored: bool = False
 
+        # Explicit reward baselines for the current step. Captured from live
+        # component values so training reward does not depend on a stale
+        # ``self.state`` snapshot after metabolism.
+        self._pre_metabolism_reward_state: Optional[AgentState] = None
+        self._post_metabolism_reward_state: Optional[AgentState] = None
+
         # Attach all components
         for component in components:
             self.attach_component(component)
@@ -528,71 +534,80 @@ class AgentCore:
         # this step always builds a fresh tensor from the current world state.
         self._invalidate_obs_cache()
 
-        # Call on_step_start on all components
-        for component_name, component in self._components.items():
-            try:
-                component.on_step_start()
-            except Exception as exc:
-                logger.warning(
-                    "agent_component_hook_failed",
-                    agent_id=self.agent_id,
-                    component=component_name,
-                    hook="on_step_start",
-                    error_type=type(exc).__name__,
-                    error_message=str(exc),
-                    exc_info=True,
-                )
-
-        # Check if agent should die from starvation
-        resource_comp = self.get_component("resource")
-        if resource_comp and resource_comp.starvation_counter >= resource_comp.config.starvation_threshold:
-            self.terminate()
-            return
-
-        # Get current state and decision
-        state_tensor = self._create_observation()
-        self._last_observation = self._clone_observation(state_tensor)
-
-        # Get enabled actions (for curriculum learning)
-        enabled_actions = self._get_enabled_actions()
-
-        # Decide and execute action.
-        #
-        # Failures here used to be silently swallowed, which masked real
-        # decision/execution bugs as "the agent simply isn't learning". Log
-        # them at warning level (with the agent id and exception type) so they
-        # are visible without crashing the whole simulation, and also bump
-        # the per-run telemetry counter when one is attached so paired A/B
-        # comparisons can flag arms with elevated failure rates.
+        # Capture the pre-metabolism reward baseline before consumption runs.
+        self._pre_metabolism_reward_state = self._capture_reward_baseline()
         try:
-            action = self.behavior.decide_action(self, state_tensor, enabled_actions)
-            self._execute_action(action, state_tensor)
-        except Exception as exc:
-            logger.warning(
-                "agent_step_failed",
-                agent_id=self.agent_id,
-                error_type=type(exc).__name__,
-                error_message=str(exc),
-                exc_info=True,
-            )
-            telemetry = getattr(self.environment, "inheritance_telemetry", None)
-            if isinstance(telemetry, InheritanceTelemetry):
-                telemetry.record_decide_action_failure(type(exc).__name__)
+            # Call on_step_start on all components
+            for component_name, component in self._components.items():
+                try:
+                    component.on_step_start()
+                except Exception as exc:
+                    logger.warning(
+                        "agent_component_hook_failed",
+                        agent_id=self.agent_id,
+                        component=component_name,
+                        hook="on_step_start",
+                        error_type=type(exc).__name__,
+                        error_message=str(exc),
+                        exc_info=True,
+                    )
 
-        # Call on_step_end on all components
-        for component_name, component in self._components.items():
+            # Capture the post-metabolism baseline before the action executes.
+            self._post_metabolism_reward_state = self._capture_reward_baseline()
+
+            # Check if agent should die from starvation
+            resource_comp = self.get_component("resource")
+            if resource_comp and resource_comp.starvation_counter >= resource_comp.config.starvation_threshold:
+                self.terminate()
+                return
+
+            # Get current state and decision
+            state_tensor = self._create_observation()
+            self._last_observation = self._clone_observation(state_tensor)
+
+            # Get enabled actions (for curriculum learning)
+            enabled_actions = self._get_enabled_actions()
+
+            # Decide and execute action.
+            #
+            # Failures here used to be silently swallowed, which masked real
+            # decision/execution bugs as "the agent simply isn't learning". Log
+            # them at warning level (with the agent id and exception type) so they
+            # are visible without crashing the whole simulation, and also bump
+            # the per-run telemetry counter when one is attached so paired A/B
+            # comparisons can flag arms with elevated failure rates.
             try:
-                component.on_step_end()
+                action = self.behavior.decide_action(self, state_tensor, enabled_actions)
+                self._execute_action(action, state_tensor)
             except Exception as exc:
                 logger.warning(
-                    "agent_component_hook_failed",
+                    "agent_step_failed",
                     agent_id=self.agent_id,
-                    component=component_name,
-                    hook="on_step_end",
                     error_type=type(exc).__name__,
                     error_message=str(exc),
                     exc_info=True,
                 )
+                telemetry = getattr(self.environment, "inheritance_telemetry", None)
+                if isinstance(telemetry, InheritanceTelemetry):
+                    telemetry.record_decide_action_failure(type(exc).__name__)
+
+            # Call on_step_end on all components
+            for component_name, component in self._components.items():
+                try:
+                    component.on_step_end()
+                except Exception as exc:
+                    logger.warning(
+                        "agent_component_hook_failed",
+                        agent_id=self.agent_id,
+                        component=component_name,
+                        hook="on_step_end",
+                        error_type=type(exc).__name__,
+                        error_message=str(exc),
+                        exc_info=True,
+                    )
+        finally:
+            self._pre_metabolism_reward_state = None
+            self._post_metabolism_reward_state = None
 
     def train_learning_if_ready(self) -> bool:
         """Run one deferred learning update if the behavior exposes it."""
@@ -684,8 +699,8 @@ class AgentCore:
         # Record the action chosen this step for behavioural telemetry.
         self.last_action_name = action.name
 
-        # Store pre-action state
-        pre_action_state = self.state.snapshot(self.services.get_current_time())
+        # Store pre-action reward baseline (explicit step window, not stale state)
+        pre_action_state = self._reward_pre_action_state()
         self._pending_transition = (self._clone_observation(state_tensor), action, pre_action_state)
         try:
             self._execute_action_body(action, state_tensor, pre_action_state)
@@ -877,6 +892,43 @@ class AgentCore:
 
         return reward
 
+    def _include_metabolic_cost(self) -> bool:
+        """Return whether training reward should include this step's metabolism."""
+        reward_config = getattr(self.config, "reward", None)
+        if reward_config is None:
+            return True
+        return bool(getattr(reward_config, "include_metabolic_cost", True))
+
+    def _capture_reward_baseline(self) -> AgentState:
+        """Snapshot resource and health from live components for reward deltas."""
+        snapshot = self.state.snapshot(self.services.get_current_time())
+        updates: Dict[str, float] = {}
+        resource_comp = self.get_component("resource")
+        if resource_comp is not None:
+            updates["resource_level"] = float(resource_comp.level)
+        combat_comp = self.get_component("combat")
+        if combat_comp is not None:
+            updates["current_health"] = float(combat_comp.health)
+        if updates:
+            return snapshot.model_copy(update=updates)
+        return snapshot
+
+    def _reward_pre_action_state(self) -> AgentState:
+        """Return the reward baseline for the current action or terminal death.
+
+        When ``include_metabolic_cost`` is true, this is the pre-step baseline
+        captured before ``on_step_start``. When false, it is the post-metabolism
+        baseline captured after ``on_step_start``. Direct ``_execute_action``
+        calls outside ``step()`` fall back to the current state snapshot.
+        """
+        if self._include_metabolic_cost():
+            baseline = self._pre_metabolism_reward_state
+        else:
+            baseline = self._post_metabolism_reward_state
+        if baseline is not None:
+            return baseline
+        return self.state.snapshot(self.services.get_current_time())
+
     def _update_state_snapshot(self) -> None:
         """Update state snapshot from components."""
         resource_comp = self.get_component("resource")
@@ -957,7 +1009,7 @@ class AgentCore:
                 next_state = self._clone_observation(self._create_observation())
             else:
                 action = action_registry.get("pass")
-                pre_state = self.state.snapshot(self.services.get_current_time())
+                pre_state = self._reward_pre_action_state()
                 if self._last_observation is not None:
                     state_tensor = self._last_observation
                     next_state = self._last_observation
