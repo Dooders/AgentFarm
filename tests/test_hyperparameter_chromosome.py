@@ -1315,6 +1315,21 @@ class TestMemorySizeGeneBound(unittest.TestCase):
                 DecisionConfig(memory_size=1_000_000),
             )
 
+    def test_learning_config_defaults_clamp_to_r_scaled_cap(self):
+        decision_cap = float(compute_max_memory_size(observation_radius=9))
+        decision_chromosome = chromosome_from_learning_config(
+            DecisionConfig(),
+            observation_radius=9,
+        )
+        self.assertEqual(decision_chromosome.get_value("memory_size"), decision_cap)
+
+        research_cap = float(compute_max_memory_size(observation_radius=7))
+        research_chromosome = chromosome_from_learning_config(
+            DecisionConfig(memory_size=20_000),
+            observation_radius=7,
+        )
+        self.assertEqual(research_chromosome.get_value("memory_size"), research_cap)
+
     def test_repeated_mutations_never_exceed_r_scaled_cap(self):
         for radius in (6, 8, 12):
             chromosome = default_hyperparameter_chromosome(observation_radius=radius)

@@ -1252,7 +1252,16 @@ def chromosome_from_learning_config(
     overrides: Dict[str, float] = {}
     for gene in chromosome.genes:
         if hasattr(learning_config, gene.name):
-            overrides[gene.name] = getattr(learning_config, gene.name)
+            value = getattr(learning_config, gene.name)
+            # Config defaults can exceed the R-scaled gene cap even when they
+            # fit max_cap. Clamp those the same way default_hyperparameter_genes
+            # clamps its own default; values above max_cap still fail validation.
+            if gene.name == "memory_size":
+                numeric_value = float(value)
+                if numeric_value <= float(max_cap):
+                    numeric_value = min(numeric_value, gene.max_value)
+                value = numeric_value
+            overrides[gene.name] = value
     if not overrides:
         return chromosome
     return chromosome.with_overrides(overrides)
