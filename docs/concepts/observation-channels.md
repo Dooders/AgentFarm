@@ -579,6 +579,8 @@ def perceive_world(
     trails_world_points: Optional[List[Tuple[int, int, float]]] = None,  # Optional: trails
     spatial_index: Optional[SpatialIndex] = None,               # Optional: for auto-computation
     agent_object: Optional[object] = None,                      # Optional: agent reference
+    agent_orientation: float = 0.0,                             # Optional: facing in degrees
+    world_shape: Optional[Tuple[int, int]] = None,              # Optional: (H, W) of the world
     **kwargs  # Additional data for custom channels
 ) -> None
 ```
@@ -597,6 +599,8 @@ def perceive_world(
 - `recent_damage_world`: List of (y, x, intensity) tuples for recent damage events
 - `ally_signals_world`: List of (y, x, intensity) tuples for communication signals
 - `trails_world_points`: List of (y, x, intensity) tuples for movement trails
+- `agent_orientation`: Agent's facing orientation in degrees (clockwise, 0 = up)
+- `world_shape`: World grid size as (H, W). Each dense world layer is either a pre-cropped `(2R+1, 2R+1)` window or a full world grid, and the two are told apart by shape. When `world_shape` is given, a layer that matches neither raises `ValueError` instead of being cropped as if it were the world
 - `**kwargs`: Custom channel data passed to registered channel handlers
 
 ---
