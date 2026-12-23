@@ -1336,7 +1336,7 @@ class TianshouWrapper(RLAlgorithm):
     def _replay_observation(value: Any) -> np.ndarray:
         """Store replay observations at the float32 width used by the memory budget."""
         if torch.is_tensor(value):
-            value = value.detach().cpu().numpy()
+            value = value.detach().to(device="cpu", dtype=torch.float32).numpy()
         return np.asarray(value, dtype=np.float32)
 
     def store_experience(

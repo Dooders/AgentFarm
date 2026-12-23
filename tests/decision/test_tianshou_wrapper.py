@@ -368,6 +368,14 @@ class TestTianshouWrapperExperienceReplay(unittest.TestCase):
         self.assertEqual(entry["next_state"].dtype, np.float32)
         np.testing.assert_array_equal(entry["state"], state)
 
+    def test_bfloat16_observations_are_stored_as_float32(self):
+        state = torch.ones(self.observation_shape, dtype=torch.bfloat16)
+        self.wrapper.store_experience(state, 1, 0.5, state, False)
+
+        entry = self.wrapper.replay_buffer.buffer[-1]
+        self.assertEqual(entry["state"].dtype, np.float32)
+        self.assertEqual(entry["next_state"].dtype, np.float32)
+
     def test_buffer_capacity(self):
         """Test that buffer respects max capacity."""
         from farm.core.decision.algorithms.tianshou import PPOWrapper
