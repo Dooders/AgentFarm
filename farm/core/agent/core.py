@@ -952,6 +952,8 @@ class AgentCore:
             baseline = self._pre_metabolism_reward_state
         else:
             baseline = self._post_metabolism_reward_state
+            if baseline is None and self._pre_metabolism_reward_state is not None:
+                baseline = self._capture_post_metabolism_reward_baseline()
         if baseline is not None:
             return baseline
         return self.state.snapshot(self.services.get_current_time())
