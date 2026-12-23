@@ -5,28 +5,35 @@ import json
 import random
 from unittest.mock import patch
 
+from farm.core.channels import NUM_CHANNELS
 from farm.core.hyperparameter_chromosome import (
     BoundaryMode,
     BoundaryPenaltyConfig,
     compute_boundary_penalty,
+    compute_max_memory_size,
     CrossoverMode,
     MutationMode,
     apply_chromosome_to_learning_config,
     crossover_chromosomes,
     decode_chromosome,
     decode_chromosome_vector,
+    default_encoding_spec_for_gene,
     encode_chromosome,
     encode_chromosome_vector,
+    GeneEncodingScale,
     GeneValueType,
     HyperparameterChromosome,
     HyperparameterGene,
     chromosome_from_learning_config,
     chromosome_from_values,
+    clamp_memory_size_to_gene_bounds,
     default_hyperparameter_registry,
     default_hyperparameter_chromosome,
     hyperparameter_evolution_registry,
     mutate_chromosome,
+    transition_payload_bytes,
 )
+from farm.core.observations import ObservationConfig
 from farm.core.decision.config import DecisionConfig
 
 
@@ -135,9 +142,13 @@ class TestHyperparameterChromosome(unittest.TestCase):
         chromosome = chromosome_from_learning_config(decision)
         self.assertEqual(chromosome.get_value("epsilon_decay"), 5e-7)
 
-    def test_accepts_large_memory_size_override(self):
-        chromosome = chromosome_from_values({"memory_size": 250_000.0})
-        self.assertEqual(chromosome.get_value("memory_size"), 250_000.0)
+    def test_accepts_memory_size_at_default_r_cap(self):
+        chromosome = chromosome_from_values({"memory_size": 20_000.0})
+        self.assertEqual(chromosome.get_value("memory_size"), 20_000.0)
+
+    def test_rejects_memory_size_above_default_r_cap(self):
+        with self.assertRaises(ValueError):
+            chromosome_from_values({"memory_size": 250_000.0})
 
     def test_mutation_only_changes_evolvable_genes(self):
         chromosome = default_hyperparameter_chromosome()
@@ -1252,6 +1263,145 @@ class TestInteriorBiasedBoundaryMode(unittest.TestCase):
         span = 1.0 - 1e-6  # gene span
         # Value should be within bias_fraction * span of max
         self.assertGreaterEqual(lr, 1.0 - bias_fraction * span)
+
+
+class TestMemorySizeGeneBound(unittest.TestCase):
+    """Issue #1068: memory_size gene bound tracks observation footprint."""
+
+    def test_default_r_caps_memory_size_at_20000(self):
+        chromosome = default_hyperparameter_chromosome()
+        gene = chromosome.get_gene("memory_size")
+        self.assertIsNotNone(gene)
+        self.assertEqual(gene.max_value, 20_000.0)
+        self.assertEqual(compute_max_memory_size(), 20_000)
+        self.assertEqual(ObservationConfig().R, 6)
+
+    def test_unspecified_radius_defaults_to_observation_config_r(self):
+        default_gene = default_hyperparameter_chromosome().get_gene("memory_size")
+        explicit_gene = default_hyperparameter_chromosome(
+            observation_radius=ObservationConfig().R
+        ).get_gene("memory_size")
+        self.assertEqual(default_gene.max_value, explicit_gene.max_value)
+
+    def test_upper_bound_scales_monotonically_down_as_radius_increases(self):
+        previous_max = None
+        budget = compute_max_memory_size() * transition_payload_bytes(observation_radius=6)
+        for radius in range(1, 13):
+            chromosome = default_hyperparameter_chromosome(observation_radius=radius)
+            gene = chromosome.get_gene("memory_size")
+            payload = transition_payload_bytes(
+                observation_radius=radius,
+                num_channels=NUM_CHANNELS,
+            )
+            self.assertLessEqual(gene.max_value * payload, budget)
+            self.assertEqual(
+                gene.max_value,
+                float(compute_max_memory_size(observation_radius=radius)),
+            )
+            if previous_max is not None:
+                self.assertLessEqual(gene.max_value, previous_max)
+            previous_max = gene.max_value
+        self.assertLess(
+            default_hyperparameter_chromosome(observation_radius=12)
+            .get_gene("memory_size")
+            .max_value,
+            20_000.0,
+        )
+
+    def test_out_of_bounds_memory_size_is_rejected(self):
+        with self.assertRaises(ValueError):
+            chromosome_from_values({"memory_size": 1_000_000.0})
+        with self.assertRaises(ValueError):
+            chromosome_from_learning_config(
+                DecisionConfig(memory_size=1_000_000),
+            )
+
+    def test_learning_config_defaults_clamp_to_r_scaled_cap(self):
+        decision_cap = float(compute_max_memory_size(observation_radius=9))
+        decision_chromosome = chromosome_from_learning_config(
+            DecisionConfig(),
+            observation_radius=9,
+        )
+        self.assertEqual(decision_chromosome.get_value("memory_size"), decision_cap)
+
+        research_cap = float(compute_max_memory_size(observation_radius=7))
+        research_chromosome = chromosome_from_learning_config(
+            DecisionConfig(memory_size=20_000),
+            observation_radius=7,
+        )
+        self.assertEqual(research_chromosome.get_value("memory_size"), research_cap)
+
+    def test_repeated_mutations_never_exceed_r_scaled_cap(self):
+        for radius in (6, 8, 12):
+            chromosome = default_hyperparameter_chromosome(observation_radius=radius)
+            cap = chromosome.get_gene("memory_size").max_value
+            rng = random.Random(22)
+            for _ in range(40):
+                chromosome = mutate_chromosome(
+                    chromosome,
+                    mutation_rate=1.0,
+                    mutation_scale=1.0,
+                    rng=rng,
+                )
+                self.assertLessEqual(chromosome.get_value("memory_size"), cap)
+                self.assertGreaterEqual(chromosome.get_value("memory_size"), 1.0)
+
+    def test_memory_size_uses_log_encoding(self):
+        spec = default_encoding_spec_for_gene("memory_size")
+        self.assertEqual(spec.scale, GeneEncodingScale.LOG)
+        gene = default_hyperparameter_chromosome().get_gene("memory_size")
+        encoded_low = gene.encode(10.0)
+        encoded_high = gene.encode(10_000.0)
+        self.assertLess(encoded_low, encoded_high)
+
+    def test_memory_size_log_decode_round_trips_upper_bound(self):
+        chromosome = chromosome_from_values({"memory_size": 20_000.0})
+        gene = chromosome.get_gene("memory_size")
+        encoded = gene.encode(gene.max_value)
+        self.assertEqual(encoded, 255)
+        decoded = gene.decode(encoded)
+        self.assertEqual(decoded, gene.max_value)
+        restored = decode_chromosome(encode_chromosome(chromosome), template=chromosome)
+        self.assertEqual(restored.get_value("memory_size"), gene.max_value)
+        restored_vector = decode_chromosome_vector(
+            encode_chromosome_vector(chromosome),
+            template=chromosome,
+        )
+        self.assertEqual(restored_vector.get_value("memory_size"), gene.max_value)
+
+        r12 = default_hyperparameter_chromosome(observation_radius=12)
+        r12_gene = r12.get_gene("memory_size")
+        r12_chromosome = r12.with_overrides({"memory_size": r12_gene.max_value})
+        r12_decoded = r12_gene.decode(r12_gene.encode(r12_gene.max_value))
+        self.assertEqual(r12_decoded, r12_gene.max_value)
+        r12_restored = decode_chromosome(
+            encode_chromosome(r12_chromosome),
+            template=r12_chromosome,
+        )
+        self.assertEqual(r12_restored.get_value("memory_size"), r12_gene.max_value)
+
+    def test_budget_smaller_than_one_transition_is_rejected(self):
+        with self.assertRaises(ValueError):
+            compute_max_memory_size(per_agent_budget_bytes=1000)
+
+    def test_larger_radius_rejects_default_r_cap_value(self):
+        with self.assertRaises(ValueError):
+            chromosome_from_values(
+                {"memory_size": 20_000.0},
+                observation_radius=12,
+            )
+
+    def test_learning_config_clamps_defaults_when_radius_shrinks_cap(self):
+        decision = DecisionConfig()
+        self.assertEqual(decision.memory_size, 10000)
+        cap = compute_max_memory_size(observation_radius=9)
+        self.assertLess(cap, decision.memory_size)
+        chromosome = chromosome_from_learning_config(decision, observation_radius=9)
+        self.assertEqual(chromosome.get_value("memory_size"), float(cap))
+        self.assertEqual(
+            clamp_memory_size_to_gene_bounds(20_000, observation_radius=8),
+            float(compute_max_memory_size(observation_radius=8)),
+        )
 
 
 if __name__ == "__main__":
