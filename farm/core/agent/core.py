@@ -955,22 +955,59 @@ class AgentCore:
             self._update_state_snapshot()
             post_state = self.state.snapshot(self.services.get_current_time())
             reward = self._calculate_reward(pre_state, post_state, action)
-            # Deferred training only visits agents that are still alive, so a
-            # dying agent has to train on this terminal transition now or the
-            # death penalty never reaches a Q-target.
+            # Store first; deferred training never revisits a removed agent, and
+            # train-frequency gating would otherwise skip the only chance for
+            # this terminal sample to reach a Q-target.
             self.behavior.update(
                 state=state_tensor,
                 action=action,
                 reward=reward,
                 next_state=next_state,
                 done=True,
-                train_now=True,
+                train_now=False,
             )
+            self._train_terminal_transition()
             self._terminal_transition_stored = True
             self._last_observation = next_state
         except Exception as exc:
             logger.warning(
                 "terminal_transition_store_failed",
+                agent_id=self.agent_id,
+                error_type=type(exc).__name__,
+                error_message=str(exc),
+                exc_info=True,
+            )
+
+    def _train_terminal_transition(self) -> None:
+        """Run one learning update so the death penalty can reach a Q-target."""
+        decision_module = getattr(self.behavior, "decision_module", None)
+        algorithm = getattr(decision_module, "algorithm", None) if decision_module is not None else None
+        if algorithm is None:
+            return
+
+        buffer = getattr(algorithm, "replay_buffer", None)
+        if buffer is None:
+            buffer = getattr(algorithm, "memory", None)
+        batch_size = int(getattr(algorithm, "batch_size", 0) or 0)
+        if buffer is None or batch_size <= 0 or len(buffer) < batch_size:
+            return
+
+        # Bypass ``should_train()`` / train-frequency gating: this is the last
+        # update the agent will ever receive.
+        train_on_batch = getattr(algorithm, "train_on_batch", None)
+        train_fn = getattr(algorithm, "train", None)
+        try:
+            if callable(train_on_batch):
+                train_on_batch({})
+            elif callable(train_fn):
+                train_fn(batch=None)
+            else:
+                return
+            if decision_module is not None:
+                decision_module._is_trained = True
+        except Exception as exc:
+            logger.warning(
+                "terminal_transition_train_failed",
                 agent_id=self.agent_id,
                 error_type=type(exc).__name__,
                 error_message=str(exc),

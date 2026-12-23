@@ -162,13 +162,14 @@ def test_terminal_transition_trains_even_when_learning_is_deferred(learning_worl
         agent.train_learning_if_ready()
 
     train_calls = {"count": 0}
-    original_train = agent.behavior.decision_module.train_if_ready
+    algorithm = agent.behavior.decision_module.algorithm
+    original_train = algorithm.train_on_batch
 
-    def counting_train():
+    def counting_train(*args, **kwargs):
         train_calls["count"] += 1
-        return original_train()
+        return original_train(*args, **kwargs)
 
-    agent.behavior.decision_module.train_if_ready = counting_train
+    algorithm.train_on_batch = counting_train
     agent.take_damage(1000.0)
 
     assert not agent.alive
