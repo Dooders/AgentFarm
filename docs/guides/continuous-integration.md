@@ -91,7 +91,7 @@ Installs from `requirements-ci-lock.txt` (pinned `numpy`, `pandas`, `matplotlib`
 1. `run_experiment.py` with a fixed seed into `/tmp/consensus-run`
 2. `run_experiment.py verify-report` (derived artifacts follow from `trials.csv`)
 3. `farm.provenance.notary.notarize(...)`
-4. `farm-notary reproduce` (byte-compare every artifact)
+4. `farm-notary reproduce --cwd` the checkout (byte-compare every artifact). The run directory is outside the checkout, and FarmNotary 0.2 trusts the recorded command only when that checkout's git SHA matches the manifest.
 5. `farm-notary verify` (manifest integrity)
 
 This is the machine check behind the "bitwise reproducible from the committed seed in a pinned environment" claim. See [Farm Notary](farm-notary.md).

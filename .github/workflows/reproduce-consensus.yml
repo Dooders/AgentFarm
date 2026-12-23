@@ -65,7 +65,10 @@ jobs:
           EOF
 
       - name: Reproduce (byte-compare every artifact)
-        run: farm-notary reproduce --run-dir /tmp/consensus-run
+        # FarmNotary 0.2 trusts a recorded command only when the probed
+        # directory is the checkout whose git SHA matches the manifest.
+        # The run directory lives under /tmp, so point --cwd at the checkout.
+        run: farm-notary reproduce --run-dir /tmp/consensus-run --cwd "$GITHUB_WORKSPACE"
 
       - name: Verify manifest integrity
         run: farm-notary verify --run-dir /tmp/consensus-run
