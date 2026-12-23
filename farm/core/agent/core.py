@@ -904,12 +904,14 @@ class AgentCore:
         snapshot = self.state.snapshot(self.services.get_current_time())
         updates: Dict[str, float] = {}
         resource_comp = self.get_component("resource")
-        if resource_comp is not None:
-            updates["resource_level"] = float(resource_comp.level)
+        resource_level = getattr(resource_comp, "level", None) if resource_comp is not None else None
+        if isinstance(resource_level, (int, float)) and not isinstance(resource_level, bool):
+            updates["resource_level"] = float(resource_level)
         combat_comp = self.get_component("combat")
-        if combat_comp is not None:
-            updates["current_health"] = float(combat_comp.health)
-        if updates:
+        health = getattr(combat_comp, "health", None) if combat_comp is not None else None
+        if isinstance(health, (int, float)) and not isinstance(health, bool):
+            updates["current_health"] = float(health)
+        if updates and hasattr(snapshot, "model_copy"):
             return snapshot.model_copy(update=updates)
         return snapshot
 
