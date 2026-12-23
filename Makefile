@@ -3,12 +3,12 @@ PYTHON ?= python3
 UV ?= uv
 UV_VERSION := 0.14.0
 LOCK_FILE := requirements-lock.txt
-# Universal (all platforms, Python >= 3.10) pin set for CI. Re-run `make lock`
+# Universal (all platforms, Python >= 3.11) pin set for CI. Re-run `make lock`
 # after editing [project.dependencies] or the dev extra in pyproject.toml.
 # Without --upgrade uv keeps existing pins, so the output only changes when
 # pyproject.toml changes; use `make lock-upgrade` to move every pin forward.
 UV_COMPILE := $(UV) pip compile pyproject.toml --extra dev --universal \
-	--python-version 3.10 --annotation-style line \
+	--python-version 3.11 --annotation-style line \
 	--custom-compile-command "make lock"
 
 .PHONY: lock lock-upgrade lock-check check-uv crossover-search-smoke crossover-search-help

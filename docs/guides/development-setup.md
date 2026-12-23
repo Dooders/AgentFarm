@@ -17,7 +17,7 @@ pytest
 See [CONTRIBUTING](../../CONTRIBUTING.md) and [AGENTS](../../AGENTS.md) for branching, linting, and layout.
 
 - **Getting started:** [Installation](../getting-started/installation.md) · [First simulation](../getting-started/first-simulation.md)
-- **CI:** [`.github/workflows/tests.yml`](../../.github/workflows/tests.yml) (`pytest` matrix on Python 3.10 and 3.12, gated by the `python` job) — full workflow inventory in [Continuous integration](continuous-integration.md)
+- **CI:** [`.github/workflows/tests.yml`](../../.github/workflows/tests.yml) (`pytest` matrix on Python 3.11 and 3.12, gated by the `python` job) — full workflow inventory in [Continuous integration](continuous-integration.md)
 
 ## Editor / JavaScript (`farm/editor/`)
 
@@ -29,7 +29,7 @@ npm ci   # or npm install
 npm test -- --runInBand
 ```
 
-CI runs the same under the `js-ui` job (Node 20).
+CI runs the same under the `js-ui` job (Node 22).
 
 ## Planned Configuration Explorer
 
@@ -50,4 +50,4 @@ When a full web or Electron app lands in-tree, its `package.json` will own scrip
 ## Contributing
 
 - **Python:** follow [CONTRIBUTING](../../CONTRIBUTING.md); run `pytest` and `ruff check .`.
-- **Editor JS:** add or update Jest tests under `farm/editor/` and keep them passing under Node 20.
+- **Editor JS:** add or update Jest tests under `farm/editor/` and keep them passing under Node 22.

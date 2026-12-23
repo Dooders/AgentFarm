@@ -16,7 +16,7 @@ concurrency:
 
 jobs:
   pytest:
-    # Required legs (ubuntu 3.10 / 3.12) enforce the coverage gate and feed
+    # Required legs (ubuntu 3.11 / 3.12) enforce the coverage gate and feed
     # the `python` gate job below. Informational legs (3.13, Windows, macOS)
     # use continue-on-error so they surface platform breakage without
     # blocking merges.
@@ -30,7 +30,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { os: ubuntu-latest, python: '3.10', required: true }
+          - { os: ubuntu-latest, python: '3.11', required: true }
           - { os: ubuntu-latest, python: '3.12', required: true }
           - { os: ubuntu-latest, python: '3.13', required: false }
           - { os: windows-latest, python: '3.12', required: false }
@@ -90,7 +90,7 @@ jobs:
           fetch-depth: 0
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
-          python-version: "3.10"
+          python-version: "3.11"
           cache: pip
           cache-dependency-path: requirements-lock.txt
       - name: Install locked dependencies and package
@@ -195,7 +195,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
-          python-version: '3.10'
+          python-version: '3.11'
       - name: Cache pip dependencies
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -241,7 +241,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6.4.0
         with:
-          node-version: '20'
+          node-version: '22'
       - name: Cache npm dependencies
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -260,7 +260,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
-          python-version: '3.10'
+          python-version: '3.11'
       - name: Install Ruff and uv
         run: pip install ruff==0.15.18 uv==0.14.0
       - name: Run Ruff
@@ -298,7 +298,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
-          python-version: '3.10'
+          python-version: '3.11'
       - name: Check internal documentation links
         run: python scripts/check_docs_links.py
 

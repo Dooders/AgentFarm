@@ -21,7 +21,7 @@ description: A Python-first platform for agent-based simulation, reinforcement l
         <a class="btn btn--ghost" href="#quickstart">Quick start</a>
       </div>
       <div class="hero__meta">
-        <span><strong>Python 3.10+</strong></span>
+        <span><strong>Python 3.11+</strong></span>
         <span><strong>PyTorch + Tianshou</strong></span>
         <span><strong>SQLite-backed runs</strong></span>
         <span><strong>structlog</strong></span>
@@ -135,7 +135,7 @@ env = run_simulation(
         <li class="quickstart__step">
           <div>
             <h4>Clone &amp; create a virtualenv</h4>
-            <p>AgentFarm targets Python 3.10+. A virtualenv keeps experiment dependencies isolated.</p>
+            <p>AgentFarm targets Python 3.11+. A virtualenv keeps experiment dependencies isolated.</p>
           </div>
         </li>
         <li class="quickstart__step">
