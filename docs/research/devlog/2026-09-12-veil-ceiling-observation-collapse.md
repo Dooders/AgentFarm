@@ -197,6 +197,24 @@ a re-verdict. Pre-registered H2 asked whether an oracle with leaked-regime
 ground truth loses validity; it does not. A realistic evaluator, calibrated
 where the veil is intact, has none.
 
+## Framing limitations
+
+This is a controlled demonstration, not evidence that agents discover real
+monitoring leaks or concealment is universally free:
+
+- The monitoring cue is injected directly, not discovered by agents.
+- The compact grid world simplifies AgentFarm's full environment.
+- Residual side channels, especially movement, preserve oracle validity.
+- Cue access and conditional behavior have no explicit concealment cost,
+  although ordinary movement and action costs still apply.
+- The honest-calibrated evaluator is a post-hoc operationalisation on the
+  same record; it does not overturn the pre-registered H2 falsification.
+
+The [design](../experiments/veil_ceiling/Design.md) and
+[results](../experiments/veil_ceiling/RESULTS.md) detail these choices.
+The [open questions](#open-questions) propose adaptive monitoring at fixed
+coverage and testing agents motivated to disguise their movement.
+
 ## Open questions
 
 - **Can the same coverage budget catch concealment by reallocating where it
