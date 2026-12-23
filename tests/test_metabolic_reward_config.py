@@ -145,6 +145,74 @@ def test_state_sync_after_metabolism_cannot_drop_default_metabolic_cost():
         environment.cleanup()
 
 
+def _learning_world(*, include_metabolic_cost: bool, initial_resources: float, starvation_threshold: int):
+    config = SimulationConfig.from_centralized_config(environment="testing")
+    config.database.use_in_memory_db = True
+    config.agent_behavior.starvation_threshold = starvation_threshold
+    environment = Environment(
+        width=20,
+        height=20,
+        resource_distribution={"amount": 0},
+        config=config,
+        db_path=None,
+    )
+    services = AgentServices(
+        spatial_service=environment.spatial_service,
+        time_service=getattr(environment, "time_service", None),
+        metrics_service=getattr(environment, "metrics_service", None),
+        logging_service=getattr(environment, "logging_service", None),
+        validation_service=getattr(environment, "validation_service", None),
+        lifecycle_service=getattr(environment, "lifecycle_service", None),
+    )
+    factory = AgentFactory(services)
+    agent_config = AgentComponentConfig.from_simulation_config(config)
+    agent_config.reward = replace(agent_config.reward, include_metabolic_cost=include_metabolic_cost)
+    agent = factory.create_learning_agent(
+        "learner",
+        (5.0, 5.0),
+        initial_resources=initial_resources,
+        config=agent_config,
+        environment=environment,
+    )
+    environment.add_agent(agent)
+    return environment, agent
+
+
+def _terminal_rewards(agent) -> list[float]:
+    algorithm = agent.behavior.decision_module.algorithm
+    buffer = getattr(algorithm, "replay_buffer", None)
+    if buffer is not None and hasattr(buffer, "buffer"):
+        return [transition["reward"] for transition in buffer.buffer if transition["done"]]
+    memory = getattr(algorithm, "memory", None)
+    if memory is not None:
+        return [item[2] for item in memory if item[4]]
+    raise AssertionError("learning agent has no replay buffer")
+
+
+@pytest.mark.parametrize(
+    ("include_metabolic_cost", "expected_reward"),
+    [
+        (True, -10.01),
+        (False, -10.0),
+    ],
+)
+def test_depletion_terminal_reward_honors_metabolic_flag(include_metabolic_cost, expected_reward):
+    """Starvation inside ``on_step_start`` must still honor ``include_metabolic_cost``."""
+    environment, agent = _learning_world(
+        include_metabolic_cost=include_metabolic_cost,
+        initial_resources=0.1,
+        starvation_threshold=1,
+    )
+    try:
+        agent.step()
+        assert not agent.alive
+        rewards = _terminal_rewards(agent)
+        assert len(rewards) == 1
+        assert rewards[0] == pytest.approx(expected_reward)
+    finally:
+        environment.cleanup()
+
+
 def test_execute_action_outside_step_falls_back_to_current_snapshot():
     environment, agent, captured = _make_world(include_metabolic_cost=True)
     try:
