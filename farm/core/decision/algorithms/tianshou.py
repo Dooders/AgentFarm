@@ -1565,7 +1565,8 @@ class TianshouWrapper(RLAlgorithm):
     def should_train(self) -> bool:
         """Check if the algorithm should train on the current step."""
         return (
-            len(self.replay_buffer) >= self.batch_size
+            bool(getattr(self, "training_enabled", True))
+            and len(self.replay_buffer) >= self.batch_size
             and self.step_count > 0
             and self.step_count % self.train_freq == 0
         )

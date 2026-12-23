@@ -399,6 +399,12 @@ class TestTianshouWrapperTraining(unittest.TestCase):
         # Now should train
         self.assertTrue(self.wrapper.should_train())
 
+        # Explicit disable switch blocks cadence-ready training.
+        self.wrapper.training_enabled = False
+        self.assertFalse(self.wrapper.should_train())
+        self.wrapper.training_enabled = True
+        self.assertTrue(self.wrapper.should_train())
+
     def test_train_on_batch(self):
         """Test training on a batch of experiences."""
         # Fill buffer

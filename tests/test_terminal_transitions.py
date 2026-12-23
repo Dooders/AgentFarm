@@ -317,6 +317,30 @@ def test_terminal_training_runs_before_full_batch(learning_world):
     assert train_calls["include_latest"] is True
 
 
+def test_terminal_training_batch_includes_death_sample(learning_world):
+    _, agent, _, _ = learning_world
+    algorithm = agent.behavior.decision_module.algorithm
+    resource = agent.get_component("resource")
+    resource.level = 20.0
+    agent.state.update_resource_level(20.0)
+    for _ in range(algorithm.batch_size + 2):
+        agent.step()
+
+    seen = {"dones": None}
+    original_learn = algorithm.policy.learn
+
+    def capturing_learn(batch, *args, **kwargs):
+        seen["dones"] = [bool(value) for value in batch.done]
+        return original_learn(batch, *args, **kwargs)
+
+    algorithm.policy.learn = capturing_learn
+    agent.take_damage(1000.0)
+
+    assert not agent.alive
+    assert seen["dones"] is not None
+    assert any(seen["dones"])
+
+
 def torch_equal(left, right) -> bool:
     left_t = left if torch.is_tensor(left) else torch.as_tensor(np.asarray(left))
     right_t = right if torch.is_tensor(right) else torch.as_tensor(np.asarray(right))
