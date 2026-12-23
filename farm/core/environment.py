@@ -53,7 +53,7 @@ from farm.core.geometry import discretize_position_continuous
 from farm.core.interfaces import DatabaseFactoryProtocol, DatabaseProtocol
 from farm.core.environment_grids import EnvironmentalGridManager
 from farm.core.metrics_tracker import MetricsTracker
-from farm.core.observations import AgentObservation, ObservationConfig
+from farm.core.observations import AgentObservation, resolve_observation_config
 from farm.core.resource_manager import ResourceManager
 from farm.core.temporal_grids import TemporalGridManager
 from farm.core.services.implementations import (
@@ -1783,10 +1783,7 @@ class Environment(AECEnv):
         config : object, optional
             Configuration object containing observation settings.
         """
-        if config and hasattr(config, "observation") and config.observation is not None:
-            observation_config = config.observation
-        else:
-            observation_config = ObservationConfig()
+        observation_config = resolve_observation_config(config)
         # ``enable_metrics`` only drives benchmarking instrumentation
         # (per-store ``.item()`` syncs and non-zero counts) that is never
         # consumed during a live simulation. It is a measurable cost on the hot
@@ -2245,6 +2242,7 @@ class Environment(AECEnv):
             spatial_index=self.spatial_index,
             agent_object=agent,
             agent_orientation=getattr(agent, "orientation", 0.0),
+            world_shape=(height, width),
         )
 
         tensor = obs.tensor().cpu().numpy()

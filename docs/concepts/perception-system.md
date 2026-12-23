@@ -246,6 +246,8 @@ config.environment.height = 100
 
 All 13 default channels are always included. Custom channels can be added through the dynamic channel registry system.
 
+`R` is the single source of truth for how far agents perceive. `AgentComponentConfig.from_simulation_config` sets `PerceptionConfig.perception_radius` to `observation.R`, and `PerceptionComponent` always builds the RESOURCES, OBSTACLES and TERRAIN_COST layers at the window radius, so they match the observation whatever `perception_radius` an agent was built with. When `observation` is unset, the environment and the agents both use the `ObservationConfig()` defaults.
+
 ### Advanced Configuration
 
 ```python
