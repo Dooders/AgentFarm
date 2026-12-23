@@ -206,6 +206,7 @@ class TestRewardConfig:
         assert config.max_history_length == 1000
         assert config.recent_window == 100
         assert config.use_delta_rewards is True
+        assert config.include_metabolic_cost is True
         assert config.normalize_rewards is False
     
     def test_custom_config(self):
@@ -215,12 +216,14 @@ class TestRewardConfig:
             survival_bonus=0.5,
             death_penalty=-15.0,
             max_history_length=500,
+            include_metabolic_cost=False,
         )
         
         assert config.resource_reward_scale == 2.0
         assert config.survival_bonus == 0.5
         assert config.death_penalty == -15.0
         assert config.max_history_length == 500
+        assert config.include_metabolic_cost is False
 
 
 class TestRewardComponentAsDefaultSystem:
