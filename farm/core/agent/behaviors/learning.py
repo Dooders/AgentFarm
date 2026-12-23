@@ -134,6 +134,7 @@ class LearningAgentBehavior(IAgentBehavior):
         next_state: torch.Tensor,
         done: bool,
         train_now: bool = True,
+        log_action: bool = True,
     ) -> None:
         """
         Update DecisionModule with experience.
@@ -145,6 +146,7 @@ class LearningAgentBehavior(IAgentBehavior):
             next_state: State after action
             done: Whether episode ended
             train_now: Whether to execute training immediately after storing experience
+            log_action: Whether to write an ``agent_actions`` row for this update
         """
         try:
             # Convert action to index
@@ -158,10 +160,12 @@ class LearningAgentBehavior(IAgentBehavior):
                 next_state=next_state,
                 done=done,
                 train_now=train_now,
+                log_action=log_action,
             )
         except Exception as e:
-            # Log but don't crash on update failure
+            # Log but don't crash here; callers decide whether to swallow.
             logger.warning(f"Failed to update decision module: {e}", exc_info=True)
+            raise
     
     def reset(self) -> None:
         """Reset behavior state."""
