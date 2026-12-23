@@ -552,7 +552,9 @@ def observation_radius_from_sources(
 # the live config automatically.  Genes whose target attribute is an ``int``
 # (``memory_size``, ``batch_size``, ``target_update_freq``, ``dqn_hidden_size``,
 # ``rl_train_freq``, ``ensemble_size``) are projected via rounding with a bounds
-# safety check in :func:`apply_chromosome_to_learning_config`.
+# safety check in :func:`apply_chromosome_to_learning_config`.  ``memory_size``
+# and ``batch_size`` are also mirrored onto ``rl_buffer_size`` and
+# ``rl_batch_size`` so the live Tianshou replay buffer tracks the evolved genes.
 DEFAULT_HYPERPARAMETER_GENES: Tuple[HyperparameterGene, ...] = (
     # ── Chromosome A: learning / RL hyperparameters ──────────────────────────
     HyperparameterGene(
@@ -1646,6 +1648,86 @@ def _validate_compatible_chromosomes(
             )
 
 
+def _project_gene_onto_config_value(
+    gene: HyperparameterGene,
+    current_value: Any,
+) -> Any:
+    """Project a gene value onto a config attribute, rounding ints with a bounds check."""
+    if isinstance(current_value, int) and not isinstance(current_value, bool):
+        projected_value = int(round(gene.value))
+        projected_float = float(projected_value)
+        if projected_float < gene.min_value or projected_float > gene.max_value:
+            raise ValueError(
+                f"Rounded projected value for '{gene.name}' is outside bounds: "
+                f"{projected_value} not in [{gene.min_value}, {gene.max_value}]."
+            )
+        return projected_value
+    return gene.value
+
+
+def _coerce_mirrored_replay_value(current_value: Any, projected_value: Any) -> Any:
+    """Match the destination field's int/float kind when mirroring replay genes."""
+    if isinstance(current_value, int) and not isinstance(current_value, bool):
+        return int(round(float(projected_value)))
+    return projected_value
+
+
+def _mirror_tianshou_replay_fields(
+    updates: Dict[str, Any],
+    learning_config: Any,
+    genes_by_name: Mapping[str, HyperparameterGene],
+) -> None:
+    """Copy evolved ``memory_size`` / ``batch_size`` onto Tianshou replay fields.
+
+    ``DecisionModule`` reads ``rl_buffer_size`` and ``rl_batch_size``. YAML
+    projection already maps those from the learning config; chromosome apply
+    must do the same or offspring and initial-diversity agents keep the parent
+    buffer sizes. ``rl_buffer_size`` is clamped to the chromosome
+    ``memory_size`` gene maximum so the R-scaled cap from the gene schema
+    cannot be exceeded. If the mirrored train batch would exceed the buffer,
+    ``rl_batch_size`` is reduced to the buffer size so Tianshou can still
+    sample a full batch once the buffer is full.
+    """
+    if "memory_size" in updates and hasattr(learning_config, "rl_buffer_size"):
+        mirrored_buffer = _coerce_mirrored_replay_value(
+            getattr(learning_config, "rl_buffer_size"),
+            updates["memory_size"],
+        )
+        memory_gene = genes_by_name.get("memory_size")
+        if memory_gene is not None and isinstance(mirrored_buffer, int):
+            cap = int(round(memory_gene.max_value))
+            if mirrored_buffer > cap:
+                mirrored_buffer = cap
+        updates["rl_buffer_size"] = mirrored_buffer
+
+    if "batch_size" in updates and hasattr(learning_config, "rl_batch_size"):
+        updates["rl_batch_size"] = _coerce_mirrored_replay_value(
+            getattr(learning_config, "rl_batch_size"),
+            updates["batch_size"],
+        )
+
+    if not hasattr(learning_config, "rl_buffer_size") or not hasattr(
+        learning_config, "rl_batch_size"
+    ):
+        return
+    if "rl_buffer_size" not in updates and "rl_batch_size" not in updates:
+        return
+
+    buffer_size = updates.get(
+        "rl_buffer_size", getattr(learning_config, "rl_buffer_size")
+    )
+    batch_size = updates.get("rl_batch_size", getattr(learning_config, "rl_batch_size"))
+    if (
+        isinstance(buffer_size, int)
+        and not isinstance(buffer_size, bool)
+        and isinstance(batch_size, int)
+        and not isinstance(batch_size, bool)
+        and buffer_size > 0
+        and batch_size > buffer_size
+    ):
+        updates["rl_batch_size"] = buffer_size
+
+
 def apply_chromosome_to_learning_config(
     learning_config: Any,
     chromosome: HyperparameterChromosome,
@@ -1656,6 +1738,9 @@ def apply_chromosome_to_learning_config(
     a deep copy with attributes updated for plain objects, ensuring the original
     is never mutated regardless of config type.
 
+    When the target exposes Tianshou replay fields, evolved ``memory_size`` and
+    ``batch_size`` are also written to ``rl_buffer_size`` and ``rl_batch_size``.
+
     Integration note:
         ``Genome.from_agent`` captures action weights and module state only, not this
         hyperparameter chromosome. Apply chromosome values to decision config before
@@ -1665,22 +1750,12 @@ def apply_chromosome_to_learning_config(
     genes_by_name = {gene.name: gene for gene in chromosome.genes}
     for gene in chromosome.genes:
         if hasattr(learning_config, gene.name):
-            current_value = getattr(learning_config, gene.name)
-            if isinstance(current_value, int):
-                projected_value = int(round(gene.value))
-                projected_float = float(projected_value)
-                source_gene = genes_by_name[gene.name]
-                if (
-                    projected_float < source_gene.min_value
-                    or projected_float > source_gene.max_value
-                ):
-                    raise ValueError(
-                        f"Rounded projected value for '{gene.name}' is outside bounds: "
-                        f"{projected_value} not in [{source_gene.min_value}, {source_gene.max_value}]."
-                    )
-                updates[gene.name] = projected_value
-            else:
-                updates[gene.name] = gene.value
+            updates[gene.name] = _project_gene_onto_config_value(
+                gene,
+                getattr(learning_config, gene.name),
+            )
+
+    _mirror_tianshou_replay_fields(updates, learning_config, genes_by_name)
 
     model_copy = getattr(learning_config, "model_copy", None)
     if callable(model_copy):

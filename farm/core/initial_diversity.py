@@ -41,7 +41,7 @@ import random
 import statistics
 from dataclasses import dataclass, field
 from enum import Enum
-from typing import Any, List, Mapping, Optional, Protocol, Tuple
+from typing import Any, Dict, List, Mapping, Optional, Protocol, Tuple
 
 from farm.core.hyperparameter_chromosome import (
     BoundaryMode,
@@ -49,8 +49,11 @@ from farm.core.hyperparameter_chromosome import (
     HyperparameterChromosome,
     MutationMode,
     apply_chromosome_to_learning_config,
+    chromosome_from_learning_config,
+    clamp_memory_size_to_gene_bounds,
     encode_chromosome_vector,
     mutate_chromosome,
+    observation_radius_from_sources,
 )
 from farm.utils.logging import get_logger
 
@@ -267,6 +270,77 @@ def _compute_pairwise_summary(
     return min(distances), statistics.fmean(distances)
 
 
+def _rebuild_chromosome_preserving_non_config_genes(
+    applied: HyperparameterChromosome,
+    decision_config: Any,
+    observation_radius: int,
+) -> HyperparameterChromosome:
+    """Rebuild from the clamped decision config without dropping Chromosome C genes.
+
+    ``chromosome_from_learning_config`` copies only attributes present on the
+    decision config. Reward / goal genes live solely on the chromosome, so a
+    naive rebuild would reset seeded or restored intrinsic-reward values to
+    defaults. Overlay those non-config genes from the chromosome that was just
+    applied.
+    """
+    rebuilt = chromosome_from_learning_config(
+        decision_config,
+        observation_radius=observation_radius,
+    )
+    preserved: dict[str, float] = {}
+    for gene in applied.genes:
+        if rebuilt.get_gene(gene.name) is None:
+            continue
+        if hasattr(decision_config, gene.name):
+            continue
+        preserved[gene.name] = gene.value
+    if not preserved:
+        return rebuilt
+    return rebuilt.with_overrides(preserved)
+
+
+def _clamp_applied_replay_config(agent: Any, decision_config: Any) -> Any:
+    """Keep a just-applied replay config inside the agent's current R-scaled cap."""
+    observation_radius = observation_radius_from_sources(
+        environment=getattr(agent, "environment", None)
+    )
+    updates: Dict[str, int] = {}
+    for field_name in ("memory_size", "rl_buffer_size"):
+        value = getattr(decision_config, field_name, None)
+        if isinstance(value, (int, float)) and not isinstance(value, bool):
+            clamped = int(
+                clamp_memory_size_to_gene_bounds(
+                    value,
+                    observation_radius=observation_radius,
+                )
+            )
+            if int(value) != clamped:
+                updates[field_name] = clamped
+
+    buffer_size = updates.get(
+        "rl_buffer_size", getattr(decision_config, "rl_buffer_size", None)
+    )
+    batch_size = getattr(decision_config, "rl_batch_size", None)
+    if (
+        isinstance(buffer_size, (int, float))
+        and not isinstance(buffer_size, bool)
+        and isinstance(batch_size, (int, float))
+        and not isinstance(batch_size, bool)
+        and int(buffer_size) > 0
+        and int(batch_size) > int(buffer_size)
+    ):
+        updates["rl_batch_size"] = int(buffer_size)
+
+    if not updates:
+        return decision_config
+    model_copy = getattr(decision_config, "model_copy", None)
+    if callable(model_copy):
+        return decision_config.model_copy(update=updates)
+    for key, value in updates.items():
+        setattr(decision_config, key, value)
+    return decision_config
+
+
 def _apply_chromosome_to_agent(agent: Any, chromosome: HyperparameterChromosome) -> None:
     """Push a freshly seeded chromosome into the agent and any live module.
 
@@ -284,7 +358,18 @@ def _apply_chromosome_to_agent(agent: Any, chromosome: HyperparameterChromosome)
     new_decision_config = apply_chromosome_to_learning_config(
         agent.config.decision, chromosome
     )
+    new_decision_config = _clamp_applied_replay_config(agent, new_decision_config)
     agent.config.decision = new_decision_config
+    observation_radius = observation_radius_from_sources(
+        environment=getattr(agent, "environment", None)
+    )
+    memory_size = getattr(new_decision_config, "memory_size", None)
+    if isinstance(memory_size, (int, float)) and not isinstance(memory_size, bool):
+        agent.hyperparameter_chromosome = _rebuild_chromosome_preserving_non_config_genes(
+            chromosome,
+            new_decision_config,
+            observation_radius,
+        )
 
     behavior = getattr(agent, "behavior", None)
     decision_module = getattr(behavior, "decision_module", None)
