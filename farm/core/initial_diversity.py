@@ -270,6 +270,35 @@ def _compute_pairwise_summary(
     return min(distances), statistics.fmean(distances)
 
 
+def _rebuild_chromosome_preserving_non_config_genes(
+    applied: HyperparameterChromosome,
+    decision_config: Any,
+    observation_radius: int,
+) -> HyperparameterChromosome:
+    """Rebuild from the clamped decision config without dropping Chromosome C genes.
+
+    ``chromosome_from_learning_config`` copies only attributes present on the
+    decision config. Reward / goal genes live solely on the chromosome, so a
+    naive rebuild would reset seeded or restored intrinsic-reward values to
+    defaults. Overlay those non-config genes from the chromosome that was just
+    applied.
+    """
+    rebuilt = chromosome_from_learning_config(
+        decision_config,
+        observation_radius=observation_radius,
+    )
+    preserved: dict[str, float] = {}
+    for gene in applied.genes:
+        if rebuilt.get_gene(gene.name) is None:
+            continue
+        if hasattr(decision_config, gene.name):
+            continue
+        preserved[gene.name] = gene.value
+    if not preserved:
+        return rebuilt
+    return rebuilt.with_overrides(preserved)
+
+
 def _clamp_applied_replay_config(agent: Any, decision_config: Any) -> Any:
     """Keep a just-applied replay config inside the agent's current R-scaled cap."""
     observation_radius = observation_radius_from_sources(
@@ -336,9 +365,10 @@ def _apply_chromosome_to_agent(agent: Any, chromosome: HyperparameterChromosome)
     )
     memory_size = getattr(new_decision_config, "memory_size", None)
     if isinstance(memory_size, (int, float)) and not isinstance(memory_size, bool):
-        agent.hyperparameter_chromosome = chromosome_from_learning_config(
+        agent.hyperparameter_chromosome = _rebuild_chromosome_preserving_non_config_genes(
+            chromosome,
             new_decision_config,
-            observation_radius=observation_radius,
+            observation_radius,
         )
 
     behavior = getattr(agent, "behavior", None)
