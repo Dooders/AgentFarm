@@ -499,7 +499,9 @@ def compute_max_memory_size(
     )
     if budget <= 0:
         raise ValueError("per_agent_budget_bytes must be positive.")
-    return max(int(MEMORY_SIZE_GENE_MIN), min(int(max_cap), budget // payload))
+    if budget < int(MEMORY_SIZE_GENE_MIN) * payload:
+        raise ValueError("per_agent_budget_bytes cannot accommodate the minimum replay capacity.")
+    return min(int(max_cap), budget // payload)
 
 
 def _positive_observation_radius(value: Any) -> Optional[int]:
