@@ -955,17 +955,16 @@ class AgentCore:
             self._update_state_snapshot()
             post_state = self.state.snapshot(self.services.get_current_time())
             reward = self._calculate_reward(pre_state, post_state, action)
-            train_now = not (
-                self.environment is not None
-                and getattr(self.environment, "defer_learning_training", False)
-            )
+            # Deferred training only visits agents that are still alive, so a
+            # dying agent has to train on this terminal transition now or the
+            # death penalty never reaches a Q-target.
             self.behavior.update(
                 state=state_tensor,
                 action=action,
                 reward=reward,
                 next_state=next_state,
                 done=True,
-                train_now=train_now,
+                train_now=True,
             )
             self._terminal_transition_stored = True
             self._last_observation = next_state

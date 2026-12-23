@@ -151,6 +151,31 @@ def test_death_penalty_uses_agent_reward_weight(learning_world):
     assert terminals[0]["reward"] <= -weights["reward_death_penalty"]
 
 
+def test_terminal_transition_trains_even_when_learning_is_deferred(learning_world):
+    environment, agent, _, _ = learning_world
+    environment.defer_learning_training = True
+    resource = agent.get_component("resource")
+    resource.level = 20.0
+    agent.state.update_resource_level(20.0)
+    for _ in range(40):
+        agent.step()
+        agent.train_learning_if_ready()
+
+    train_calls = {"count": 0}
+    original_train = agent.behavior.decision_module.train_if_ready
+
+    def counting_train():
+        train_calls["count"] += 1
+        return original_train()
+
+    agent.behavior.decision_module.train_if_ready = counting_train
+    agent.take_damage(1000.0)
+
+    assert not agent.alive
+    assert len(_terminal(agent)) == 1
+    assert train_calls["count"] >= 1
+
+
 def test_terminal_transition_counts_are_deterministic():
     def run(seed: int) -> tuple[int, int, tuple[float, ...]]:
         environment, agent, _, _ = _learning_world(seed=seed, starvation_threshold=2, initial_resources=0.0)
