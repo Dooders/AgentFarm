@@ -343,6 +343,17 @@ class AgentCore:
                         "Reduce rl_batch_size to fit the replay capacity."
                     )
                 updates["rl_buffer_size"] = clamped_buffer
+        final_buffer = updates.get("rl_buffer_size", rl_buffer_size)
+        batch_size = getattr(decision, "rl_batch_size", None)
+        if (
+            isinstance(final_buffer, (int, float))
+            and not isinstance(final_buffer, bool)
+            and isinstance(batch_size, (int, float))
+            and not isinstance(batch_size, bool)
+            and int(final_buffer) > 0
+            and int(batch_size) > int(final_buffer)
+        ):
+            updates["rl_batch_size"] = int(final_buffer)
         if not updates:
             return
         model_copy = getattr(decision, "model_copy", None)

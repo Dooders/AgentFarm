@@ -11,6 +11,8 @@ import gymnasium
 from farm.config import SimulationConfig
 from farm.core.agent.config.component_configs import AgentComponentConfig
 from farm.core.agent.core import AgentCore
+from farm.core.agent.factory import AgentFactory
+from farm.core.agent.services import AgentServices
 from farm.core.decision.config import DecisionConfig
 from farm.core.decision.decision import TIANSHOU_AVAILABLE, DecisionModule
 from farm.core.hyperparameter_chromosome import (
@@ -182,6 +184,32 @@ class TestApplyChromosomeMirrorsTianshouReplayFields(unittest.TestCase):
         self.assertEqual(updated.rl_buffer_size, 4)
         self.assertEqual(updated.rl_batch_size, 4)
 
+    def test_learning_agent_clamps_live_batch_when_buffer_is_smaller(self):
+        config = AgentComponentConfig.default()
+        config.decision = DecisionConfig(
+            algorithm_type="dqn",
+            memory_size=4,
+            rl_buffer_size=4,
+            batch_size=8,
+            rl_batch_size=8,
+        )
+        services = AgentServices(
+            spatial_service=Mock(),
+            time_service=Mock(current_time=Mock(return_value=0)),
+            metrics_service=Mock(),
+            logging_service=Mock(),
+            validation_service=Mock(is_valid_position=Mock(return_value=True)),
+            lifecycle_service=Mock(),
+        )
+        agent = AgentFactory(services).create_learning_agent(
+            "founder",
+            (0.0, 0.0),
+            config=config,
+        )
+        self.assertEqual(agent.config.decision.rl_buffer_size, 4)
+        self.assertEqual(agent.config.decision.rl_batch_size, 4)
+        self.assertEqual(agent.config.decision.batch_size, 8)
+
 
 @unittest.skipUnless(TIANSHOU_AVAILABLE, "Tianshou required for live replay-buffer wiring tests")
 class TestLiveDecisionModuleReplayWiring(unittest.TestCase):
@@ -244,6 +272,34 @@ class TestLiveDecisionModuleReplayWiring(unittest.TestCase):
         module = _make_module(child_config.decision)
         self.assertEqual(module.algorithm.replay_buffer.max_size, 5000)
         self.assertEqual(module.algorithm.batch_size, 64)
+
+    def test_restore_apply_reclamps_saved_buffer_to_current_observation_cap(self):
+        r12_cap = compute_max_memory_size(observation_radius=12)
+        saved = chromosome_from_values({"memory_size": 20000.0, "batch_size": 64.0})
+        decision = DecisionConfig(
+            algorithm_type="dqn",
+            memory_size=r12_cap,
+            rl_buffer_size=r12_cap,
+            batch_size=32,
+            rl_batch_size=32,
+        )
+        module = _make_module(decision)
+        agent = SimpleNamespace(
+            environment=SimpleNamespace(observation_config=SimpleNamespace(R=12)),
+            config=SimpleNamespace(decision=decision),
+            hyperparameter_chromosome=saved,
+            behavior=SimpleNamespace(decision_module=module),
+        )
+
+        _apply_chromosome_to_agent(agent, saved)
+
+        self.assertEqual(agent.config.decision.memory_size, r12_cap)
+        self.assertEqual(agent.config.decision.rl_buffer_size, r12_cap)
+        self.assertEqual(module.algorithm.replay_buffer.max_size, r12_cap)
+        memory_gene = agent.hyperparameter_chromosome.get_gene("memory_size")
+        self.assertIsNotNone(memory_gene)
+        self.assertEqual(memory_gene.max_value, float(r12_cap))
+        self.assertEqual(agent.hyperparameter_chromosome.get_value("memory_size"), float(r12_cap))
 
 
 if __name__ == "__main__":
