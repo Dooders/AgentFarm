@@ -26,6 +26,7 @@ from farm.core.hyperparameter_chromosome import (
     HyperparameterGene,
     chromosome_from_learning_config,
     chromosome_from_values,
+    clamp_memory_size_to_gene_bounds,
     default_hyperparameter_registry,
     default_hyperparameter_chromosome,
     hyperparameter_evolution_registry,
@@ -1359,6 +1360,18 @@ class TestMemorySizeGeneBound(unittest.TestCase):
                 {"memory_size": 20_000.0},
                 observation_radius=12,
             )
+
+    def test_learning_config_clamps_defaults_when_radius_shrinks_cap(self):
+        decision = DecisionConfig()
+        self.assertEqual(decision.memory_size, 10000)
+        cap = compute_max_memory_size(observation_radius=9)
+        self.assertLess(cap, decision.memory_size)
+        chromosome = chromosome_from_learning_config(decision, observation_radius=9)
+        self.assertEqual(chromosome.get_value("memory_size"), float(cap))
+        self.assertEqual(
+            clamp_memory_size_to_gene_bounds(20_000, observation_radius=8),
+            float(compute_max_memory_size(observation_radius=8)),
+        )
 
 
 if __name__ == "__main__":

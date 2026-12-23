@@ -1236,6 +1236,26 @@ def chromosome_from_values(
     return chromosome.with_overrides(values)
 
 
+def clamp_memory_size_to_gene_bounds(
+    memory_size: float,
+    *,
+    observation_radius: Optional[int] = None,
+    num_channels: Optional[int] = None,
+    per_agent_budget_bytes: Optional[int] = None,
+    max_cap: int = MEMORY_SIZE_GENE_MAX_CAP,
+) -> float:
+    """Clamp a config ``memory_size`` into the R-scaled chromosome gene range."""
+    gene = default_hyperparameter_chromosome(
+        observation_radius=observation_radius,
+        num_channels=num_channels,
+        per_agent_budget_bytes=per_agent_budget_bytes,
+        max_cap=max_cap,
+    ).get_gene("memory_size")
+    if gene is None:
+        raise KeyError("Default chromosome is missing the memory_size gene.")
+    return min(max(float(memory_size), gene.min_value), gene.max_value)
+
+
 def chromosome_from_learning_config(
     learning_config: Any,
     *,
@@ -1244,7 +1264,13 @@ def chromosome_from_learning_config(
     per_agent_budget_bytes: Optional[int] = None,
     max_cap: int = MEMORY_SIZE_GENE_MAX_CAP,
 ) -> HyperparameterChromosome:
-    """Build a chromosome from any object with matching learning attributes."""
+    """Build a chromosome from any object with matching learning attributes.
+
+    ``memory_size`` values above the R-scaled gene cap are clamped so default
+    decision/learning configs can still initialize when a larger observation
+    radius shrinks the bound. Explicit ``chromosome_from_values`` overrides
+    remain rejected when they fall outside the gene range.
+    """
     chromosome = default_hyperparameter_chromosome(
         observation_radius=observation_radius,
         num_channels=num_channels,
