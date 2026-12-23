@@ -267,11 +267,12 @@ class AgentCore:
         self._pending_transition: Optional[tuple[torch.Tensor, Action, AgentState]] = None
         self._terminal_transition_stored: bool = False
 
-        # Explicit reward baselines for the current step. Captured from live
-        # component values so training reward does not depend on a stale
-        # ``self.state`` snapshot after metabolism.
+        # Explicit reward baselines for the current step. The pre-metabolism
+        # snapshot is taken from ``self.state`` before ``on_step_start`` so
+        # default training rewards stay identical to the historical timing.
         self._pre_metabolism_reward_state: Optional[AgentState] = None
         self._post_metabolism_reward_state: Optional[AgentState] = None
+        self._pre_step_component_resources: Optional[float] = None
 
         # Attach all components
         for component in components:
@@ -536,6 +537,7 @@ class AgentCore:
 
         # Capture the pre-metabolism reward baseline before consumption runs.
         self._pre_metabolism_reward_state = self._capture_reward_baseline()
+        self._pre_step_component_resources = self._numeric_resource_level()
         try:
             # Call on_step_start on all components
             for component_name, component in self._components.items():
@@ -553,7 +555,7 @@ class AgentCore:
                     )
 
             # Capture the post-metabolism baseline before the action executes.
-            self._post_metabolism_reward_state = self._capture_reward_baseline()
+            self._post_metabolism_reward_state = self._capture_post_metabolism_reward_baseline()
 
             # Check if agent should die from starvation
             resource_comp = self.get_component("resource")
@@ -608,6 +610,7 @@ class AgentCore:
         finally:
             self._pre_metabolism_reward_state = None
             self._post_metabolism_reward_state = None
+            self._pre_step_component_resources = None
 
     def train_learning_if_ready(self) -> bool:
         """Run one deferred learning update if the behavior exposes it."""
@@ -899,21 +902,43 @@ class AgentCore:
             return True
         return bool(getattr(reward_config, "include_metabolic_cost", True))
 
-    def _capture_reward_baseline(self) -> AgentState:
-        """Snapshot resource and health from live components for reward deltas."""
-        snapshot = self.state.snapshot(self.services.get_current_time())
-        updates: Dict[str, float] = {}
+    def _numeric_resource_level(self) -> Optional[float]:
+        """Return the live resource-component level when it is a real number."""
         resource_comp = self.get_component("resource")
-        resource_level = getattr(resource_comp, "level", None) if resource_comp is not None else None
-        if isinstance(resource_level, (int, float)) and not isinstance(resource_level, bool):
-            updates["resource_level"] = float(resource_level)
-        combat_comp = self.get_component("combat")
-        health = getattr(combat_comp, "health", None) if combat_comp is not None else None
-        if isinstance(health, (int, float)) and not isinstance(health, bool):
-            updates["current_health"] = float(health)
-        if updates and hasattr(snapshot, "model_copy"):
-            return snapshot.model_copy(update=updates)
-        return snapshot
+        level = getattr(resource_comp, "level", None) if resource_comp is not None else None
+        if isinstance(level, (int, float)) and not isinstance(level, bool):
+            return float(level)
+        return None
+
+    def _capture_reward_baseline(self) -> AgentState:
+        """Snapshot the training-reward pre-state used by the historical path.
+
+        Current ``dev`` rewards read ``self.state`` at action time, before the
+        post-action snapshot sync. Capturing that state at the start of
+        ``step()`` keeps the same resource/health baseline, including off-turn
+        share and combat effects that have not yet been written back to state.
+        """
+        return self.state.snapshot(self.services.get_current_time())
+
+    def _capture_post_metabolism_reward_baseline(self) -> AgentState:
+        """Return the pre-step baseline with this step's consumption removed."""
+        pre_state = self._pre_metabolism_reward_state
+        if pre_state is None:
+            pre_state = self._capture_reward_baseline()
+        resources_before = self._pre_step_component_resources
+        resources_after = self._numeric_resource_level()
+        if (
+            resources_before is None
+            or resources_after is None
+            or not hasattr(pre_state, "model_copy")
+            or not hasattr(pre_state, "resource_level")
+        ):
+            return pre_state
+        consumed = resources_before - resources_after
+        pre_resource = pre_state.resource_level
+        if not isinstance(pre_resource, (int, float)) or isinstance(pre_resource, bool):
+            return pre_state
+        return pre_state.model_copy(update={"resource_level": float(pre_resource) - consumed})
 
     def _reward_pre_action_state(self) -> AgentState:
         """Return the reward baseline for the current action or terminal death.
