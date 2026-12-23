@@ -351,7 +351,10 @@ class TianshouWrapper(RLAlgorithm):
                 raise ValueError(
                     f"Replay entry at index {index} is missing required fields: {missing_keys}"
                 )
-            experiences.append(dict(experience))
+            entry = dict(experience)
+            entry["state"] = self._replay_observation(entry["state"])
+            entry["next_state"] = self._replay_observation(entry["next_state"])
+            experiences.append(entry)
 
         # Cap to the child buffer capacity, keeping the most-recent transitions.
         max_size = int(getattr(self.replay_buffer, "max_size", len(experiences)))
@@ -1329,6 +1332,13 @@ class TianshouWrapper(RLAlgorithm):
         logits = self._policy_q_values(state)
         return self._masked_softmax(logits, action_mask=None)
 
+    @staticmethod
+    def _replay_observation(value: Any) -> np.ndarray:
+        """Store replay observations at the float32 width used by the memory budget."""
+        if torch.is_tensor(value):
+            value = value.detach().to(device="cpu", dtype=torch.float32).numpy()
+        return np.asarray(value, dtype=np.float32)
+
     def store_experience(
         self,
         state: Union[np.ndarray, Any],
@@ -1348,19 +1358,14 @@ class TianshouWrapper(RLAlgorithm):
             done: Whether the episode ended
             **kwargs: Additional experience data
         """
-        # Convert states to numpy arrays
-        try:
-            import torch
-
-            if isinstance(state, torch.Tensor):
-                state = state.cpu().numpy()
-            if isinstance(next_state, torch.Tensor):
-                next_state = next_state.cpu().numpy()
-        except ImportError:
-            # torch not available, assume states are already numpy arrays
-            pass
-
-        self.replay_buffer.append(state, action, reward, next_state, done, **kwargs)
+        self.replay_buffer.append(
+            self._replay_observation(state),
+            action,
+            reward,
+            self._replay_observation(next_state),
+            done,
+            **kwargs,
+        )
         self.update_step_count()
 
     def _estimate_td_errors(
