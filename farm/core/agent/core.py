@@ -313,7 +313,14 @@ class AgentCore:
             ) from exc
 
     def _clamp_decision_memory_to_gene_bound(self, observation_radius: int) -> None:
-        """Keep live replay-buffer sizes inside the R-scaled ``memory_size`` cap."""
+        """Keep live replay-buffer sizes inside the R-scaled ``memory_size`` cap.
+
+        When the observation-radius cap lowers ``rl_buffer_size`` below
+        ``rl_batch_size``, the batch is reduced to the clamped buffer so
+        Tianshou can still sample a full batch. Offspring construction can
+        hit this path when a chromosome was evolved under a wider cap than
+        the live environment radius.
+        """
         decision = self.config.decision
         updates: Dict[str, int] = {}
         memory_size = getattr(decision, "memory_size", None)
@@ -335,13 +342,6 @@ class AgentCore:
                 )
             )
             if int(rl_buffer_size) != clamped_buffer:
-                batch_size = getattr(decision, "rl_batch_size", None)
-                if isinstance(batch_size, (int, float)) and clamped_buffer < batch_size:
-                    raise ValueError(
-                        f"Observation radius {observation_radius} caps rl_buffer_size at "
-                        f"{clamped_buffer}, below config.decision.rl_batch_size={batch_size}. "
-                        "Reduce rl_batch_size to fit the replay capacity."
-                    )
                 updates["rl_buffer_size"] = clamped_buffer
         final_buffer = updates.get("rl_buffer_size", rl_buffer_size)
         batch_size = getattr(decision, "rl_batch_size", None)

@@ -23,6 +23,7 @@ from farm.core.hyperparameter_chromosome import (
 )
 from farm.core.inheritance_telemetry import InheritanceTelemetry
 from farm.core.initial_diversity import _apply_chromosome_to_agent
+from farm.core.observations import ObservationConfig
 from farm.runners.evolution_experiment import EvolutionExperiment, EvolutionExperimentConfig
 
 
@@ -210,6 +211,43 @@ class TestApplyChromosomeMirrorsTianshouReplayFields(unittest.TestCase):
         self.assertEqual(agent.config.decision.rl_batch_size, 4)
         self.assertEqual(agent.config.decision.batch_size, 8)
 
+    def test_learning_agent_clamps_batch_when_radius_cap_lowers_buffer(self):
+        observation_radius = 60
+        radius_cap = compute_max_memory_size(observation_radius=observation_radius)
+        self.assertLess(radius_cap, 512)
+
+        config = AgentComponentConfig.default()
+        config.decision = DecisionConfig(
+            algorithm_type="dqn",
+            memory_size=2000,
+            rl_buffer_size=2000,
+            batch_size=512,
+            rl_batch_size=512,
+        )
+        services = AgentServices(
+            spatial_service=Mock(),
+            time_service=Mock(current_time=Mock(return_value=0)),
+            metrics_service=Mock(),
+            logging_service=Mock(),
+            validation_service=Mock(is_valid_position=Mock(return_value=True)),
+            lifecycle_service=Mock(),
+        )
+        environment = SimpleNamespace(
+            observation_config=ObservationConfig(R=observation_radius),
+            config=None,
+            db=None,
+        )
+        agent = AgentFactory(services).create_learning_agent(
+            "founder",
+            (0.0, 0.0),
+            config=config,
+            environment=environment,
+        )
+        self.assertEqual(agent.config.decision.rl_buffer_size, radius_cap)
+        self.assertEqual(agent.config.decision.rl_batch_size, radius_cap)
+        self.assertEqual(agent.config.decision.memory_size, radius_cap)
+        self.assertEqual(agent.config.decision.batch_size, 512)
+
 
 @unittest.skipUnless(TIANSHOU_AVAILABLE, "Tianshou required for live replay-buffer wiring tests")
 class TestLiveDecisionModuleReplayWiring(unittest.TestCase):
@@ -245,6 +283,39 @@ class TestLiveDecisionModuleReplayWiring(unittest.TestCase):
         self.assertEqual(module.algorithm.batch_size, 64)
         self.assertIs(module.config, agent.config.decision)
 
+    def test_initial_diversity_apply_preserves_reward_genes(self):
+        decision = _yaml_decision_config()
+        agent = SimpleNamespace(
+            config=SimpleNamespace(decision=decision),
+            hyperparameter_chromosome=chromosome_from_learning_config(decision),
+            behavior=SimpleNamespace(decision_module=None),
+        )
+        seeded = chromosome_from_values(
+            {
+                "memory_size": 5000.0,
+                "batch_size": 64.0,
+                "reward_resource_weight": 1.75,
+                "reward_death_penalty": 22.0,
+                "reward_gather_bonus": 0.8,
+            }
+        )
+
+        _apply_chromosome_to_agent(agent, seeded)
+
+        self.assertEqual(agent.config.decision.rl_buffer_size, 5000)
+        self.assertEqual(
+            agent.hyperparameter_chromosome.get_value("reward_resource_weight"),
+            1.75,
+        )
+        self.assertEqual(
+            agent.hyperparameter_chromosome.get_value("reward_death_penalty"),
+            22.0,
+        )
+        self.assertEqual(
+            agent.hyperparameter_chromosome.get_value("reward_gather_bonus"),
+            0.8,
+        )
+
     def test_reproduction_child_config_builds_module_with_evolved_replay_sizes(self):
         parent_decision = _yaml_decision_config()
         parent = _build_parent_agent_for_reproduction(parent_decision)
@@ -275,7 +346,14 @@ class TestLiveDecisionModuleReplayWiring(unittest.TestCase):
 
     def test_restore_apply_reclamps_saved_buffer_to_current_observation_cap(self):
         r12_cap = compute_max_memory_size(observation_radius=12)
-        saved = chromosome_from_values({"memory_size": 20000.0, "batch_size": 64.0})
+        saved = chromosome_from_values(
+            {
+                "memory_size": 20000.0,
+                "batch_size": 64.0,
+                "reward_resource_weight": 1.5,
+                "reward_health_weight": 0.25,
+            }
+        )
         decision = DecisionConfig(
             algorithm_type="dqn",
             memory_size=r12_cap,
@@ -300,6 +378,14 @@ class TestLiveDecisionModuleReplayWiring(unittest.TestCase):
         self.assertIsNotNone(memory_gene)
         self.assertEqual(memory_gene.max_value, float(r12_cap))
         self.assertEqual(agent.hyperparameter_chromosome.get_value("memory_size"), float(r12_cap))
+        self.assertEqual(
+            agent.hyperparameter_chromosome.get_value("reward_resource_weight"),
+            1.5,
+        )
+        self.assertEqual(
+            agent.hyperparameter_chromosome.get_value("reward_health_weight"),
+            0.25,
+        )
 
 
 if __name__ == "__main__":
