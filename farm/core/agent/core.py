@@ -687,7 +687,20 @@ class AgentCore:
         # Store pre-action state
         pre_action_state = self.state.snapshot(self.services.get_current_time())
         self._pending_transition = (state_tensor, action, pre_action_state)
+        try:
+            self._execute_action_body(action, state_tensor, pre_action_state)
+        finally:
+            # Always drop the in-flight action so a later off-turn death cannot
+            # reuse a stale pending transition after a failed step.
+            self._pending_transition = None
 
+    def _execute_action_body(
+        self,
+        action: Action,
+        state_tensor: torch.Tensor,
+        pre_action_state: AgentState,
+    ) -> None:
+        """Execute one action and store the resulting learning transition."""
         # Capture resource level before action execution for accurate logging
         resources_before = pre_action_state.resource_level
 
@@ -784,6 +797,7 @@ class AgentCore:
         # once by ``terminate()``; skip a second write in that case.
         try:
             if not self._terminal_transition_stored:
+                experiences_before = self._experience_count()
                 self.behavior.update(
                     state=state_tensor,
                     action=action,
@@ -792,13 +806,17 @@ class AgentCore:
                     done=not self.alive,
                     train_now=train_now,
                 )
+                experiences_after = self._experience_count()
+                stored = experiences_before is None or (
+                    experiences_after is not None and experiences_after > experiences_before
+                )
+                if not self.alive and stored:
+                    self._terminal_transition_stored = True
         except Exception as e:
             # Log but don't crash on behavior update failure
             logger.warning(f"Failed to update behavior for agent {self.agent_id}: {e}", exc_info=True)
-        finally:
-            self._pending_transition = None
-            if self.alive:
-                self._last_observation = next_state_tensor
+        if self.alive:
+            self._last_observation = next_state_tensor
 
     def _reward_weights(self) -> Dict[str, float]:
         """Return this agent's intrinsic-reward (goal) weights.
@@ -958,6 +976,7 @@ class AgentCore:
             # Store first; deferred training never revisits a removed agent, and
             # train-frequency gating would otherwise skip the only chance for
             # this terminal sample to reach a Q-target.
+            experiences_before = self._experience_count()
             self.behavior.update(
                 state=state_tensor,
                 action=action,
@@ -966,6 +985,19 @@ class AgentCore:
                 done=True,
                 train_now=False,
             )
+            experiences_after = self._experience_count()
+            if (
+                experiences_before is not None
+                and experiences_after is not None
+                and experiences_after <= experiences_before
+            ):
+                logger.warning(
+                    "terminal_transition_not_stored",
+                    agent_id=self.agent_id,
+                    experiences_before=experiences_before,
+                    experiences_after=experiences_after,
+                )
+                return
             self._train_terminal_transition()
             self._terminal_transition_stored = True
             self._last_observation = next_state
@@ -977,6 +1009,20 @@ class AgentCore:
                 error_message=str(exc),
                 exc_info=True,
             )
+
+    def _experience_count(self) -> Optional[int]:
+        """Return replay size for learning agents, or ``None`` if there is no buffer."""
+        decision_module = getattr(self.behavior, "decision_module", None)
+        algorithm = getattr(decision_module, "algorithm", None) if decision_module is not None else None
+        if algorithm is None:
+            return None
+        buffer = getattr(algorithm, "replay_buffer", None)
+        if buffer is not None:
+            return len(buffer)
+        memory = getattr(algorithm, "memory", None)
+        if memory is not None:
+            return len(memory)
+        return None
 
     def _train_terminal_transition(self) -> None:
         """Run one learning update so the death penalty can reach a Q-target."""

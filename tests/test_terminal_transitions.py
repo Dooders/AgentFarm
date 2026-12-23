@@ -5,6 +5,7 @@ from __future__ import annotations
 import pytest
 
 from farm.config import SimulationConfig
+from farm.core.action import Action
 from farm.core.agent import AgentComponentConfig, AgentFactory, AgentServices
 from farm.core.environment import Environment
 from farm.core.hyperparameter_chromosome import default_reward_weights
@@ -175,6 +176,51 @@ def test_terminal_transition_trains_even_when_learning_is_deferred(learning_worl
     assert not agent.alive
     assert len(_terminal(agent)) == 1
     assert train_calls["count"] >= 1
+
+
+def test_failed_terminal_store_falls_back_during_own_action(learning_world):
+    _, agent, _, _ = learning_world
+    algorithm = agent.behavior.decision_module.algorithm
+    original_store = algorithm.store_experience
+    calls = {"count": 0}
+
+    def flaky_store(*args, **kwargs):
+        calls["count"] += 1
+        if calls["count"] == 1:
+            raise RuntimeError("terminal store failed")
+        return original_store(*args, **kwargs)
+
+    def fatal_pass(target):
+        target.take_damage(1000.0)
+        return {"success": True, "error": None, "details": {}}
+
+    algorithm.store_experience = flaky_store
+    agent.behavior.decide_action = lambda *_args, **_kwargs: Action("pass", 0.05, fatal_pass)
+    agent.step()
+
+    assert not agent.alive
+    assert len(_terminal(agent)) == 1
+    assert agent._terminal_transition_stored
+
+
+def test_failed_step_clears_pending_transition(learning_world):
+    _, agent, _, _ = learning_world
+    original_reward = agent._calculate_reward
+
+    def boom(*_args, **_kwargs):
+        raise RuntimeError("reward failed")
+
+    agent._calculate_reward = boom
+    agent.step()
+    assert agent.alive
+    assert agent._pending_transition is None
+
+    agent._calculate_reward = original_reward
+    agent.take_damage(1000.0)
+    terminals = _terminal(agent)
+    assert len(terminals) == 1
+    death_penalty = default_reward_weights()["reward_death_penalty"]
+    assert terminals[0]["reward"] <= -death_penalty
 
 
 def test_terminal_transition_counts_are_deterministic():
