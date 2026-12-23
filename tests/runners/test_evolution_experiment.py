@@ -254,7 +254,7 @@ class TestEvolutionExperiment(unittest.TestCase):
         base_config.learning.learning_rate = 1e-6
         base_config.learning.gamma = 0.5
         base_config.learning.epsilon_decay = 0.5
-        base_config.learning.memory_size = 500_000
+        base_config.learning.memory_size = 20_000
         penalty_strength = 0.2
         near_boundary_threshold = 0.05
         config = EvolutionExperimentConfig(

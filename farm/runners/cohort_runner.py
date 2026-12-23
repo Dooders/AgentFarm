@@ -43,6 +43,7 @@ from farm.config import SimulationConfig
 from farm.core.hyperparameter_chromosome import (
     chromosome_from_learning_config,
     default_hyperparameter_chromosome,
+    observation_radius_from_sources,
 )
 from farm.runners.evolution_experiment import (
     EvolutionExperiment,
@@ -201,14 +202,18 @@ def _lower_bound_occupancy(
 
 def _resolve_learning_rate_lower_bound(base_config: SimulationConfig) -> Optional[float]:
     """Resolve configured learning-rate lower bound from simulation config."""
-    chromosome = default_hyperparameter_chromosome()
+    observation_radius = observation_radius_from_sources(config=base_config)
+    chromosome = default_hyperparameter_chromosome(observation_radius=observation_radius)
     learning_config = getattr(base_config, "learning", None)
     if learning_config is not None:
         try:
-            chromosome = chromosome_from_learning_config(learning_config)
+            chromosome = chromosome_from_learning_config(
+                learning_config,
+                observation_radius=observation_radius,
+            )
         except (TypeError, ValueError):
             # Fallback keeps test doubles and partial configs robust.
-            chromosome = default_hyperparameter_chromosome()
+            chromosome = default_hyperparameter_chromosome(observation_radius=observation_radius)
     gene = chromosome.get_gene("learning_rate")
     if gene is None:
         return None

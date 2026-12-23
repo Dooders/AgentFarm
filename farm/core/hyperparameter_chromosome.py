@@ -18,6 +18,8 @@ from dataclasses import dataclass
 from enum import Enum
 from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple, Union
 
+from farm.core.channels import NUM_CHANNELS
+
 
 def validate_non_negative_mapping(label: str, mapping: Mapping[str, float]) -> None:
     """Raise ``ValueError`` if any value in ``mapping`` is negative, NaN, or infinite.
@@ -380,10 +382,11 @@ DEFAULT_GENE_ENCODINGS: Dict[str, GeneEncodingSpec] = {
     # legal DecisionConfig boundary value of 0.0; log-scale would require a
     # strictly positive lower bound and reject configs that disable exploration.
     "epsilon_min": GeneEncodingSpec(scale=GeneEncodingScale.LINEAR, bit_width=8),
-    # tau, batch_size, target_update_freq, dqn_hidden_size, and rl_train_freq
-    # all span multiple orders of magnitude where multiplicative steps are
-    # more meaningful than absolute ones, so they use log-scale encoding.
+    # tau, memory_size, batch_size, target_update_freq, dqn_hidden_size, and
+    # rl_train_freq all span multiple orders of magnitude where multiplicative
+    # steps are more meaningful than absolute ones, so they use log-scale encoding.
     "tau": GeneEncodingSpec(scale=GeneEncodingScale.LOG, bit_width=8),
+    "memory_size": GeneEncodingSpec(scale=GeneEncodingScale.LOG, bit_width=8),
     "batch_size": GeneEncodingSpec(scale=GeneEncodingScale.LOG, bit_width=8),
     "target_update_freq": GeneEncodingSpec(scale=GeneEncodingScale.LOG, bit_width=8),
     "dqn_hidden_size": GeneEncodingSpec(scale=GeneEncodingScale.LOG, bit_width=8),
@@ -423,6 +426,115 @@ DEFAULT_GENE_ENCODINGS: Dict[str, GeneEncodingSpec] = {
 
 # Smallest positive IEEE-754 binary64; mirrors DecisionConfig allowing any (0, 1].
 _EPSILON_DECAY_GENE_MIN = math.ldexp(1.0, -1074)
+
+# Observation footprint used to bound the evolvable replay-buffer gene.
+# Matches ObservationConfig.R default and float32 state/next_state storage.
+DEFAULT_OBSERVATION_RADIUS = 6
+MEMORY_SIZE_GENE_MIN = 1.0
+MEMORY_SIZE_GENE_DEFAULT = 10000.0
+MEMORY_SIZE_GENE_MAX_CAP = 20_000
+_FLOAT32_BYTES = 4
+_TRANSITION_STATE_COPIES = 2  # state + next_state
+
+
+def transition_payload_bytes(
+    *,
+    observation_radius: int = DEFAULT_OBSERVATION_RADIUS,
+    num_channels: int = NUM_CHANNELS,
+) -> int:
+    """Return bytes stored per replay transition for ``state`` + ``next_state``.
+
+    Each observation is ``num_channels * (2R+1)^2`` float32 values, and a
+    transition keeps both the current and next observation.
+    """
+    if observation_radius <= 0:
+        raise ValueError("observation_radius must be positive.")
+    if num_channels <= 0:
+        raise ValueError("num_channels must be positive.")
+    window = 2 * observation_radius + 1
+    return _TRANSITION_STATE_COPIES * num_channels * window * window * _FLOAT32_BYTES
+
+
+def default_per_agent_memory_budget_bytes(
+    *,
+    num_channels: int = NUM_CHANNELS,
+    max_cap: int = MEMORY_SIZE_GENE_MAX_CAP,
+) -> int:
+    """Return the default per-agent payload budget.
+
+    The budget is the payload of ``max_cap`` transitions at the default
+    observation radius, so ``R=6`` admits the 20,000-transition cap and larger
+    radii shrink the gene bound without exceeding that payload.
+    """
+    if max_cap < 1:
+        raise ValueError("max_cap must be at least 1.")
+    return int(max_cap) * transition_payload_bytes(
+        observation_radius=DEFAULT_OBSERVATION_RADIUS,
+        num_channels=num_channels,
+    )
+
+
+def compute_max_memory_size(
+    observation_radius: int = DEFAULT_OBSERVATION_RADIUS,
+    num_channels: int = NUM_CHANNELS,
+    per_agent_budget_bytes: Optional[int] = None,
+    max_cap: int = MEMORY_SIZE_GENE_MAX_CAP,
+) -> int:
+    """Return the chromosome ``memory_size`` upper bound for an observation footprint.
+
+    ``max_memory = min(max_cap, floor(budget / transition_payload_bytes))``,
+    floored at the gene minimum of 1. Default ``R=6`` therefore caps at
+    ``20_000`` transitions.
+    """
+    if max_cap < 1:
+        raise ValueError("max_cap must be at least 1.")
+    payload = transition_payload_bytes(
+        observation_radius=observation_radius,
+        num_channels=num_channels,
+    )
+    budget = (
+        default_per_agent_memory_budget_bytes(num_channels=num_channels, max_cap=max_cap)
+        if per_agent_budget_bytes is None
+        else int(per_agent_budget_bytes)
+    )
+    if budget <= 0:
+        raise ValueError("per_agent_budget_bytes must be positive.")
+    if budget < int(MEMORY_SIZE_GENE_MIN) * payload:
+        raise ValueError("per_agent_budget_bytes cannot accommodate the minimum replay capacity.")
+    return min(int(max_cap), budget // payload)
+
+
+def _positive_observation_radius(value: Any) -> Optional[int]:
+    """Return ``value`` as a positive radius, or ``None`` when it is unusable."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    radius = int(value)
+    if radius <= 0:
+        return None
+    return radius
+
+
+def observation_radius_from_sources(
+    *,
+    environment: Any = None,
+    config: Any = None,
+) -> int:
+    """Resolve ``ObservationConfig.R`` from an environment or simulation config.
+
+    Falls back to :data:`DEFAULT_OBSERVATION_RADIUS` when neither source
+    exposes a positive radius.
+    """
+    if environment is not None:
+        observation_config = getattr(environment, "observation_config", None)
+        radius = _positive_observation_radius(getattr(observation_config, "R", None))
+        if radius is not None:
+            return radius
+    if config is not None:
+        observation = getattr(config, "observation", None)
+        radius = _positive_observation_radius(getattr(observation, "R", None))
+        if radius is not None:
+            return radius
+    return DEFAULT_OBSERVATION_RADIUS
 
 
 
@@ -473,10 +585,10 @@ DEFAULT_HYPERPARAMETER_GENES: Tuple[HyperparameterGene, ...] = (
     HyperparameterGene(
         name="memory_size",
         value_type=GeneValueType.REAL,
-        value=10000.0,
-        min_value=1.0,
-        max_value=1_000_000.0,
-        default=10000.0,
+        value=MEMORY_SIZE_GENE_DEFAULT,
+        min_value=MEMORY_SIZE_GENE_MIN,
+        max_value=float(compute_max_memory_size()),
+        default=MEMORY_SIZE_GENE_DEFAULT,
         evolvable=True,
     ),
     HyperparameterGene(
@@ -879,9 +991,73 @@ def reward_weights_from_chromosome(
     return weights
 
 
-def default_hyperparameter_chromosome() -> HyperparameterChromosome:
+def default_hyperparameter_genes(
+    *,
+    observation_radius: Optional[int] = None,
+    num_channels: Optional[int] = None,
+    per_agent_budget_bytes: Optional[int] = None,
+    max_cap: int = MEMORY_SIZE_GENE_MAX_CAP,
+) -> Tuple[HyperparameterGene, ...]:
+    """Return default loci with an R-scaled ``memory_size`` upper bound."""
+    resolved_radius = (
+        DEFAULT_OBSERVATION_RADIUS if observation_radius is None else int(observation_radius)
+    )
+    resolved_channels = NUM_CHANNELS if num_channels is None else int(num_channels)
+    max_memory_size = float(
+        compute_max_memory_size(
+            observation_radius=resolved_radius,
+            num_channels=resolved_channels,
+            per_agent_budget_bytes=per_agent_budget_bytes,
+            max_cap=max_cap,
+        )
+    )
+    if (
+        resolved_radius == DEFAULT_OBSERVATION_RADIUS
+        and resolved_channels == NUM_CHANNELS
+        and per_agent_budget_bytes is None
+        and max_cap == MEMORY_SIZE_GENE_MAX_CAP
+    ):
+        return DEFAULT_HYPERPARAMETER_GENES
+
+    genes: List[HyperparameterGene] = []
+    for gene in DEFAULT_HYPERPARAMETER_GENES:
+        if gene.name != "memory_size":
+            genes.append(gene)
+            continue
+        capped_default = min(gene.default, max_memory_size)
+        genes.append(
+            HyperparameterGene(
+                name=gene.name,
+                value_type=gene.value_type,
+                value=min(gene.value, max_memory_size),
+                min_value=gene.min_value,
+                max_value=max_memory_size,
+                default=capped_default,
+                evolvable=gene.evolvable,
+                mutation_scale=gene.mutation_scale,
+                mutation_probability=gene.mutation_probability,
+                mutation_strategy=gene.mutation_strategy,
+            )
+        )
+    return tuple(genes)
+
+
+def default_hyperparameter_chromosome(
+    *,
+    observation_radius: Optional[int] = None,
+    num_channels: Optional[int] = None,
+    per_agent_budget_bytes: Optional[int] = None,
+    max_cap: int = MEMORY_SIZE_GENE_MAX_CAP,
+) -> HyperparameterChromosome:
     """Return default chromosome with baseline hyperparameter loci."""
-    return HyperparameterChromosome(genes=DEFAULT_HYPERPARAMETER_GENES)
+    return HyperparameterChromosome(
+        genes=default_hyperparameter_genes(
+            observation_radius=observation_radius,
+            num_channels=num_channels,
+            per_agent_budget_bytes=per_agent_budget_bytes,
+            max_cap=max_cap,
+        )
+    )
 
 
 def default_encoding_spec_for_gene(gene_name: str) -> GeneEncodingSpec:
@@ -932,7 +1108,10 @@ def _denormalize_real_value(
     min_log = math.log10(min_value)
     max_log = math.log10(max_value)
     decoded_log = min_log + normalized_value * (max_log - min_log)
-    return math.pow(10.0, decoded_log)
+    decoded = math.pow(10.0, decoded_log)
+    # log10/pow round-trips can overshoot the inclusive gene bounds by a few ULPs,
+    # which would otherwise make decode reject a valid encoded maximum.
+    return min(max(decoded, min_value), max_value)
 
 
 def _resolve_encoding_spec(
@@ -1042,21 +1221,81 @@ def default_hyperparameter_registry() -> Dict[str, bool]:
 
 def chromosome_from_values(
     values: Optional[Dict[str, float]] = None,
+    *,
+    observation_radius: Optional[int] = None,
+    num_channels: Optional[int] = None,
+    per_agent_budget_bytes: Optional[int] = None,
+    max_cap: int = MEMORY_SIZE_GENE_MAX_CAP,
 ) -> HyperparameterChromosome:
     """Build a chromosome from defaults with optional value overrides."""
-    chromosome = default_hyperparameter_chromosome()
+    chromosome = default_hyperparameter_chromosome(
+        observation_radius=observation_radius,
+        num_channels=num_channels,
+        per_agent_budget_bytes=per_agent_budget_bytes,
+        max_cap=max_cap,
+    )
     if not values:
         return chromosome
     return chromosome.with_overrides(values)
 
 
-def chromosome_from_learning_config(learning_config: Any) -> HyperparameterChromosome:
-    """Build a chromosome from any object with matching learning attributes."""
+def clamp_memory_size_to_gene_bounds(
+    memory_size: float,
+    *,
+    observation_radius: Optional[int] = None,
+    num_channels: Optional[int] = None,
+    per_agent_budget_bytes: Optional[int] = None,
+    max_cap: int = MEMORY_SIZE_GENE_MAX_CAP,
+) -> float:
+    """Clamp a config ``memory_size`` into the R-scaled chromosome gene range."""
+    gene = default_hyperparameter_chromosome(
+        observation_radius=observation_radius,
+        num_channels=num_channels,
+        per_agent_budget_bytes=per_agent_budget_bytes,
+        max_cap=max_cap,
+    ).get_gene("memory_size")
+    if gene is None:
+        raise KeyError("Default chromosome is missing the memory_size gene.")
+    return min(max(float(memory_size), gene.min_value), gene.max_value)
+
+
+def chromosome_from_learning_config(
+    learning_config: Any,
+    *,
+    observation_radius: Optional[int] = None,
+    num_channels: Optional[int] = None,
+    per_agent_budget_bytes: Optional[int] = None,
+    max_cap: int = MEMORY_SIZE_GENE_MAX_CAP,
+) -> HyperparameterChromosome:
+    """Build a chromosome from any object with matching learning attributes.
+
+    ``memory_size`` values above the R-scaled gene cap are clamped so default
+    decision/learning configs can still initialize when a larger observation
+    radius shrinks the bound. Explicit ``chromosome_from_values`` overrides
+    remain rejected when they fall outside the gene range.
+    """
+    chromosome = default_hyperparameter_chromosome(
+        observation_radius=observation_radius,
+        num_channels=num_channels,
+        per_agent_budget_bytes=per_agent_budget_bytes,
+        max_cap=max_cap,
+    )
     overrides: Dict[str, float] = {}
-    for gene in DEFAULT_HYPERPARAMETER_GENES:
+    for gene in chromosome.genes:
         if hasattr(learning_config, gene.name):
-            overrides[gene.name] = getattr(learning_config, gene.name)
-    return chromosome_from_values(overrides)
+            value = getattr(learning_config, gene.name)
+            # Config defaults can exceed the R-scaled gene cap even when they
+            # fit max_cap. Clamp those the same way default_hyperparameter_genes
+            # clamps its own default; values above max_cap still fail validation.
+            if gene.name == "memory_size":
+                numeric_value = float(value)
+                if numeric_value <= float(max_cap):
+                    numeric_value = min(numeric_value, gene.max_value)
+                value = numeric_value
+            overrides[gene.name] = value
+    if not overrides:
+        return chromosome
+    return chromosome.with_overrides(overrides)
 
 
 def _apply_boundary(

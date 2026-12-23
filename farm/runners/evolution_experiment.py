@@ -24,6 +24,7 @@ from farm.core.hyperparameter_chromosome import (
     compute_gene_statistics,
     crossover_chromosomes,
     mutate_chromosome,
+    observation_radius_from_sources,
 )
 from farm.core.simulation import run_simulation
 from farm.runners.adaptive_mutation import (
@@ -296,7 +297,10 @@ class EvolutionExperiment:
     def __init__(self, base_config: SimulationConfig, config: EvolutionExperimentConfig):
         self.base_config = base_config
         self.config = config
-        self._initial_chromosome = chromosome_from_learning_config(base_config.learning)
+        self._initial_chromosome = chromosome_from_learning_config(
+            base_config.learning,
+            observation_radius=observation_radius_from_sources(config=base_config),
+        )
         self._selection_call_count = 0
         self._run_rng: Optional[random.Random] = None
 

@@ -51,7 +51,7 @@ gamma: 0.99
 dqn_hidden_size: 128
 batch_size: 64
 training_frequency: 1
-memory_size: 50000
+memory_size: 20000
 
 # Enhanced curriculum for research
 curriculum_phases:

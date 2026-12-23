@@ -26,9 +26,11 @@ from farm.core.hyperparameter_chromosome import (
     HyperparameterChromosome,
     apply_chromosome_to_learning_config,
     chromosome_from_learning_config,
+    clamp_memory_size_to_gene_bounds,
     crossover_chromosomes,
     default_reward_weights,
     mutate_chromosome,
+    observation_radius_from_sources,
     reward_weights_from_chromosome,
 )
 from farm.core.environment import _AgentList
@@ -297,13 +299,58 @@ class AgentCore:
 
         # Maintain a typed hyperparameter track in parallel with action/module genome data.
         self._validate_decision_config_for_hyperparameters()
+        observation_radius = observation_radius_from_sources(environment=self.environment)
+        self._clamp_decision_memory_to_gene_bound(observation_radius)
         try:
-            self.hyperparameter_chromosome = chromosome_from_learning_config(self.config.decision)
+            self.hyperparameter_chromosome = chromosome_from_learning_config(
+                self.config.decision,
+                observation_radius=observation_radius,
+            )
         except ValueError as exc:
             raise ValueError(
                 "Invalid config.decision values for hyperparameter chromosome initialization: "
                 f"{exc}"
             ) from exc
+
+    def _clamp_decision_memory_to_gene_bound(self, observation_radius: int) -> None:
+        """Keep live replay-buffer sizes inside the R-scaled ``memory_size`` cap."""
+        decision = self.config.decision
+        updates: Dict[str, int] = {}
+        memory_size = getattr(decision, "memory_size", None)
+        if isinstance(memory_size, (int, float)) and not isinstance(memory_size, bool):
+            clamped = int(
+                clamp_memory_size_to_gene_bounds(
+                    memory_size,
+                    observation_radius=observation_radius,
+                )
+            )
+            if int(memory_size) != clamped:
+                updates["memory_size"] = clamped
+        rl_buffer_size = getattr(decision, "rl_buffer_size", None)
+        if isinstance(rl_buffer_size, (int, float)) and not isinstance(rl_buffer_size, bool):
+            clamped_buffer = int(
+                clamp_memory_size_to_gene_bounds(
+                    rl_buffer_size,
+                    observation_radius=observation_radius,
+                )
+            )
+            if int(rl_buffer_size) != clamped_buffer:
+                batch_size = getattr(decision, "rl_batch_size", None)
+                if isinstance(batch_size, (int, float)) and clamped_buffer < batch_size:
+                    raise ValueError(
+                        f"Observation radius {observation_radius} caps rl_buffer_size at "
+                        f"{clamped_buffer}, below config.decision.rl_batch_size={batch_size}. "
+                        "Reduce rl_batch_size to fit the replay capacity."
+                    )
+                updates["rl_buffer_size"] = clamped_buffer
+        if not updates:
+            return
+        model_copy = getattr(decision, "model_copy", None)
+        if callable(model_copy):
+            self.config.decision = decision.model_copy(update=updates)
+            return
+        for key, value in updates.items():
+            setattr(decision, key, value)
 
     def _validate_decision_config_for_hyperparameters(self) -> None:
         """Validate decision-config values that must satisfy chromosome bounds.
@@ -1459,7 +1506,12 @@ class AgentCore:
             # observe a homogeneous population.
             parent_chromosome = getattr(self, "hyperparameter_chromosome", None)
             if parent_chromosome is None:
-                parent_chromosome = chromosome_from_learning_config(self.config.decision)
+                parent_chromosome = chromosome_from_learning_config(
+                    self.config.decision,
+                    observation_radius=observation_radius_from_sources(
+                        environment=self.environment,
+                    ),
+                )
                 self.hyperparameter_chromosome = deepcopy(parent_chromosome)
 
             child_chromosome = self._derive_child_chromosome(parent_chromosome)
