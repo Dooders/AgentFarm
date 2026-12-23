@@ -203,6 +203,22 @@ class AgentFactory:
                 action_space=action_space,
                 observation_space=observation_space,
             )
+        else:
+            for name in ("memory_size", "rl_buffer_size"):
+                if getattr(decision_module.config, name) != getattr(agent.config.decision, name):
+                    raise ValueError(
+                        f"Supplied decision module {name} is incompatible with the agent's "
+                        "capped decision configuration."
+                    )
+            replay_buffer = getattr(decision_module.algorithm, "replay_buffer", None)
+            if (
+                replay_buffer is not None
+                and getattr(replay_buffer, "max_size", None) != agent.config.decision.rl_buffer_size
+            ):
+                raise ValueError(
+                    "Supplied decision module replay buffer capacity is incompatible with "
+                    "the agent's capped decision configuration."
+                )
 
         # Create and attach the learning behavior
         behavior = LearningAgentBehavior(decision_module)

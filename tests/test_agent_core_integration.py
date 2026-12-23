@@ -205,6 +205,30 @@ class TestBehaviorSystem:
         assert isinstance(agent.behavior, LearningAgentBehavior)
         assert agent.behavior.decision_module is not None
 
+    def test_supplied_decision_module_rejects_uncapped_config(self, mock_services):
+        config = AgentComponentConfig.default()
+        config.decision = config.decision.model_copy(update={"memory_size": 50_000, "rl_buffer_size": 50_000})
+        module = Mock(config=config.decision)
+        module.algorithm.replay_buffer.max_size = 50_000
+
+        with pytest.raises(ValueError, match="Supplied decision module"):
+            AgentFactory(mock_services).create_learning_agent(
+                "oversized", (0.0, 0.0), config=config, decision_module=module
+            )
+
+    def test_supplied_decision_module_checks_allocated_capacity(self, mock_services):
+        config = AgentComponentConfig.default()
+        module = Mock(config=config.decision)
+        module.algorithm.replay_buffer.max_size = config.decision.rl_buffer_size + 1
+        factory = AgentFactory(mock_services)
+
+        with pytest.raises(ValueError, match="replay buffer capacity"):
+            factory.create_learning_agent("oversized", (0.0, 0.0), config=config, decision_module=module)
+
+        module.algorithm.replay_buffer.max_size = config.decision.rl_buffer_size
+        agent = factory.create_learning_agent("compatible", (0.0, 0.0), config=config, decision_module=module)
+        assert agent.behavior.decision_module is module
+
 
 class TestAgentConfiguration:
     """Test agent configuration system."""
