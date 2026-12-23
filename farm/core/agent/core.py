@@ -335,13 +335,6 @@ class AgentCore:
                 )
             )
             if int(rl_buffer_size) != clamped_buffer:
-                batch_size = getattr(decision, "rl_batch_size", None)
-                if isinstance(batch_size, (int, float)) and clamped_buffer < batch_size:
-                    raise ValueError(
-                        f"Observation radius {observation_radius} caps rl_buffer_size at "
-                        f"{clamped_buffer}, below config.decision.rl_batch_size={batch_size}. "
-                        "Reduce rl_batch_size to fit the replay capacity."
-                    )
                 updates["rl_buffer_size"] = clamped_buffer
         final_buffer = updates.get("rl_buffer_size", rl_buffer_size)
         batch_size = getattr(decision, "rl_batch_size", None)

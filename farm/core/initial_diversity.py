@@ -336,9 +336,20 @@ def _apply_chromosome_to_agent(agent: Any, chromosome: HyperparameterChromosome)
     )
     memory_size = getattr(new_decision_config, "memory_size", None)
     if isinstance(memory_size, (int, float)) and not isinstance(memory_size, bool):
-        agent.hyperparameter_chromosome = chromosome_from_learning_config(
+        rebuilt = chromosome_from_learning_config(
             new_decision_config,
             observation_radius=observation_radius,
+        )
+        # Reward genes live only on the chromosome, so copy them onto the
+        # rebuilt chromosome after config-backed genes are refreshed.
+        preserved = {
+            gene.name: gene.value
+            for gene in chromosome.genes
+            if rebuilt.get_gene(gene.name) is not None
+            and not hasattr(new_decision_config, gene.name)
+        }
+        agent.hyperparameter_chromosome = (
+            rebuilt.with_overrides(preserved) if preserved else rebuilt
         )
 
     behavior = getattr(agent, "behavior", None)
