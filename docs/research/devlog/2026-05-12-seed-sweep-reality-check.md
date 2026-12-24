@@ -1,6 +1,7 @@
 ---
 layout: page
 title: "When one seed disagrees with six: a reality check on the resource-buffer comparison"
+plain_version: 2026-05-12-seed-sweep-reality-check.plain.md
 ---
 
 A week ago I posted

@@ -1,6 +1,7 @@
 ---
 layout: page
 title: "Are we measuring at the wrong level? Early-life offspring fitness under Lamarckian warm-start"
+plain_version: 2026-06-04-are-we-measuring-at-the-wrong-level.plain.md
 ---
 
 The [05-21 inheritance A/B](2026-05-21-baldwinian-vs-lamarckian-ab-harness.md)

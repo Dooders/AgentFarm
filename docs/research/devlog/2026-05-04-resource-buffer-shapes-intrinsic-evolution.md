@@ -1,6 +1,7 @@
 ---
 layout: page
 title: "Does the Resource Buffer Pick the Genes? Three Stable Profiles Compared"
+plain_version: 2026-05-04-resource-buffer-shapes-intrinsic-evolution.plain.md
 ---
 
 > **Update (2026-05-12):** A 6-seed-per-profile follow-up revisited these

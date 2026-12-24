@@ -1,6 +1,7 @@
 ---
 layout: page
 title: "Sparse ecology doesn't save the ladder: warm-start still loses"
+plain_version: 2026-07-09-lowchurn-inheritance-still-loses.plain.md
 ---
 
 The [07-08 saturated A/B](2026-07-08-inheritance-ladder-warm-start-clamps-offspring.md)

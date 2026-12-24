@@ -1,6 +1,7 @@
 ---
 layout: page
 title: "When every agent has a different goal"
+plain_version: 2026-06-09-every-agent-a-different-goal.plain.md
 ---
 
 The reward function is the one thing every agent in AgentFarm has historically

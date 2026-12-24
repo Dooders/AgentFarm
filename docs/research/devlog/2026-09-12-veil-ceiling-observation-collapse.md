@@ -1,6 +1,7 @@
 ---
 layout: page
 title: "The veil ceiling: a leaked cue inverts sealed-world evaluation"
+plain_version: 2026-09-12-veil-ceiling-observation-collapse.plain.md
 ---
 
 Sealed-world evaluation assumes that what an agent does while watched is
