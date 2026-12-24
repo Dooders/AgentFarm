@@ -711,6 +711,32 @@ class TestTianshouWrapperModelPersistence(unittest.TestCase):
         self.assertAlmostEqual(self.dqn_wrapper._eps_current, 0.321)
         self.assertAlmostEqual(self.dqn_wrapper.policy.optim.param_groups[0]["lr"], 1e-3)
 
+    def test_load_model_state_preserves_replay_on_mismatched_shapes(self):
+        state = self._make_state(1)
+        self.dqn_wrapper.store_experience(state, 1, 3.0, state + 1, False)
+        replay = self.dqn_wrapper.replay_buffer
+        replay.priorities[0] = 4.5
+        replay.beta = 0.7
+        saved = self.dqn_wrapper.get_model_state(include_replay_buffer=True)
+        entry = saved["replay_buffer_state"]["entries"][0]
+
+        for fields in (("state",), ("next_state",), ("state", "next_state")):
+            with self.subTest(fields=fields):
+                bad_entry = dict(entry)
+                for field in fields:
+                    bad_entry[field] = np.zeros((2,), dtype=np.float32)
+                saved["replay_buffer_state"]["entries"] = [entry, bad_entry]
+                saved["replay_buffer_state"]["priorities"] = [1.0, 2.0]
+                self.dqn_wrapper.load_model_state(saved)
+
+                self.assertIs(self.dqn_wrapper.replay_buffer, replay)
+                self.assertEqual(len(replay), 1)
+                self.assertEqual(replay.position, 1)
+                self.assertEqual(replay.priorities[0], 4.5)
+                self.assertEqual(replay.beta, 0.7)
+                np.testing.assert_array_equal(replay.buffer[0]["state"], state)
+                np.testing.assert_array_equal(replay.buffer[0]["next_state"], state + 1)
+
     def test_get_model_state_preserves_weights_on_optional_failure(self):
         """A failing optional payload must not discard the core policy weights."""
 

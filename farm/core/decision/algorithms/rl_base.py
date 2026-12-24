@@ -405,6 +405,19 @@ class PrioritizedReplayBuffer(ExperienceReplayBuffer):
         New transitions are assigned the current maximum priority (or 1.0 if
         the buffer is empty) so that they are sampled at least once.
         """
+        self._append(None, state, action, reward, next_state, done, **kwargs)
+
+    def _append(
+        self,
+        priority: Optional[float],
+        /,
+        state: Union[np.ndarray, torch.Tensor],
+        action: int,
+        reward: float,
+        next_state: Union[np.ndarray, torch.Tensor],
+        done: bool,
+        **kwargs: Any,
+    ) -> None:
         state_copy = self._copy_observation(state)
         next_copy = self._copy_observation(next_state)
         filled = len(self.buffer)
@@ -434,14 +447,15 @@ class PrioritizedReplayBuffer(ExperienceReplayBuffer):
             **kwargs,
         }
 
-        max_priority = float(self.priorities[:filled].max()) if filled else 1.0
+        if priority is None:
+            priority = float(self.priorities[:filled].max()) if filled else 1.0
         if wrapping:
             self.buffer[index] = experience
         else:
             self.buffer.append(experience)
 
         self._maybe_alias_previous_next_state(index, self._states[index])
-        self.priorities[index] = max_priority
+        self.priorities[index] = priority
         self.position = (index + 1) % self.max_size
 
     def sample(self, batch_size: int) -> Dict[str, Any]:
@@ -771,11 +785,12 @@ class PrioritizedReplayBuffer(ExperienceReplayBuffer):
                 child_strategy=self.replay_strategy,
             )
 
-        # Load experiences through append() so copies land in ring storage.
+        # Load experiences into ring storage with their original priorities.
         core_keys = {"state", "action", "reward", "next_state", "done"}
         for exp, priority in zip(experiences, priorities):
             extra = {key: value for key, value in exp.items() if key not in core_keys}
-            self.append(
+            self._append(
+                float(priority),
                 exp["state"],
                 exp["action"],
                 exp["reward"],
@@ -783,5 +798,3 @@ class PrioritizedReplayBuffer(ExperienceReplayBuffer):
                 exp["done"],
                 **extra,
             )
-            loaded_index = (self.position - 1) % self.max_size
-            self.priorities[loaded_index] = float(priority)
