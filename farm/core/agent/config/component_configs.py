@@ -8,7 +8,7 @@ and make configurations safe to share across agents.
 
 from copy import deepcopy
 from dataclasses import dataclass, field
-from typing import Any, Optional
+from typing import Any
 
 from farm.core.decision.config import DecisionConfig
 from farm.core.observations import resolve_observation_config
