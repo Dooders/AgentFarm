@@ -341,6 +341,7 @@ class TianshouWrapper(RLAlgorithm):
         # Validate every entry up front (before clearing the buffer).
         required_keys = {"state", "action", "reward", "next_state", "done"}
         experiences: List[Dict[str, Any]] = []
+        observation_shape = None
         for index, experience in enumerate(entries):
             if not isinstance(experience, dict) or not required_keys.issubset(experience):
                 missing_keys = sorted(
@@ -354,6 +355,10 @@ class TianshouWrapper(RLAlgorithm):
             entry = dict(experience)
             entry["state"] = self._replay_observation(entry["state"])
             entry["next_state"] = self._replay_observation(entry["next_state"])
+            if observation_shape is None:
+                observation_shape = entry["state"].shape
+            if entry["state"].shape != observation_shape or entry["next_state"].shape != observation_shape:
+                raise ValueError(f"Replay entry at index {index} has mismatched observation shapes")
             experiences.append(entry)
 
         # Cap to the child buffer capacity, keeping the most-recent transitions.
