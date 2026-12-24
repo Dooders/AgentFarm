@@ -253,6 +253,27 @@ class DecisionModule:
             self.config = config
         self._initialize_algorithm()
 
+    def _algorithm_device(self) -> str:
+        """Return the device string the Tianshou wrapper should use.
+
+        ``AgentCore`` already resolves ``SimulationConfig.device`` onto
+        ``agent.device``. Mock agents used in unit tests often expose a
+        placeholder instead of a real device; those stay on CPU.
+        """
+        device = getattr(self.agent, "device", None)
+        if isinstance(device, torch.device):
+            return str(device)
+        if isinstance(device, str) and device:
+            return device
+        return "cpu"
+
+    def _with_algorithm_device(self, algorithm_config: dict[str, Any]) -> dict[str, Any]:
+        """Attach the resolved device, then apply caller overrides."""
+        configured = {"device": self._algorithm_device()}
+        configured.update(algorithm_config)
+        configured.update(self.config.algorithm_params)
+        return configured
+
     def _initialize_tianshou_ppo(self):
         """Initialize PPO using Tianshou."""
         if "ppo" not in _ALGORITHM_REGISTRY:
@@ -262,19 +283,18 @@ class DecisionModule:
 
         try:
             # Configure PPO parameters
-            algorithm_config = {
-                "lr": self.config.learning_rate,
-                "gamma": self.config.gamma,
-                "eps_clip": 0.2,
-                "max_grad_norm": 0.5,
-                "vf_coef": 0.5,
-                "ent_coef": 0.01,
-                "gae_lambda": 0.95,
-                "max_batchsize": self.config.rl_batch_size,
-            }
-
-            # Add any additional parameters from config
-            algorithm_config.update(self.config.algorithm_params)
+            algorithm_config = self._with_algorithm_device(
+                {
+                    "lr": self.config.learning_rate,
+                    "gamma": self.config.gamma,
+                    "eps_clip": 0.2,
+                    "max_grad_norm": 0.5,
+                    "vf_coef": 0.5,
+                    "ent_coef": 0.01,
+                    "gae_lambda": 0.95,
+                    "max_batchsize": self.config.rl_batch_size,
+                }
+            )
 
             self.algorithm = _ALGORITHM_REGISTRY["ppo"](
                 num_actions=self.num_actions,
@@ -312,17 +332,16 @@ class DecisionModule:
 
         try:
             # Configure SAC parameters
-            algorithm_config = {
-                "lr": self.config.learning_rate,
-                "gamma": self.config.gamma,
-                "tau": 0.005,
-                "alpha": 0.2,
-                "auto_alpha": True,
-                "target_entropy": "auto",
-            }
-
-            # Add any additional parameters from config
-            algorithm_config.update(self.config.algorithm_params)
+            algorithm_config = self._with_algorithm_device(
+                {
+                    "lr": self.config.learning_rate,
+                    "gamma": self.config.gamma,
+                    "tau": 0.005,
+                    "alpha": 0.2,
+                    "auto_alpha": True,
+                    "target_entropy": "auto",
+                }
+            )
 
             self.algorithm = _ALGORITHM_REGISTRY["sac"](
                 num_actions=self.num_actions,
@@ -360,20 +379,19 @@ class DecisionModule:
 
         try:
             # Configure DQN parameters
-            algorithm_config = {
-                "lr": self.config.learning_rate,
-                "gamma": self.config.gamma,
-                "n_step": 3,
-                "target_update_freq": int(self.config.target_update_freq),
-                "eps_test": self.config.epsilon_min,
-                "eps_train": self.config.epsilon_start,
-                "eps_train_final": self.config.epsilon_min,
-                "eps_decay": self.config.epsilon_decay,
-                "dqn_hidden_size": int(self.config.dqn_hidden_size),
-            }
-
-            # Add any additional parameters from config
-            algorithm_config.update(self.config.algorithm_params)
+            algorithm_config = self._with_algorithm_device(
+                {
+                    "lr": self.config.learning_rate,
+                    "gamma": self.config.gamma,
+                    "n_step": 3,
+                    "target_update_freq": int(self.config.target_update_freq),
+                    "eps_test": self.config.epsilon_min,
+                    "eps_train": self.config.epsilon_start,
+                    "eps_train_final": self.config.epsilon_min,
+                    "eps_decay": self.config.epsilon_decay,
+                    "dqn_hidden_size": int(self.config.dqn_hidden_size),
+                }
+            )
 
             self.algorithm = _ALGORITHM_REGISTRY["dqn"](
                 num_actions=self.num_actions,
@@ -411,18 +429,17 @@ class DecisionModule:
 
         try:
             # Configure A2C parameters
-            algorithm_config = {
-                "lr": self.config.learning_rate,
-                "gamma": self.config.gamma,
-                "gae_lambda": 1.0,
-                "max_grad_norm": 0.5,
-                "vf_coef": 0.5,
-                "ent_coef": 0.01,
-                "max_batchsize": self.config.rl_batch_size,
-            }
-
-            # Add any additional parameters from config
-            algorithm_config.update(self.config.algorithm_params)
+            algorithm_config = self._with_algorithm_device(
+                {
+                    "lr": self.config.learning_rate,
+                    "gamma": self.config.gamma,
+                    "gae_lambda": 1.0,
+                    "max_grad_norm": 0.5,
+                    "vf_coef": 0.5,
+                    "ent_coef": 0.01,
+                    "max_batchsize": self.config.rl_batch_size,
+                }
+            )
 
             self.algorithm = _ALGORITHM_REGISTRY["a2c"](
                 num_actions=self.num_actions,
@@ -460,15 +477,14 @@ class DecisionModule:
 
         try:
             # Configure DDPG parameters
-            algorithm_config = {
-                "lr": self.config.learning_rate,
-                "gamma": self.config.gamma,
-                "tau": 0.005,
-                "exploration_noise": 0.1,
-            }
-
-            # Add any additional parameters from config
-            algorithm_config.update(self.config.algorithm_params)
+            algorithm_config = self._with_algorithm_device(
+                {
+                    "lr": self.config.learning_rate,
+                    "gamma": self.config.gamma,
+                    "tau": 0.005,
+                    "exploration_noise": 0.1,
+                }
+            )
 
             self.algorithm = _ALGORITHM_REGISTRY["ddpg"](
                 num_actions=self.num_actions,

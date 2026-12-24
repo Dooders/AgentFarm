@@ -1,0 +1,66 @@
+# Engine changes that affect run comparability
+
+This log records merges on `dev` that change simulation semantics, recorded
+metrics, learning, or the software stack those runs depend on. Use it to decide
+whether two runs can be compared.
+
+The 2026-11 engine review measured commit `952c6b14`. Runs from before a row
+below are not comparable with runs from after that row for the experiments
+named in the row. Test-only and documentation-only merges are omitted unless
+they are listed because a follow-up changed behaviour.
+
+Dates are merge dates on `dev`.
+
+## How to use this log
+
+1. Note the `dev` commit (or merge) each run used.
+2. Find every row whose merge landed after the earlier run and on or before the later run.
+3. If any of those rows lists an experiment class you care about, treat the runs as different engines.
+
+A matching fingerprint (`scripts/fingerprint_simulation.py`) means the default
+development trajectory is unchanged. It does not prove that recorded metrics,
+evolution search, or GPU placement stayed the same.
+
+## Changes since the 2026-11 review
+
+| Merged | PR | What changed | Results | Experiments affected |
+|---|---|---|---|---|
+| 2026-11-03 | [#1096](https://github.com/Dooders/AgentFarm/pull/1096) | Movement now goes through `MovementComponent`. Agents can change position. `max_movement` from the simulation config is applied. | Changes positions, encounters, and every downstream learning signal. | Any run that assumed agents forage, fight, or share in space. Stationary-agent write-ups from before this merge are a different engine. |
+| 2026-11-03 | [#1098](https://github.com/Dooders/AgentFarm/pull/1098) | Movement-limit checks tolerate coordinate rounding at large positions. | Changes only worlds whose coordinates are large enough for subtraction error to exceed `max_movement`. Default maps are unaffected. | Runs on very large coordinate ranges. |
+| 2026-12-22 | [#1115](https://github.com/Dooders/AgentFarm/pull/1115) | RESOURCES observation layers are built at the observation-window radius, so the channel is no longer cropped as if an 11×11 layer were the whole world. | Changes observations, and therefore learning and any policy that used the RESOURCES channel. | Learning runs and any analysis of resource perception. Corner cells of the square window can still be missed; that remaining gap is tracked separately. |
+| 2026-12-22 | [#1135](https://github.com/Dooders/AgentFarm/pull/1135) | `AgentCore.metrics_service` is exposed, so attack and share actions record combat and share counters. | Fingerprint unchanged. Recorded combat and share metrics change from always zero to live counts. | Analyses that read combat encounters, resources shared, or `attack` / `share` metrics. |
+| 2026-12-22 | [#1153](https://github.com/Dooders/AgentFarm/pull/1153) | Every death stores one `done=True` transition and trains on it. Off-turn deaths use the last observation as both state and next state with action `pass`. | Changes replay contents and learned values after the first death. | Learning runs in which agents die. |
+| 2026-12-23 | [#1155](https://github.com/Dooders/AgentFarm/pull/1155) | Metabolic cost in the training reward is an explicit flag, default `True`, matching the previous default reward. | Default runs unchanged. A run that sets `include_metabolic_cost` to `False` is a different reward. | Only runs that turn the flag off. |
+| 2026-12-23 | [#1157](https://github.com/Dooders/AgentFarm/pull/1157) | The evolvable `memory_size` gene is capped from the observation footprint (20,000 at default `R=6`) and encoded on a log scale. YAML default `learning.memory_size: 2000` is unchanged. `research.yaml` `memory_size` moved from 50,000 to 20,000. | Default non-evolution runs unchanged. Evolution search and the research profile change. | Intrinsic evolution, chromosome mutation, and research-profile runs that previously allowed `memory_size` up to 1e6 or 50,000. |
+| 2026-12-23 | [#1159](https://github.com/Dooders/AgentFarm/pull/1159) | Injected decision modules must match the capped replay capacity. Stored Tianshou observations are coerced to float32. | Can change restored or injected learners, and float64 observation paths. Default float32 runs stay on the same storage width. | Checkpoint restore, supplied decision modules, and any path that stored float64 observations. |
+| 2026-12-23 | [#1160](https://github.com/Dooders/AgentFarm/pull/1160) | Evolved `memory_size` and `batch_size` are copied onto `rl_buffer_size` and `rl_batch_size`, which the live Tianshou path reads. | Changes offspring and initial-diversity learners whose chromosomes changed those genes. | Intrinsic evolution, reproduction, and initial diversity. |
+| 2026-12-23 | [#1162](https://github.com/Dooders/AgentFarm/pull/1162) | Initial-diversity rebuilds keep reward genes. A radius cap that shrinks the buffer below the batch now lowers the batch instead of raising. | Changes diversity seeding and agents whose observation radius shrinks the replay cap. | Initial diversity and large-`R` evolution runs. |
+| 2026-12-23 | [#1163](https://github.com/Dooders/AgentFarm/pull/1163) | Dependency upgrade: Python floor 3.11, Tianshou 0.5.1, torch 2.16.0, NumPy 2.4/2.5, and related pins. | The fingerprint matched against the previous `dev` when both sides used the new lock. Absolute timings and any library-sensitive numeric path can still differ from runs on the old stack. | Every run compared across the upgrade. Record the lockfile or package versions with the run. |
+| 2026-12-23 | [#1169](https://github.com/Dooders/AgentFarm/pull/1169) | Replay storage copies observations instead of keeping views of a reused buffer. | Changes learning: historical transitions keep the observation from the time they were stored. | Learning runs. |
+| 2026-12-23 | [#1170](https://github.com/Dooders/AgentFarm/pull/1170) | Replay copies on store into a float32 ring and deduplicates a consecutive `next_state` with the following `state`. | Changes learning runs. Training-off fingerprints stayed the same in the PR comparison; training-on fingerprints changed. | Learning runs. |
+| 2026-12-23 | [#1173](https://github.com/Dooders/AgentFarm/pull/1173) | Replay restore validates observation shapes before clearing the live buffer, and writes stored PER priorities directly. | Changes checkpoint and transfer restore. Fresh runs that never restore replay are unaffected. | Lamarckian restore, checkpoint reload, and replay transfer. |
+| 2026-12-23 | [#1174](https://github.com/Dooders/AgentFarm/pull/1174) | Learning stores the cloned pre-action observation, even if perception refreshes the live tensor during the action. | Changes learning runs whose observation changed mid-step. | Learning runs. |
+| 2026-12-23 | [#1179](https://github.com/Dooders/AgentFarm/pull/1179) | Follow-up tests that stored replay rows own their memory and are not views of `dense_cache`. | No production-code change. | None. Listed so the #1167 series is complete. |
+
+## Still open on `dev`
+
+These findings still change, or still fail to honour, the engine relative to a
+finished M0 gate. A run on current `dev` is not yet an M0-engine run.
+
+- YAML action settings are ignored ([#1058](https://github.com/Dooders/AgentFarm/issues/1058)).
+- `ExperimentRunner` does not seed iterations, apply nested variations, or find the database it wrote ([#1067](https://github.com/Dooders/AgentFarm/issues/1067)).
+- Each action is logged twice ([#1060](https://github.com/Dooders/AgentFarm/issues/1060)).
+- Recorded `total_reward` disagrees with the training reward ([#1062](https://github.com/Dooders/AgentFarm/issues/1062)).
+- `ddqn`, PPO, A2C, SAC, and DDPG do not train as those algorithms ([#1063](https://github.com/Dooders/AgentFarm/issues/1063), [#1064](https://github.com/Dooders/AgentFarm/issues/1064), [#1148](https://github.com/Dooders/AgentFarm/issues/1148)).
+- `DecisionConfig()` defaults disagree with `LearningConfig` ([#1065](https://github.com/Dooders/AgentFarm/issues/1065)).
+- The Tianshou wrapper still defaults to CPU ([#1066](https://github.com/Dooders/AgentFarm/issues/1066)).
+- Replay stores a different action index from the one the policy used for some actions ([#1136](https://github.com/Dooders/AgentFarm/issues/1136)).
+- Default observations still miss some window cells and do not persist `KNOWN_EMPTY` ([#1150](https://github.com/Dooders/AgentFarm/issues/1150), [#1134](https://github.com/Dooders/AgentFarm/issues/1134)).
+
+When a later merge closes one of those items, add a row to the table above.
+
+## Related pages
+
+- [Engine review (2026-11)](reviews/2026-11-engine-review/README.md)
+- [Deterministic simulations](../guides/deterministic-simulations.md)
+- [Experiments catalog](experiments-catalog.md)

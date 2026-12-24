@@ -7,6 +7,8 @@
 > action logging (#1060) remain open and are tracked as strict
 > expected-failure tests in `tests/integration/test_engine_semantics.py`.
 > The passing tests in that file cover the findings that are already fixed.
+> Merges that change whether two runs are comparable are listed in
+> [Engine changes](../../engine-changes.md).
 
 Repository: `AgentFarm`, branch `dev`, commit `952c6b14`
 Review environment: 4 x Intel Xeon vCPU, 15 GB RAM, no GPU, Linux 6.12, Python 3.12.3, torch 2.15.0 (CPU), tianshou (as pinned in `requirements-lock.txt`)
