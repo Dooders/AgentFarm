@@ -143,20 +143,26 @@ regime.
 ## Observed dynamics run
 
 A development-environment matrix of 400 steps and seeds 42, 7, 19, 3, and
-11 (140 cells) is the longer look at the same ecology. The shorter
-200-step, two-seed matrix stopped while several populations were still
-falling.
+11 is the longer look at the same ecology. The shorter 200-step, two-seed
+matrix stopped while several populations were still falling. Productivity,
+founding population, and community mix come from that 140-cell matrix.
+Fragmentation was remeasured in a 40-cell matrix after the driver began
+removing usable resource nodes; relocating the original eight nodes had
+left persistence at 1.0.
 
-| Family | What the 400-step matrix showed |
+| Family | What the 400-step matrices showed |
 | --- | --- |
 | `ecological_productivity` | Persistence rose gradually: 0/5 at 0.08, 1/5 at 0.10, 2/5 at 0.12, 3/5 at 0.14, 5/5 at 0.16. Regeneration 0.0 went extinct in every seed. |
 | `population_mvp` | Founding size 3 stayed near 3 and failed in every seed. Founding size 6 persisted in 4/5 seeds and ended near the floor. |
 | `community_mix` | A System/Independent founding mix with no Control agents persisted in only 2/5 seeds. A Control-only community persisted, with type diversity 0. |
 | Productivity hysteresis | Healthy mean census 7.6, degraded mean 0.0, restored mean 0.2. Restore failed in every seed. |
-| `habitat_fragmentation` | Persistence stayed at 1.0 at every level. |
+| `habitat_fragmentation` | Persistence was 5/5 at 0.0, 2/5 at 0.25, and 0/5 from 0.5 through 1.0. Mean final census fell from 7.6 to 0.6. |
+| Fragmentation hysteresis | Healthy mean 7.6, degraded mean 0.6, restored mean 1.8. After habitat returned, the restore arm stayed near 2. |
 
 Across families, populations peaked near step 50 and fell hard between
-steps 60 and 120. Rolling variance peaked during that drop.
+steps 60 and 120. Rolling variance peaked during that drop. On the
+fragmentation ladder, higher loss pulled that crash earlier: at
+fragmentation 1.0 the mean census was already about 9 by step 50.
 
 ## Caveats
 
@@ -168,7 +174,13 @@ steps 60 and 120. Rolling variance peaked during that drop.
   productivity ladder.
 - Fragmentation combines habitat loss with patch isolation. It does not add
   movement barriers. The isolation index is computed on the nodes that
-  remain, so it is a layout score rather than a persistence score.
+  remain, so it is a layout score rather than a persistence score. In the
+  400-step fragmentation matrix the persistence drop tracked habitat loss;
+  the isolation index did not rise with the driver.
+- Collapse is flagged when the final census is below half the founding
+  census. A healthy run that starts at 30 and settles near 8 is therefore
+  marked collapsed even when it stays above the persistence floor. Use
+  persistence, not the collapse flag, to read the threshold.
 - Intrinsic evolution confounds genotype with location and timing. Compare
   distributions across seeds, not one dramatic lineage.
 
