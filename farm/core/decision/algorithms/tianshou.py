@@ -1334,15 +1334,10 @@ class TianshouWrapper(RLAlgorithm):
 
     @staticmethod
     def _replay_observation(value: Any) -> np.ndarray:
-        """Store a detached float32 snapshot of a replay observation.
-
-        Live observations are views into the agent's ``dense_cache``, which
-        ``perceive()`` mutates in place. Replay must own an independent copy so
-        later cache updates cannot rewrite historical ``state`` / ``next_state``.
-        """
+        """Normalize a replay observation to a detached CPU float32 array."""
         if torch.is_tensor(value):
             value = value.detach().to(device="cpu", dtype=torch.float32).numpy()
-        return np.array(value, dtype=np.float32, copy=True)
+        return np.asarray(value, dtype=np.float32)
 
     def store_experience(
         self,

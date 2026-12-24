@@ -764,7 +764,7 @@ class AgentCore:
         pre_action_state = self._reward_pre_action_state()
         self._pending_transition = (self._clone_observation(state_tensor), action, pre_action_state)
         try:
-            self._execute_action_body(action, state_tensor, pre_action_state)
+            self._execute_action_body(action, self._pending_transition[0], pre_action_state)
         finally:
             # Always drop the in-flight action so a later off-turn death cannot
             # reuse a stale pending transition after a failed step.
