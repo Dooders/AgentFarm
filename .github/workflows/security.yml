@@ -48,7 +48,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        python: ['3.10', '3.12']
+        python: ['3.11', '3.12']
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
@@ -57,120 +57,12 @@ jobs:
       - name: Install pip-audit
         run: pip install pip-audit
       - name: Audit the locked dependency set
-        # protobuf 3.19.x: pinned by tianshou 0.4.11 (protobuf~=3.19.0); fix
-        #   needs tianshou>=0.5, which is held back for NumPy compatibility.
-        # Pillow CVE-2026-137940: fixed version 13.1.0 is not yet published.
+        # Pillow CVE-2026-137940: no fixed release is published yet.
         # LightGBM CVE-2026-92786: no fix available; avoid untrusted model files.
-        # Python 3.10-only exceptions: filelock 4.1.x, Pillow 12.x, and
-        #   tornado 6.5.x are the latest releases compatible with Python 3.10;
-        #   their audited fixes require Python 3.11+. CVE-2026-126347 is fixed
-        #   in tornado 6.6.1 (Python >= 3.11; the 3.10 pin stays at 6.5.10).
-        #   The CVE-2026-144xxx filelock fixes require 4.2.12 or 4.3.0.
-        #   PYSEC-2026-4363, CVE-2026-128066, and CVE-2026-128067 are fixed in
-        #   Pillow 13, which also requires Python >= 3.11. Remove these
-        #   exceptions when Python 3.10 support is dropped.
         run: |
-          ignores=(
-            --ignore-vuln PYSEC-2026-1805
-            --ignore-vuln PYSEC-2026-1806
-            --ignore-vuln CVE-2026-96640
-            --ignore-vuln CVE-2026-96778
-            --ignore-vuln GHSA-78g4-xqwv-q3g8
-            --ignore-vuln CVE-2026-137940
+          pip-audit -r requirements-lock.txt --no-deps --progress-spinner off --strict \
+            --ignore-vuln CVE-2026-137940 \
             --ignore-vuln CVE-2026-92786
-          )
-          if [[ "${{ matrix.python }}" == "3.10" ]]; then
-            ignores+=(
-              --ignore-vuln CVE-2026-144352
-              --ignore-vuln CVE-2026-144336
-              --ignore-vuln CVE-2026-144404
-              --ignore-vuln CVE-2026-144391
-              --ignore-vuln CVE-2026-144393
-              --ignore-vuln CVE-2026-144386
-              --ignore-vuln CVE-2026-144385
-              --ignore-vuln CVE-2026-144333
-              --ignore-vuln CVE-2026-144382
-              --ignore-vuln CVE-2026-144335
-              --ignore-vuln CVE-2026-144342
-              --ignore-vuln CVE-2026-144395
-              --ignore-vuln CVE-2026-144403
-              --ignore-vuln CVE-2026-144353
-              --ignore-vuln CVE-2026-144394
-              --ignore-vuln CVE-2026-144340
-              --ignore-vuln CVE-2026-144387
-              --ignore-vuln CVE-2026-144405
-              --ignore-vuln CVE-2026-144383
-              --ignore-vuln CVE-2026-144384
-              --ignore-vuln CVE-2026-144389
-              --ignore-vuln CVE-2026-144392
-              --ignore-vuln CVE-2026-144339
-              --ignore-vuln CVE-2026-144334
-              --ignore-vuln CVE-2026-144338
-              --ignore-vuln CVE-2026-144381
-              --ignore-vuln CVE-2026-144388
-              --ignore-vuln CVE-2026-112906
-              --ignore-vuln CVE-2026-112940
-              --ignore-vuln CVE-2026-112914
-              --ignore-vuln CVE-2026-112913
-              --ignore-vuln CVE-2026-112937
-              --ignore-vuln CVE-2026-112907
-              --ignore-vuln CVE-2026-112938
-              --ignore-vuln CVE-2026-112910
-              --ignore-vuln CVE-2026-112934
-              --ignore-vuln CVE-2026-112909
-              --ignore-vuln CVE-2026-112911
-              --ignore-vuln CVE-2026-112939
-              --ignore-vuln CVE-2026-112915
-              --ignore-vuln CVE-2026-112935
-              --ignore-vuln CVE-2026-112912
-              --ignore-vuln CVE-2026-112908
-              --ignore-vuln CVE-2026-112941
-              --ignore-vuln PYSEC-2026-4327
-              --ignore-vuln PYSEC-2026-4328
-              --ignore-vuln PYSEC-2026-4326
-              --ignore-vuln PYSEC-2026-4339
-              --ignore-vuln PYSEC-2026-4340
-              --ignore-vuln PYSEC-2026-4343
-              --ignore-vuln PYSEC-2026-4334
-              --ignore-vuln PYSEC-2026-4337
-              --ignore-vuln PYSEC-2026-4341
-              --ignore-vuln PYSEC-2026-4330
-              --ignore-vuln PYSEC-2026-4338
-              --ignore-vuln PYSEC-2026-4335
-              --ignore-vuln PYSEC-2026-4336
-              --ignore-vuln PYSEC-2026-4331
-              --ignore-vuln PYSEC-2026-4332
-              --ignore-vuln PYSEC-2026-4329
-              --ignore-vuln PYSEC-2026-4333
-              --ignore-vuln PYSEC-2026-4342
-              --ignore-vuln CVE-2026-112895
-              --ignore-vuln CVE-2026-112400
-              --ignore-vuln CVE-2026-112897
-              --ignore-vuln CVE-2026-112395
-              --ignore-vuln CVE-2026-112404
-              --ignore-vuln CVE-2026-112899
-              --ignore-vuln CVE-2026-112900
-              --ignore-vuln CVE-2026-112893
-              --ignore-vuln CVE-2026-112891
-              --ignore-vuln CVE-2026-112390
-              --ignore-vuln CVE-2026-112401
-              --ignore-vuln CVE-2026-112391
-              --ignore-vuln CVE-2026-112894
-              --ignore-vuln CVE-2026-112406
-              --ignore-vuln CVE-2026-112399
-              --ignore-vuln CVE-2026-112892
-              --ignore-vuln CVE-2026-112393
-              --ignore-vuln CVE-2026-96638
-              --ignore-vuln CVE-2026-116577
-              --ignore-vuln CVE-2026-115927
-              --ignore-vuln CVE-2026-116578
-              --ignore-vuln CVE-2026-126347
-              --ignore-vuln PYSEC-2026-4363
-              --ignore-vuln CVE-2026-128066
-              --ignore-vuln CVE-2026-128067
-            )
-          fi
-          pip-audit -r requirements-lock.txt --no-deps --progress-spinner off --strict "${ignores[@]}"
 
   npm-audit:
     runs-on: ubuntu-latest
@@ -182,7 +74,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6.4.0
         with:
-          node-version: '20'
+          node-version: '22'
       - name: Audit editor dev dependencies (informational)
         continue-on-error: true
         run: npm audit --audit-level=high

@@ -45,7 +45,7 @@ jobs:
           pip install -r requirements-ci-lock.txt
           pip install -e . --no-deps
           # Same pin as the agentfarm[notary] extra in pyproject.toml.
-          pip install "farm-notary @ git+https://github.com/Dooders/FarmNotary.git@v0.1.0"
+          pip install "farm-notary>=0.2.0,<0.3.0"
 
       - name: Run experiment
         run: python run_experiment.py --trials 60 --voters 200 --candidates 8 --population two_cluster --seed 0 --out /tmp/consensus-run
@@ -65,7 +65,10 @@ jobs:
           EOF
 
       - name: Reproduce (byte-compare every artifact)
-        run: farm-notary reproduce --run-dir /tmp/consensus-run
+        # FarmNotary 0.2 trusts a recorded command only when the probed
+        # directory is the checkout whose git SHA matches the manifest.
+        # The run directory lives under /tmp, so point --cwd at the checkout.
+        run: farm-notary reproduce --run-dir /tmp/consensus-run --cwd "$GITHUB_WORKSPACE"
 
       - name: Verify manifest integrity
         run: farm-notary verify --run-dir /tmp/consensus-run

@@ -9,12 +9,11 @@ description = "Agent Farm Simulation Framework"
 readme = "README.md"
 license = "Apache-2.0"
 license-files = ["LICENSE"]
-requires-python = ">=3.10"
+requires-python = ">=3.11"
 classifiers = [
     "Development Status :: 3 - Alpha",
     "Intended Audience :: Science/Research",
     "Programming Language :: Python :: 3",
-    "Programming Language :: Python :: 3.10",
     "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
@@ -24,7 +23,7 @@ classifiers = [
 # `dev` extra, so this list is the single source of truth.
 dependencies = [
     # Core
-    "numpy>=1.24.0,<2.3.0",  # NumPy 2.3+ incompatible with Numba (Tianshou dependency)
+    "numpy>=1.24.0,<2.6.0",  # Numba 0.68 supports NumPy below 2.6
     "scipy>=1.7.0",
     "pandas>=1.3.0",
     "matplotlib>=3.9.0",  # Axes.boxplot(tick_labels=...)
@@ -35,10 +34,7 @@ dependencies = [
     "pettingzoo>=1.24.0",
     # Database / memory
     "redis>=4.0.0",
-    # GUI. Pillow 13 fixes CVEs that 12.x does not but requires Python 3.11+,
-    # so the lock forks: 12.x on 3.10, 13+ elsewhere.
-    "pillow>=12.3.0; python_version < '3.11'",
-    "pillow>=13.0.0; python_version >= '3.11'",
+    "pillow>=13.0.0",
     "pywin32>=228; sys_platform == 'win32'",
     # Visualization
     "snakeviz>=2.1.0",
@@ -64,7 +60,7 @@ dependencies = [
     "statsmodels>=0.14.0",
     "pyarrow>=10.0.0",
     # Reinforcement learning
-    "tianshou>=0.4.11,<0.5.0",  # pinned due to NumPy compatibility
+    "tianshou>=0.5.1,<0.6.0",  # 0.5 uses Gymnasium; 1.x and 2.x need DeepDiff 7 and pandas 2
     "gymnasium>=0.28.0",
     "shimmy>=1.0.0",
     "stable-baselines3>=2.0.0",
@@ -93,7 +89,7 @@ dev = [
     "hypothesis>=6.100.0",
 ]
 notary = [
-    "farm-notary @ git+https://github.com/Dooders/FarmNotary.git@v0.1.0",
+    "farm-notary>=0.2.0,<0.3.0",
 ]
 # Video export (scripts/animate_simulation.py). Kept optional because moviepy
 # 2.x caps Pillow below 12, which would hold the core install on a Pillow
@@ -161,7 +157,7 @@ min-similarity-lines = 6
 [tool.mypy]
 # Informational in CI (tests.yml `typecheck` job). Scope and strictness are
 # intentionally modest; tighten as the baseline shrinks.
-python_version = "3.10"
+python_version = "3.11"
 files = ["farm/core", "farm/api", "farm/config"]
 ignore_missing_imports = true
 follow_imports = "silent"
@@ -170,7 +166,7 @@ show_error_codes = true
 [tool.ruff]
 # Alternative to pylint - more modern and faster
 line-length = 120
-target-version = "py310"
+target-version = "py311"
 
 [tool.ruff.lint]
 # Disable overly aggressive rules
