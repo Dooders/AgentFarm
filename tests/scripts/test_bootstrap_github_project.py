@@ -63,8 +63,9 @@ def test_create_issues_persists_each_number(tmp_path: Path) -> None:
     )
     try:
         bootstrap.create_issues(gh, _spec(), state, state_path)
-    except SystemExit:
-        pass
+    except SystemExit as exc:
+        # Expected: fake gh is configured to fail after the first create call.
+        assert str(exc) == "create failed"
     assert state == {"M0": 1}
     assert bootstrap.load_state(state_path) == {"M0": 1}
 
