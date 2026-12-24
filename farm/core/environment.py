@@ -68,7 +68,7 @@ from farm.core.spatial import SpatialIndex
 from farm.core.state import EnvironmentState
 from farm.utils.identity import Identity, IdentityConfig
 from farm.utils.logging import get_logger
-from farm.utils.spatial import bilinear_distribute_value
+from farm.utils.spatial import bilinear_distribute_value, observation_resource_query_radius
 
 logger = get_logger(__name__)
 
@@ -2109,8 +2109,7 @@ class Environment(AECEnv):
                 expected_types=(int, float),
             )
 
-        # Query nearby resources within a radius covering the local window
-        # Use slightly larger than R to capture bilinear spread near the boundary
+        # Query nearby resources covering the square local window, including corners.
         # If ResourceManager has a memmap grid, slice directly for the window; else use spatial queries
         nearby_resources = []
         used_memmap = False
@@ -2143,7 +2142,11 @@ class Environment(AECEnv):
                     )
             else:
                 _tq0 = _time.perf_counter()
-                nearby = self.spatial_index.get_nearby(agent.position, R + 1, ["resources"])
+                nearby = self.spatial_index.get_nearby(
+                    agent.position,
+                    observation_resource_query_radius(R, use_bilinear),
+                    ["resources"],
+                )
                 nearby_resources = nearby.get("resources", [])
                 _tq1 = _time.perf_counter()
                 self._perception_profile["spatial_query_time_s"] += max(0.0, _tq1 - _tq0)
@@ -2181,6 +2184,7 @@ class Environment(AECEnv):
                     float(res.amount) / float(max_amount),
                     resource_local,
                     (S, S),
+                    clamp=False,
                 )
                 # 4 target points per bilinear distribution
                 self._perception_profile["bilinear_points"] += 4

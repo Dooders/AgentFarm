@@ -18,6 +18,7 @@ from farm.core.agent.services import AgentServices
 from farm.core.channels import NUM_CHANNELS, Channel
 from farm.core.perception import PerceptionContent, PerceptionData
 from farm.core.observations import ObservationConfig
+from farm.utils.spatial import observation_resource_query_radius
 
 
 class TestPerceptionDataWrapper:
@@ -1234,11 +1235,12 @@ class TestRadiusConsistency:
         assert torch.allclose(tensor[Channel.RESOURCES], expected)
 
     def test_spatial_cache_does_not_hide_agents_when_radii_collide(self):
-        """A resources-only world-layer query at R+1 must not hide agents from get_perception."""
+        """A resources-only world-layer query must not hide agents from get_perception."""
         resource = Mock(position=(51.0, 50.0), amount=5.0)
         other_agent = Mock(position=(50.0, 52.0), agent_id="other_agent")
 
         component = self._attached_component(perception_radius=5, observation_radius=4)
+        query_radius = observation_resource_query_radius(4, use_bilinear=True)
 
         def get_nearby(pos, radius, index_names):
             result = {}
@@ -1250,7 +1252,7 @@ class TestRadiusConsistency:
 
         component.services.spatial_service.get_nearby.side_effect = get_nearby
 
-        # Populates cache for radius R+1 == 5 with only "resources"
+        # Populates cache for the square-window covering radius with only "resources"
         component._create_world_layers()
 
         # get_perception queries radius 5 for ["resources", "agents"]
@@ -1260,9 +1262,24 @@ class TestRadiusConsistency:
         assert perception.grid[5, 6] == 1  # resource at (51, 50)
         assert perception.grid[7, 5] == 2  # other_agent at (50, 52)
         assert component.services.spatial_service.get_nearby.call_args_list == [
-            (((50.0, 50.0), 5, ["resources"]),),
-            (((50.0, 50.0), 5, ["agents"]),),
+            (((50.0, 50.0), query_radius, ["resources"]),),
+            (((50.0, 50.0), 5, ["resources", "agents"]),),
         ]
+
+    def test_resources_channel_includes_square_window_corners(self):
+        """A resource on the Chebyshev corner of the window reaches RESOURCES."""
+        observation_radius = 6
+        corner = Mock(position=(56.0, 56.0), amount=5.0)
+        component = self._attached_component(perception_radius=5, observation_radius=observation_radius)
+
+        def get_nearby(pos, radius, index_names):
+            resources = [corner] if radius >= observation_resource_query_radius(observation_radius, True) else []
+            return {name: (resources if name == "resources" else []) for name in index_names}
+
+        component.services.spatial_service.get_nearby.side_effect = get_nearby
+        tensor = component.get_observation_tensor()
+        size = 2 * observation_radius + 1
+        assert tensor[Channel.RESOURCES, size - 1, size - 1] == pytest.approx(0.5)
 
     def test_observation_fallback_keeps_nearby_agents_when_radii_collide(self):
         """Fallback get_perception after failed perceive_world still includes nearby agents."""

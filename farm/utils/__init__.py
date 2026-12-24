@@ -30,7 +30,7 @@ from farm.utils.logging import (
     PerformanceMonitor,
 )
 
-from farm.utils.spatial import bilinear_distribute_value
+from farm.utils.spatial import bilinear_distribute_value, observation_resource_query_radius
 
 __all__ = [
     # Logging configuration
@@ -52,4 +52,5 @@ __all__ = [
     "PerformanceMonitor",
     # Spatial utilities
     "bilinear_distribute_value",
+    "observation_resource_query_radius",
 ]

@@ -40,6 +40,7 @@ from farm.core.observations import (
     AgentObservation,
     ObservationConfig,
     SparsePoints,
+    StorageMode,
     crop_local,
     crop_local_rotated,
     crop_local_stack,
@@ -404,6 +405,55 @@ class TestAgentObservation:
 
         # Empty visible cells should be marked as known empty
         assert agent_obs.tensor()[Channel.KNOWN_EMPTY, 3, 3] == 1.0
+
+    @pytest.mark.parametrize("storage_mode", [StorageMode.HYBRID, StorageMode.DENSE])
+    def test_known_empty_persists_and_decays_across_perceive_world(self, storage_mode):
+        """Default HYBRID storage must keep decayed KNOWN_EMPTY after the next rebuild."""
+        config = ObservationConfig(R=3, device="cpu", dtype="float32", storage_mode=storage_mode)
+        agent_obs = AgentObservation(config)
+        world_layers = {
+            "RESOURCES": torch.zeros(10, 10),
+            "OBSTACLES": torch.zeros(10, 10),
+        }
+
+        agent_obs.perceive_world(
+            world_layers=world_layers,
+            agent_world_pos=(5, 5),
+            self_hp01=1.0,
+            allies=[],
+            enemies=[],
+        )
+        first = agent_obs.tensor()[Channel.KNOWN_EMPTY].clone()
+        assert first[3, 3] == pytest.approx(1.0)
+        if storage_mode == StorageMode.HYBRID:
+            known_empty_idx = agent_obs.registry.get_index("KNOWN_EMPTY")
+            assert known_empty_idx in agent_obs.sparse_channels
+
+        agent_obs.perceive_world(
+            world_layers=world_layers,
+            agent_world_pos=(5, 5),
+            self_hp01=1.0,
+            allies=[],
+            enemies=[],
+        )
+        second = agent_obs.tensor()[Channel.KNOWN_EMPTY]
+        assert second[3, 3] == pytest.approx(1.0)
+        # A previously empty cell that stays visible is refreshed to 1.0.
+        # Decay is visible on a cell that is no longer marked empty this tick.
+        occupied_layers = {
+            "RESOURCES": torch.zeros(10, 10),
+            "OBSTACLES": torch.zeros(10, 10),
+        }
+        occupied_layers["RESOURCES"][5, 5] = 1.0
+        agent_obs.perceive_world(
+            world_layers=occupied_layers,
+            agent_world_pos=(5, 5),
+            self_hp01=1.0,
+            allies=[],
+            enemies=[],
+        )
+        third = agent_obs.tensor()[Channel.KNOWN_EMPTY]
+        assert third[3, 3] == pytest.approx(config.gamma_known)
 
     def test_perceive_world_basic(self, agent_obs):
         """Test basic world perception."""
