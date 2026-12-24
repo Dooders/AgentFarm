@@ -322,22 +322,38 @@ class PrioritizedReplayBuffer(ExperienceReplayBuffer):
     def _copy_observation(value: Union[np.ndarray, torch.Tensor, Any]) -> np.ndarray:
         """Return an owned contiguous float32 snapshot of an observation."""
         if torch.is_tensor(value):
-            value = value.detach().to(device="cpu").numpy()
+            value = value.detach().to(device="cpu", dtype=torch.float32).numpy()
         return np.array(value, dtype=np.float32, copy=True, order="C")
 
     def _ensure_state_storage(self, observation: np.ndarray, min_count: int) -> None:
-        """Allocate the contiguous state ring so ``min_count`` slots are writable."""
+        """Grow contiguous state storage so ``min_count`` slots are writable."""
         shape = tuple(int(dim) for dim in observation.shape)
         if self._states is None:
-            self._states = np.empty((self.max_size, *shape), dtype=np.float32)
+            capacity = min(self.max_size, max(1, min_count))
+            self._states = np.empty((capacity, *shape), dtype=np.float32)
             self._obs_shape = shape
             return
         if shape != self._obs_shape:
             raise ValueError(
                 f"observation shape {shape} does not match replay buffer shape {self._obs_shape}"
             )
-        if min_count > int(self._states.shape[0]):
+        if min_count <= int(self._states.shape[0]):
+            return
+
+        capacity = min(self.max_size, max(min_count, 2 * int(self._states.shape[0])))
+        if capacity < min_count:
             raise ValueError("replay ring capacity is smaller than the write index")
+        states = np.empty((capacity, *shape), dtype=np.float32)
+        count = len(self.buffer)
+        states[:count] = self._states[:count]
+        self._states = states
+
+        # Existing transitions must reference the new allocation, including
+        # next states shared with the following transition's state row.
+        for index, experience in enumerate(self.buffer):
+            experience["state"] = states[index]
+            if self._next_aliased[index]:
+                experience["next_state"] = states[(index + 1) % self.max_size]
 
     def _materialize_next_state(self, index: int) -> None:
         """Replace an aliased ``next_state`` with an owned fallback copy."""
@@ -400,11 +416,11 @@ class PrioritizedReplayBuffer(ExperienceReplayBuffer):
             if self._next_aliased[previous]:
                 self._materialize_next_state(previous)
 
-        self._ensure_state_storage(state_copy, index + 1)
         if next_copy.shape != state_copy.shape:
             raise ValueError(
                 f"next_state shape {tuple(next_copy.shape)} does not match state shape {tuple(state_copy.shape)}"
             )
+        self._ensure_state_storage(state_copy, index + 1)
 
         self._states[index] = state_copy
         self._next_fallback[index] = next_copy
