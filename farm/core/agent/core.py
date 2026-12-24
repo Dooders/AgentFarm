@@ -13,7 +13,7 @@ from typing import TYPE_CHECKING, Any, Dict, List, Optional
 
 import torch
 
-from farm.core.action import Action, action_registry
+from farm.core.action import Action, action_registry, registry_action_index
 from farm.core.population import is_population_at_cap
 from farm.core.agent.behaviors.base import IAgentBehavior
 from farm.core.agent.components.base import AgentComponent
@@ -831,7 +831,8 @@ class AgentCore:
                         elif "target_id" in details:
                             action_target_id = details["target_id"]
 
-                # Log the agent action with calculated reward
+                # One row per agent-step: executed action, core details, and
+                # learning metadata when this agent stores replay transitions.
                 self.environment.db.logger.log_agent_action(
                     step_number=current_time,
                     agent_id=self.agent_id,
@@ -839,6 +840,7 @@ class AgentCore:
                     action_target_id=action_target_id,
                     reward=reward,
                     details=action_result.get("details", {}) if isinstance(action_result, dict) else {},
+                    **self._learning_action_log_fields(action),
                 )
             except Exception as e:
                 # Log warning but don't crash on database logging failure
@@ -880,6 +882,7 @@ class AgentCore:
                     next_state=next_state_tensor,
                     done=not self.alive,
                     train_now=train_now,
+                    log_action=False,
                 )
                 if not self.alive:
                     self._train_terminal_transition()
@@ -889,6 +892,32 @@ class AgentCore:
             logger.warning(f"Failed to update behavior for agent {self.agent_id}: {e}", exc_info=True)
         if self.alive:
             self._last_observation = self._clone_observation(next_state_tensor)
+
+    def _learning_action_log_fields(self, action: Action) -> Dict[str, Any]:
+        """Return learning metadata for the single ``agent_actions`` row.
+
+        ``DecisionModule.update`` used to insert a second row with these fields.
+        Live agent steps now keep the core row and copy the metadata onto it.
+        """
+        decision_module = getattr(self.behavior, "decision_module", None)
+        algorithm = getattr(decision_module, "algorithm", None) if decision_module is not None else None
+        if algorithm is None or not callable(getattr(algorithm, "store_experience", None)):
+            return {}
+
+        config = getattr(decision_module, "config", None)
+        try:
+            action_taken = registry_action_index(action.name, self.actions)
+        except ValueError:
+            action_taken = None
+
+        fields: Dict[str, Any] = {
+            "module_type": getattr(config, "algorithm_type", None),
+            "module_id": str(id(algorithm)),
+            "action_taken_mapped": action.name,
+        }
+        if action_taken is not None:
+            fields["action_taken"] = action_taken
+        return fields
 
     def _reward_weights(self) -> Dict[str, float]:
         """Return this agent's intrinsic-reward (goal) weights.
@@ -1124,7 +1153,9 @@ class AgentCore:
                 next_state=next_state,
                 done=True,
                 train_now=False,
-                log_action=pending is not None,
+                # The executed action is logged once by ``_execute_action_body``.
+                # Off-turn deaths have no action row for this step.
+                log_action=False,
             )
             self._train_terminal_transition()
             self._terminal_transition_stored = True
