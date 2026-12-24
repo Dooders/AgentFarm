@@ -179,9 +179,8 @@ RESOURCES channel, YAML action settings
 ([#1058](https://github.com/Dooders/AgentFarm/issues/1058)), terminal
 transitions, and combat and share metrics have since been fixed on
 `dev`. Double action logging
-([#1060](https://github.com/Dooders/AgentFarm/issues/1060)) remains open
-and is encoded as a strict-xfail test in
-[`tests/integration/test_engine_semantics.py`](../../tests/integration/test_engine_semantics.py).
+([#1060](https://github.com/Dooders/AgentFarm/issues/1060)) has since
+been fixed: each agent-step writes one `agent_actions` row.
 Every experiment above that depends on foraging, spatial dynamics,
 resource perception or death-as-terminal-state is being audited and,
 where necessary, re-run on the fixed engine with control arms
