@@ -43,6 +43,7 @@ evolution search, or GPU placement stayed the same.
 | 2026-12-23 | [#1179](https://github.com/Dooders/AgentFarm/pull/1179) | Follow-up tests that stored replay rows own their memory and are not views of `dense_cache`. | No production-code change. | None. Listed so the #1167 series is complete. |
 | 2026-12-23 | [#1182](https://github.com/Dooders/AgentFarm/pull/1182) | Tianshou policies are built on the device resolved from `SimulationConfig.device`. `cpu_threads` stays 1 and is not reapplied per agent. | CPU fingerprints matched. GPU hosts now place the learner on the configured device, so GPU learning runs are a different engine from earlier CPU-only wrapper runs. | GPU learning runs, and any comparison of a GPU run with a run from before this merge. |
 | 2026-12-24 | [#1183](https://github.com/Dooders/AgentFarm/pull/1183) | YAML action parameters reach gather, attack, share, and defend through `ActionConfig`. Default `max_gather_amount` is 3. `curriculum_phases` restrict enabled actions. | Changes default trajectories. Fingerprint diverges from the previous `dev`. | Any run that trusted YAML ranges, `max_gather_amount: 3`, or early-phase action restrictions. |
+| 2026-12-24 | [#1189](https://github.com/Dooders/AgentFarm/pull/1189) | Default `curriculum_phases` is empty, so every action stays enabled unless a config turns a curriculum on. | Changes default trajectories. Fingerprint diverges from the previous `dev`. | Default and development runs. Explicit curricula, including the research profile, still restrict actions. |
 
 ## Still open on `dev`
 
