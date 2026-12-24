@@ -41,6 +41,7 @@ evolution search, or GPU placement stayed the same.
 | 2026-12-23 | [#1173](https://github.com/Dooders/AgentFarm/pull/1173) | Replay restore validates observation shapes before clearing the live buffer, and writes stored PER priorities directly. | Changes checkpoint and transfer restore. Fresh runs that never restore replay are unaffected. | Lamarckian restore, checkpoint reload, and replay transfer. |
 | 2026-12-23 | [#1174](https://github.com/Dooders/AgentFarm/pull/1174) | Learning stores the cloned pre-action observation, even if perception refreshes the live tensor during the action. | Changes learning runs whose observation changed mid-step. | Learning runs. |
 | 2026-12-23 | [#1179](https://github.com/Dooders/AgentFarm/pull/1179) | Follow-up tests that stored replay rows own their memory and are not views of `dense_cache`. | No production-code change. | None. Listed so the #1167 series is complete. |
+| 2026-12-23 | [#1182](https://github.com/Dooders/AgentFarm/pull/1182) | Tianshou policies are built on the device resolved from `SimulationConfig.device`. `cpu_threads` stays 1 and is not reapplied per agent. | CPU fingerprints matched. GPU hosts now place the learner on the configured device, so GPU learning runs are a different engine from earlier CPU-only wrapper runs. | GPU learning runs, and any comparison of a GPU run with a run from before this merge. |
 | 2026-12-24 | [#1183](https://github.com/Dooders/AgentFarm/pull/1183) | YAML action parameters reach gather, attack, share, and defend through `ActionConfig`. Default `max_gather_amount` is 3. `curriculum_phases` restrict enabled actions. | Changes default trajectories. Fingerprint diverges from the previous `dev`. | Any run that trusted YAML ranges, `max_gather_amount: 3`, or early-phase action restrictions. |
 
 ## Still open on `dev`
@@ -53,7 +54,6 @@ finished M0 gate. A run on current `dev` is not yet an M0-engine run.
 - Recorded `total_reward` disagrees with the training reward ([#1062](https://github.com/Dooders/AgentFarm/issues/1062)).
 - `ddqn`, PPO, A2C, SAC, and DDPG do not train as those algorithms ([#1063](https://github.com/Dooders/AgentFarm/issues/1063), [#1064](https://github.com/Dooders/AgentFarm/issues/1064), [#1148](https://github.com/Dooders/AgentFarm/issues/1148)).
 - `DecisionConfig()` defaults disagree with `LearningConfig` ([#1065](https://github.com/Dooders/AgentFarm/issues/1065)).
-- The Tianshou wrapper still defaults to CPU ([#1066](https://github.com/Dooders/AgentFarm/issues/1066)).
 - Replay stores a different action index from the one the policy used for some actions ([#1136](https://github.com/Dooders/AgentFarm/issues/1136)).
 - Default observations still miss some window cells and do not persist `KNOWN_EMPTY` ([#1150](https://github.com/Dooders/AgentFarm/issues/1150), [#1134](https://github.com/Dooders/AgentFarm/issues/1134)).
 
