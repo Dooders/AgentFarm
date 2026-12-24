@@ -25,7 +25,7 @@ from farm.core.environment import Environment
 from farm.core.hyperparameter_chromosome import default_reward_weights
 from farm.core.observations import AgentObservation, ObservationConfig, StorageMode
 from farm.core.resources import Resource
-from farm.core.services.implementations import EnvironmentValidationService
+from farm.core.services.implementations import EnvironmentTimeService, EnvironmentValidationService
 from farm.core.simulation import run_simulation
 from farm.database.models import ActionModel, AgentStateModel
 
@@ -730,6 +730,90 @@ def test_one_action_row_per_agent_step():
     assert counts["total"] == counts["distinct"], (
         f"{counts['total']} agent_actions rows for {counts['distinct']} distinct (step, agent) pairs"
     )
+
+
+def _action_rows(env: Environment, agent_id: str):
+    env.db.logger.flush_all_buffers()
+    session = env.db.Session()
+    try:
+        return session.execute(
+            select(ActionModel.step_number, ActionModel.action_type).where(ActionModel.agent_id == agent_id)
+        ).all()
+    finally:
+        session.close()
+
+
+def test_starvation_death_writes_one_action_row():
+    """A starvation death still counts as an agent-step and writes one row."""
+    cfg = _small_config()
+    env, agent = _single_agent_env(cfg, (10, 10), [])
+    try:
+        agent.services.time_service = EnvironmentTimeService(env)
+        resource = agent.get_component("resource")
+        resource.level = 0.0
+        agent.state.update_resource_level(0.0)
+        death_step = None
+        acted_steps = []
+        for _ in range(resource.config.starvation_threshold + 2):
+            if not agent.alive:
+                break
+            step = env.time
+            agent.step()
+            if not agent.alive:
+                death_step = step
+                break
+            acted_steps.append(step)
+            env.update()
+        assert death_step is not None, "agent did not starve"
+        rows = _action_rows(env, agent.agent_id)
+        death_rows = [row for row in rows if row.step_number == death_step]
+        assert len(death_rows) == 1, f"expected one death-step row, got {death_rows}"
+        assert death_rows[0].action_type == "pass"
+        logged_steps = [row.step_number for row in rows]
+        assert logged_steps == acted_steps + [death_step]
+        assert len(logged_steps) == len(set(logged_steps))
+    finally:
+        env.cleanup()
+
+
+def test_off_turn_death_writes_one_action_row():
+    """A death before the agent's turn still writes one row for that step."""
+    cfg = _small_config()
+    env, agent = _single_agent_env(cfg, (10, 10), [])
+    try:
+        agent.resource_level = 5.0
+        agent.get_component("resource").level = 5.0
+        death_step = env.time
+        agent.take_damage(1000.0)
+        assert not agent.alive
+        agent.step()
+        rows = _action_rows(env, agent.agent_id)
+        death_rows = [row for row in rows if row.step_number == death_step]
+        assert len(death_rows) == 1, f"expected one off-turn death row, got {death_rows}"
+        assert death_rows[0].action_type == "pass"
+    finally:
+        env.cleanup()
+
+
+def test_death_after_action_keeps_the_executed_action_row():
+    """A death after the agent already acted must not add a second row."""
+    cfg = _small_config()
+    env, agent = _single_agent_env(cfg, (10, 10), [])
+    try:
+        agent.resource_level = 5.0
+        agent.get_component("resource").level = 5.0
+        _force_action(agent, "move")
+        step = env.time
+        agent.step()
+        assert agent.alive
+        agent.take_damage(1000.0)
+        assert not agent.alive
+        rows = _action_rows(env, agent.agent_id)
+        step_rows = [row for row in rows if row.step_number == step]
+        assert len(step_rows) == 1, f"expected one row after a post-action death, got {step_rows}"
+        assert step_rows[0].action_type == "move"
+    finally:
+        env.cleanup()
 
 
 def _state_digest(env: Environment) -> str:

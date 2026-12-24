@@ -267,6 +267,8 @@ class AgentCore:
         self._last_observation: Optional[torch.Tensor] = None
         self._pending_transition: Optional[tuple[torch.Tensor, Action, AgentState]] = None
         self._terminal_transition_stored: bool = False
+        # Step number of the single ``agent_actions`` row written for this agent.
+        self._action_logged_step: Optional[int] = None
 
         # Explicit reward baselines for the current step. The pre-metabolism
         # snapshot is taken from ``self.state`` before ``on_step_start`` so
@@ -841,6 +843,7 @@ class AgentCore:
                     details=action_result.get("details", {}) if isinstance(action_result, dict) else {},
                     **self._learning_action_log_fields(action),
                 )
+                self._action_logged_step = current_time
             except Exception as e:
                 # Log warning but don't crash on database logging failure
                 logger.warning(f"Failed to log agent action {action.name}: {e}")
@@ -1091,6 +1094,11 @@ class AgentCore:
         # Store while the agent is still registered so the terminal observation
         # can be built from the current world state.
         self._store_terminal_transition()
+        # Starvation and off-turn deaths never reach ``_execute_action_body``.
+        # Write the missing agent-step row here. A death during this agent's
+        # own action still logs the executed action after ``execute`` returns.
+        if self._pending_transition is None:
+            self._log_unacted_death_step()
 
         # Notify all components
         for component_name, component in self._components.items():
@@ -1168,7 +1176,7 @@ class AgentCore:
                 done=True,
                 train_now=False,
                 # The executed action is logged once by ``_execute_action_body``.
-                # Off-turn deaths have no action row for this step.
+                # Deaths before an action write one ``pass`` row from ``terminate``.
                 log_action=False,
             )
             self._record_training_reward(reward)
@@ -1178,6 +1186,68 @@ class AgentCore:
         except Exception as exc:
             logger.warning(
                 "terminal_transition_store_failed",
+                agent_id=self.agent_id,
+                error_type=type(exc).__name__,
+                error_message=str(exc),
+                exc_info=True,
+            )
+
+    def _log_unacted_death_step(self) -> None:
+        """Write one ``pass`` row when death happens before this step's action.
+
+        Starvation returns from ``step`` before a decision, and an off-turn
+        combat death can remove the agent before its turn. Both still count as
+        agent-steps, so the database needs the same one-row record as a live
+        action. A death after the action was already logged is left unchanged.
+        """
+        if (
+            not self.environment
+            or not hasattr(self.environment, "db")
+            or not self.environment.db
+            or not hasattr(self.environment.db, "logger")
+            or not self.environment.db.logger
+        ):
+            return
+
+        try:
+            current_time = self.services.get_current_time()
+            if self._action_logged_step == current_time:
+                return
+
+            action = action_registry.get("pass")
+            if action is None:
+                logger.warning(
+                    "unacted_death_missing_pass_action",
+                    agent_id=self.agent_id,
+                )
+                return
+
+            pre_state = self._reward_pre_action_state()
+            self._update_state_snapshot()
+            post_state = self.state.snapshot(current_time)
+            reward = self._calculate_reward(pre_state, post_state, action)
+            resource_comp = self.get_component("resource")
+            combat_comp = self.get_component("combat")
+            details = {
+                "success": False,
+                "died_before_action": True,
+                "starvation_counter": getattr(resource_comp, "starvation_counter", None),
+                "health": getattr(combat_comp, "health", None),
+            }
+            self.environment.db.logger.log_agent_action(
+                step_number=current_time,
+                agent_id=self.agent_id,
+                action_type=action.name,
+                action_target_id=None,
+                reward=reward,
+                details=details,
+                **self._learning_action_log_fields(action),
+            )
+            self._action_logged_step = current_time
+            self.last_action_name = action.name
+        except Exception as exc:
+            logger.warning(
+                "unacted_death_action_log_failed",
                 agent_id=self.agent_id,
                 error_type=type(exc).__name__,
                 error_message=str(exc),
