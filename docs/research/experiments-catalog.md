@@ -35,6 +35,21 @@ runs.
   - [Stable profile comparison](experiments/intrinsic_evolution/stable_profile_comparison.md)
   - [Analysis summary](experiments/intrinsic_evolution/analysis/analysis_summary.md)
 
+### Intrinsic Evolution Thresholds
+
+Sweeps wildlife-ecology driving variables — habitat productivity,
+fragmentation, founding population, and community mix — while agents
+evolve hyperparameter chromosomes in situ. Estimates abrupt persistence
+thresholds, records early-warning variance, and tests hysteresis by
+restoring a degraded driver.
+
+- **Status:** Implemented and reproducible end-to-end.
+- **Runner:** `IntrinsicThresholdExperiment`
+  ([`farm/runners/intrinsic_threshold_experiment.py`](../../farm/runners/intrinsic_threshold_experiment.py))
+- **CLI:** [`scripts/run_intrinsic_threshold_experiment.py`](../../scripts/run_intrinsic_threshold_experiment.py)
+- **Analyzer:** [`scripts/analyze_intrinsic_thresholds.py`](../../scripts/analyze_intrinsic_thresholds.py)
+- **Docs:** [Design and reference](experiments/intrinsic_thresholds/intrinsic_thresholds.md)
+
 ### Hyperparameter Evolution Convergence
 
 A classical generational genetic algorithm over `HyperparameterChromosome`
