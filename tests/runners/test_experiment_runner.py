@@ -9,6 +9,7 @@ import os
 import sqlite3
 import tempfile
 import unittest
+from contextlib import closing
 from pathlib import Path
 from unittest.mock import Mock, patch
 
@@ -251,7 +252,7 @@ def _iteration_db(iteration_path: Path) -> Path:
 
 
 def _step_digest(db_path: Path) -> str:
-    with sqlite3.connect(db_path) as conn:
+    with closing(sqlite3.connect(db_path)) as conn:
         rows = conn.execute(
             "SELECT step_number, agent_id, position_x, position_y, resource_level, current_health "
             "FROM agent_states ORDER BY step_number, agent_id"
@@ -260,7 +261,7 @@ def _step_digest(db_path: Path) -> str:
 
 
 def _initial_agent_count(db_path: Path) -> int:
-    with sqlite3.connect(db_path) as conn:
+    with closing(sqlite3.connect(db_path)) as conn:
         row = conn.execute(
             "SELECT COUNT(DISTINCT agent_id) FROM agent_states "
             "WHERE step_number = (SELECT MIN(step_number) FROM agent_states)"
