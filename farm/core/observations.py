@@ -1551,7 +1551,9 @@ class AgentObservation:
                 + obs_tensor[obstacles_idx]
             )
             empty_visible = (visible > 0.5) & (entity_like <= 1e-6)
-            obs_tensor[known_empty_idx][empty_visible] = 1.0
+            known_empty = obs_tensor[known_empty_idx].clone()
+            known_empty[empty_visible] = 1.0
+            self._store_sparse_grid(known_empty_idx, known_empty)
         except KeyError:
             # If any required channels are missing, skip the update
             pass
