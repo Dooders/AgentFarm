@@ -108,7 +108,7 @@ class ConfigTemplateManager:
                     "save_observations": True,
                     "save_actions": True,
                 },
-                "learning": {"enabled": True, "algorithm": "ppo"},
+                "learning": {"enabled": True, "algorithm": "dqn"},
             },
             required_fields=["name", "steps"],
             optional_fields=["environment", "agents", "logging", "learning"],
@@ -411,7 +411,7 @@ class ConfigTemplateManager:
             learning = config["learning"]
             if learning.get("enabled", False):
                 algorithm = learning.get("algorithm", "dqn")
-                valid_algorithms = ["dqn", "ppo", "sac", "a2c", "td3"]
+                valid_algorithms = ["dqn"]
                 if algorithm not in valid_algorithms:
                     suggestions.append(
                         f"Consider using a supported algorithm: {valid_algorithms}"

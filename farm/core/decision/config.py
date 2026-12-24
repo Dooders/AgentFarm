@@ -9,6 +9,39 @@ from typing import Any, Dict, List, Optional, TypeVar
 
 from pydantic import BaseModel, Field, field_validator
 
+# Live DecisionModule training cannot run these algorithms correctly.
+# Refuse them until Double DQN, an on-policy collector, and a matching
+# continuous-action trainer exist.
+UNSUPPORTED_DECISION_ALGORITHMS = {
+    "ddqn": (
+        "Double DQN is not implemented on the live Tianshou path; "
+        "the current dqn trainer is vanilla one-step DQN"
+    ),
+    "ppo": (
+        "PPO is on-policy and cannot train from the DQN replay buffer"
+    ),
+    "a2c": (
+        "A2C is on-policy and cannot train from the DQN replay buffer"
+    ),
+    "sac": (
+        "SAC cannot train on the live discrete replay path"
+    ),
+    "ddpg": (
+        "DDPG cannot construct or train on the live discrete path"
+    ),
+}
+
+
+def refuse_unsupported_algorithm(algorithm_type: str) -> None:
+    """Raise ``ValueError`` when ``algorithm_type`` is a refused live algorithm."""
+    reason = UNSUPPORTED_DECISION_ALGORITHMS.get(algorithm_type)
+    if reason is None:
+        return
+    raise ValueError(
+        f"algorithm_type={algorithm_type!r} is refused: {reason}. "
+        "Use algorithm_type='dqn' until a correct trainer exists."
+    )
+
 
 class BaseDQNConfig(BaseModel):
     """Base configuration for all DQN-based action modules.
@@ -138,7 +171,8 @@ class DecisionConfig(BaseDQNConfig):
     algorithm_type: str = Field(
         default="dqn",
         description=(
-            "Action algorithm type: one of ['dqn','mlp','svm','random_forest','gradient_boost','naive_bayes','knn','ppo','sac','a2c','ddpg','ddqn','fallback']"
+            "Action algorithm type: one of ['dqn','mlp','svm','random_forest','gradient_boost','naive_bayes','knn','fallback']. "
+            "ddqn, ppo, a2c, sac, and ddpg are refused until correct trainers exist."
         ),
     )
     algorithm_params: Dict[str, Any] = Field(
@@ -287,6 +321,7 @@ class DecisionConfig(BaseDQNConfig):
     @field_validator("algorithm_type")
     @classmethod
     def validate_algorithm_type(cls, v):
+        refuse_unsupported_algorithm(v)
         valid = [
             "dqn",
             "mlp",
@@ -295,13 +330,6 @@ class DecisionConfig(BaseDQNConfig):
             "gradient_boost",
             "naive_bayes",
             "knn",
-            # RL algorithms
-            "ppo",
-            "sac",
-            "a2c",
-            "ddpg",
-            # Additional supported algorithms
-            "ddqn",  # Double DQN (alias for dqn with DDQN features)
             "fallback",  # Fallback random algorithm
         ]
         # Instead of raising an error, log a warning and return 'fallback'

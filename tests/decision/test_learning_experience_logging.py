@@ -254,7 +254,7 @@ class TestLearningExperienceLoggingIntegration(unittest.TestCase):
 
     def test_different_algorithm_types_logged(self):
         """Test that different algorithm types are logged correctly."""
-        algorithm_types = ["ppo", "sac", "dqn", "a2c", "ddpg"]
+        algorithm_types = ["dqn", "fallback"]
 
         # Create agent records for all algorithm types
         for i, algo_type in enumerate(algorithm_types):
@@ -303,8 +303,6 @@ class TestLearningExperienceLoggingIntegration(unittest.TestCase):
         cursor.execute("SELECT DISTINCT module_type FROM agent_actions WHERE module_type IS NOT NULL ORDER BY module_type")
         logged_types = [row[0] for row in cursor.fetchall()]
 
-        # All algorithms fall back to fallback but still log their original requested type
-        # So we should see all the original algorithm types
         expected_types = sorted(algorithm_types)
         self.assertEqual(logged_types, expected_types)
 

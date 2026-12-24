@@ -52,11 +52,9 @@ farm/core/decision/
 - **KNN** (K-Nearest Neighbors): Instance-based learning
 
 ### Reinforcement Learning Algorithms
-- **PPO** (Proximal Policy Optimization): Policy gradient method
-- **SAC** (Soft Actor-Critic): Entropy-regularized actor-critic
-- **A2C** (Advantage Actor-Critic): Synchronous actor-critic
-- **TD3** (Twin Delayed DDPG): Deterministic policy gradient
-- **DQN** (Deep Q-Network): Value-based RL (existing implementation)
+- **DQN** (Deep Q-Network): Live Tianshou trainer used by `DecisionModule`
+
+`ddqn`, PPO, A2C, SAC, and DDPG are refused on the live path until Double DQN, an on-policy collector, and a continuous-action trainer exist. Wrapper classes for those algorithms remain available for isolated unit tests.
 
 All algorithms implement probabilistic action selection for exploration.
 
@@ -67,9 +65,9 @@ All algorithms implement probabilistic action selection for exploration.
 from farm.core.decision import DecisionConfig, DecisionModule
 from farm.core.agent import AgentCore  # Component-based agent class
 
-# Create config for PPO
+# Create config for DQN
 config = DecisionConfig(
-    algorithm_type="ppo",
+    algorithm_type="dqn",
     rl_state_dim=8,
     algorithm_params={'learning_rate': 3e-4}
 )
@@ -110,7 +108,7 @@ decision.load_model("agent_model.zip")
 ### Basic Configuration
 ```python
 config = DecisionConfig(
-    algorithm_type="random_forest",  # Or 'ppo', 'svm', etc.
+    algorithm_type="random_forest",  # Or 'dqn', 'svm', etc.
     
     # ML parameters (for traditional algorithms)
     algorithm_params={
@@ -136,7 +134,7 @@ from farm.core.decision.algorithms import AlgorithmBenchmark
 
 benchmark = AlgorithmBenchmark(
     algorithms=[
-        ("ppo", {"learning_rate": 3e-4}),
+        ("dqn", {"learning_rate": 3e-4}),
         ("random_forest", {"n_estimators": 50})
     ],
     num_actions=6,

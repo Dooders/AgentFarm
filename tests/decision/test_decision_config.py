@@ -195,7 +195,7 @@ class TestDecisionConfig(unittest.TestCase):
     def test_custom_algorithm_settings(self):
         """Test custom algorithm settings."""
         config = DecisionConfig(
-            algorithm_type="ppo",
+            algorithm_type="mlp",
             algorithm_params={"learning_rate": 0.0003, "n_steps": 1024},
             rl_state_dim=16,
             rl_buffer_size=50000,
@@ -203,7 +203,7 @@ class TestDecisionConfig(unittest.TestCase):
             rl_train_freq=8,
         )
 
-        self.assertEqual(config.algorithm_type, "ppo")
+        self.assertEqual(config.algorithm_type, "mlp")
         self.assertEqual(config.algorithm_params["learning_rate"], 0.0003)
         self.assertEqual(config.algorithm_params["n_steps"], 1024)
         self.assertEqual(config.rl_state_dim, 16)
@@ -239,17 +239,21 @@ class TestDecisionConfig(unittest.TestCase):
             "gradient_boost",
             "naive_bayes",
             "knn",
-            "ppo",
-            "sac",
-            "a2c",
-            "ddpg",
-            "ddqn",
             "fallback",
         ]
 
         for algo in valid_algorithms:
             config = DecisionConfig(algorithm_type=algo)
             self.assertEqual(config.algorithm_type, algo)
+
+    def test_unsupported_algorithm_types_are_refused(self):
+        """Broken live algorithms raise instead of falling back to random."""
+        for algo in ("ddqn", "ppo", "a2c", "sac", "ddpg"):
+            with self.subTest(algorithm_type=algo):
+                with self.assertRaises(ValueError) as cm:
+                    DecisionConfig(algorithm_type=algo)
+                self.assertIn(algo, str(cm.exception))
+                self.assertIn("refused", str(cm.exception))
 
     def test_algorithm_type_validation_invalid(self):
         """Test algorithm_type validation with invalid values (graceful fallback)."""
@@ -338,7 +342,7 @@ class TestConfigurationUtilities(unittest.TestCase):
         config_dict = {
             "learning_rate": 0.0005,
             "gamma": 0.95,
-            "algorithm_type": "ppo",
+            "algorithm_type": "mlp",
             "move_weight": 0.4,
             "rl_state_dim": 12,
         }
@@ -369,7 +373,7 @@ class TestConfigurationUtilities(unittest.TestCase):
 
     def test_create_config_from_dict_validation_error(self):
         """Test creating config from dictionary with validation error."""
-        config_dict = {"gamma": 1.5, "algorithm_type": "ppo"}  # Invalid value
+        config_dict = {"gamma": 1.5, "algorithm_type": "mlp"}  # Invalid value
 
         with self.assertRaises(ValidationError):
             create_config_from_dict(config_dict, DecisionConfig)
@@ -382,7 +386,7 @@ class TestConfigurationUtilities(unittest.TestCase):
 
         override_config = {
             "learning_rate": 0.0005,
-            "algorithm_type": "ppo",
+            "algorithm_type": "mlp",
             "gather_weight": 0.4,
         }
 
@@ -395,7 +399,7 @@ class TestConfigurationUtilities(unittest.TestCase):
 
     def test_merge_configs_empty_override(self):
         """Test merging with empty override."""
-        base_config = DecisionConfig(learning_rate=0.001, algorithm_type="ppo")
+        base_config = DecisionConfig(learning_rate=0.001, algorithm_type="mlp")
         override_config = {}
 
         merged_config = merge_configs(base_config, override_config)
@@ -453,7 +457,7 @@ class TestConfigurationIntegration(unittest.TestCase):
         config_dict.update(
             {
                 "learning_rate": 0.0005,
-                "algorithm_type": "ppo",  # This will be ignored by BaseDQNConfig
+                "algorithm_type": "mlp",  # This will be ignored by BaseDQNConfig
                 "move_weight": 0.4,  # This will be ignored by BaseDQNConfig
             }
         )
@@ -481,7 +485,7 @@ class TestConfigurationIntegration(unittest.TestCase):
             "gamma": 0.95,
             "memory_size": 20000,
             # DecisionConfig fields
-            "algorithm_type": "ppo",
+            "algorithm_type": "mlp",
             "move_weight": 0.4,
             "gather_weight": 0.35,
             "rl_state_dim": 16,
@@ -494,7 +498,7 @@ class TestConfigurationIntegration(unittest.TestCase):
         self.assertEqual(config.learning_rate, 0.0005)
         self.assertEqual(config.gamma, 0.95)
         self.assertEqual(config.memory_size, 20000)
-        self.assertEqual(config.algorithm_type, "ppo")
+        self.assertEqual(config.algorithm_type, "mlp")
         self.assertEqual(config.move_weight, 0.4)
         self.assertEqual(config.gather_weight, 0.35)
         self.assertEqual(config.rl_state_dim, 16)
