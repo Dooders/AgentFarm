@@ -1,9 +1,14 @@
 """Tests for farm/database/models.py construction and serialization helpers."""
 
 import pytest
+from sqlalchemy import create_engine
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import sessionmaker
 
 from farm.database.models import (
+    AgentModel,
     AgentStateModel,
+    Base,
     ExperimentModel,
     ResourceModel,
     Simulation,
@@ -87,3 +92,79 @@ class TestReprs:
         sim = Simulation(simulation_id="sim_1", status="done", parameters={}, simulation_db_path="x.db")
         assert "sim_1" in repr(sim)
         assert "done" in repr(sim)
+
+
+def _agent_row(agent_id: str, simulation_id: str, genome_id: str) -> AgentModel:
+    return AgentModel(
+        simulation_id=simulation_id,
+        agent_id=agent_id,
+        birth_time=0,
+        agent_type="system",
+        position_x=0.0,
+        position_y=0.0,
+        initial_resources=1.0,
+        starting_health=1.0,
+        genome_id=genome_id,
+        generation=0,
+    )
+
+
+class TestAgentModelGenomeUniqueness:
+    """Schema uniqueness for (simulation_id, genome_id) on AgentModel."""
+
+    def _session(self):
+        engine = create_engine("sqlite:///:memory:")
+        Base.metadata.create_all(engine)
+        session = sessionmaker(bind=engine)()
+        return engine, session
+
+    def test_duplicate_simulation_genome_id_raises_integrity_error(self):
+        engine, session = self._session()
+        try:
+            session.add(
+                Simulation(
+                    simulation_id="sim_a",
+                    parameters={},
+                    simulation_db_path=":memory:",
+                )
+            )
+            session.add(_agent_row("a1", "sim_a", "::1"))
+            session.commit()
+
+            session.add(_agent_row("a2", "sim_a", "::1"))
+            with pytest.raises(IntegrityError):
+                session.commit()
+            session.rollback()
+        finally:
+            session.close()
+            engine.dispose()
+
+    def test_same_genome_id_allowed_across_simulations(self):
+        engine, session = self._session()
+        try:
+            session.add(
+                Simulation(
+                    simulation_id="sim_a",
+                    parameters={},
+                    simulation_db_path=":memory:",
+                )
+            )
+            session.add(
+                Simulation(
+                    simulation_id="sim_b",
+                    parameters={},
+                    simulation_db_path=":memory:",
+                )
+            )
+            session.add(_agent_row("a1", "sim_a", "::1"))
+            session.add(_agent_row("a2", "sim_b", "::1"))
+            session.commit()
+
+            rows = session.query(AgentModel).order_by(AgentModel.agent_id).all()
+            assert [(row.agent_id, row.simulation_id, row.genome_id) for row in rows] == [
+                ("a1", "sim_a", "::1"),
+                ("a2", "sim_b", "::1"),
+            ]
+        finally:
+            session.close()
+            engine.dispose()

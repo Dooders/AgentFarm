@@ -196,7 +196,7 @@ def run_simulation(
             position=(random.uniform(0, 100), random.uniform(0, 100)),
             initial_resources=random.uniform(50, 100),
             starting_health=100,
-            genome_id=f"genome_{random.randint(0, 5)}",
+            genome_id=f"genome_{i}",
             generation=0,
             action_weights={
                 "move": 0.3,

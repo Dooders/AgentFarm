@@ -50,7 +50,7 @@ class TestLearningExperienceLoggingIntegration(unittest.TestCase):
             position=(0.0, 0.0),
             initial_resources=10.0,
             starting_health=100.0,
-            genome_id="test_genome",
+            genome_id="test_genome_agent_001",
             generation=1,
         )
         self.db.logger.flush_all_buffers()
@@ -192,7 +192,7 @@ class TestLearningExperienceLoggingIntegration(unittest.TestCase):
                     position=(0.0, 0.0),
                     initial_resources=10.0,
                     starting_health=100.0,
-                    genome_id="test_genome",
+                    genome_id=f"test_genome_agent_{i:03d}",
                     generation=1,
                 )
         self.db.logger.flush_all_buffers()
@@ -265,7 +265,7 @@ class TestLearningExperienceLoggingIntegration(unittest.TestCase):
                 position=(0.0, 0.0),
                 initial_resources=10.0,
                 starting_health=100.0,
-                genome_id="test_genome",
+                genome_id=f"test_genome_agent_{algo_type}",
                 generation=1,
             )
         self.db.logger.flush_all_buffers()
