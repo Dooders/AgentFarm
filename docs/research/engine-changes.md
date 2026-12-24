@@ -41,13 +41,13 @@ evolution search, or GPU placement stayed the same.
 | 2026-12-23 | [#1173](https://github.com/Dooders/AgentFarm/pull/1173) | Replay restore validates observation shapes before clearing the live buffer, and writes stored PER priorities directly. | Changes checkpoint and transfer restore. Fresh runs that never restore replay are unaffected. | Lamarckian restore, checkpoint reload, and replay transfer. |
 | 2026-12-23 | [#1174](https://github.com/Dooders/AgentFarm/pull/1174) | Learning stores the cloned pre-action observation, even if perception refreshes the live tensor during the action. | Changes learning runs whose observation changed mid-step. | Learning runs. |
 | 2026-12-23 | [#1179](https://github.com/Dooders/AgentFarm/pull/1179) | Follow-up tests that stored replay rows own their memory and are not views of `dense_cache`. | No production-code change. | None. Listed so the #1167 series is complete. |
+| 2026-12-24 | [#1183](https://github.com/Dooders/AgentFarm/pull/1183) | YAML action parameters reach gather, attack, share, and defend through `ActionConfig`. Default `max_gather_amount` is 3. `curriculum_phases` restrict enabled actions. | Changes default trajectories. Fingerprint diverges from the previous `dev`. | Any run that trusted YAML ranges, `max_gather_amount: 3`, or early-phase action restrictions. |
 
 ## Still open on `dev`
 
 These findings still change, or still fail to honour, the engine relative to a
 finished M0 gate. A run on current `dev` is not yet an M0-engine run.
 
-- YAML action settings are ignored ([#1058](https://github.com/Dooders/AgentFarm/issues/1058)).
 - `ExperimentRunner` does not seed iterations, apply nested variations, or find the database it wrote ([#1067](https://github.com/Dooders/AgentFarm/issues/1067)).
 - Each action is logged twice ([#1060](https://github.com/Dooders/AgentFarm/issues/1060)).
 - Recorded `total_reward` disagrees with the training reward ([#1062](https://github.com/Dooders/AgentFarm/issues/1062)).

@@ -8,7 +8,6 @@ This module tests the core configuration dataclasses including:
 """
 
 import unittest
-from types import SimpleNamespace
 from farm.config import RedisMemoryConfig, SimulationConfig, VisualizationConfig
 from farm.config.config import DeviceConfig, PerformanceConfig
 from farm.core.agent.config.component_configs import AgentComponentConfig
@@ -227,39 +226,26 @@ class TestAgentComponentConfig(unittest.TestCase):
     """Tests for simulation->agent component config projection."""
 
     def test_from_simulation_config_projects_learning_to_decision(self):
-        simulation_config = type(
-            "ConfigStub",
-            (),
-            {
-                "agent_behavior": type(
-                    "AgentBehavior",
-                    (),
-                    {
-                        "base_consumption_rate": 0.2,
-                        "starvation_threshold": 8,
-                        "offspring_cost": 4.0,
-                        "min_reproduction_resources": 12.0,
-                        "reproduction_chance": 0.75,
-                        "offspring_initial_resources": 6.0,
-                        "starting_health": 90.0,
-                        "base_attack_strength": 3.0,
-                        "base_defense_strength": 2.0,
-                    },
-                )(),
-                "learning": SimpleNamespace(
-                    learning_rate=0.02,
-                    gamma=0.9,
-                    epsilon_start=0.8,
-                    epsilon_min=0.05,
-                    epsilon_decay=0.98,
-                    memory_size=1234,
-                    batch_size=16,
-                    training_frequency=3,
-                    dqn_hidden_size=32,
-                    tau=0.02,
-                ),
-            },
-        )()
+        simulation_config = SimulationConfig()
+        simulation_config.agent_behavior.base_consumption_rate = 0.2
+        simulation_config.agent_behavior.starvation_threshold = 8
+        simulation_config.agent_behavior.offspring_cost = 4.0
+        simulation_config.agent_behavior.min_reproduction_resources = 12.0
+        simulation_config.agent_behavior.reproduction_chance = 0.75
+        simulation_config.agent_behavior.offspring_initial_resources = 6.0
+        simulation_config.agent_behavior.starting_health = 90.0
+        simulation_config.agent_behavior.base_attack_strength = 3.0
+        simulation_config.agent_behavior.base_defense_strength = 2.0
+        simulation_config.learning.learning_rate = 0.02
+        simulation_config.learning.gamma = 0.9
+        simulation_config.learning.epsilon_start = 0.8
+        simulation_config.learning.epsilon_min = 0.05
+        simulation_config.learning.epsilon_decay = 0.98
+        simulation_config.learning.memory_size = 1234
+        simulation_config.learning.batch_size = 16
+        simulation_config.learning.training_frequency = 3
+        simulation_config.learning.dqn_hidden_size = 32
+        simulation_config.learning.tau = 0.02
 
         component_config = AgentComponentConfig.from_simulation_config(simulation_config)
         self.assertEqual(component_config.decision.learning_rate, 0.02)
@@ -276,7 +262,8 @@ class TestAgentComponentConfig(unittest.TestCase):
         self.assertEqual(component_config.reproduction.reproduction_chance, 0.75)
 
     def test_from_simulation_config_derives_perception_radius_from_observation(self):
-        simulation_config = SimpleNamespace(observation=ObservationConfig(R=9))
+        simulation_config = SimulationConfig()
+        simulation_config.observation = ObservationConfig(R=9)
 
         component_config = AgentComponentConfig.from_simulation_config(simulation_config)
 
@@ -284,10 +271,9 @@ class TestAgentComponentConfig(unittest.TestCase):
 
     def test_from_simulation_config_uses_default_observation_radius_when_unset(self):
         """Without an observation section the environment falls back to ObservationConfig()."""
-        for simulation_config in (SimulationConfig(), SimpleNamespace()):
-            component_config = AgentComponentConfig.from_simulation_config(simulation_config)
+        component_config = AgentComponentConfig.from_simulation_config(SimulationConfig())
 
-            self.assertEqual(component_config.perception.perception_radius, ObservationConfig().R)
+        self.assertEqual(component_config.perception.perception_radius, ObservationConfig().R)
 
 
 class TestPerformanceConfig(unittest.TestCase):
