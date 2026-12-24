@@ -65,10 +65,10 @@ class TestObservationResourceQueryRadius:
     def test_covers_square_corners_and_bilinear_halo(self):
         radius = 6
         assert observation_resource_query_radius(radius, use_bilinear=False) == pytest.approx(
-            (radius**2 + radius**2) ** 0.5
+            ((radius + 1) ** 2 + (radius + 1) ** 2) ** 0.5
         )
         assert observation_resource_query_radius(radius, use_bilinear=True) == pytest.approx(
-            (radius**2 + radius**2) ** 0.5 + 1.0
+            ((radius + 2) ** 2 + (radius + 2) ** 2) ** 0.5
         )
         # Old R+1 query missed the square corners at Chebyshev distance R.
         assert observation_resource_query_radius(radius, use_bilinear=False) > radius + 1

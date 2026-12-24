@@ -14,14 +14,17 @@ import torch
 def observation_resource_query_radius(observation_radius: int, use_bilinear: bool) -> float:
     """Return a Euclidean radius that covers the square observation window.
 
-    The RESOURCES crop is Chebyshev radius ``observation_radius``. A radial
-    query of that radius, or of ``observation_radius + 1``, misses the square
-    corners. ``hypot(R, R)`` reaches those corners. Bilinear deposits also need
-    a one-cell halo so a sample just outside the window can still contribute to
-    an edge cell.
+    The RESOURCES crop is Chebyshev radius ``observation_radius`` around the
+    agent's discretized cell, while the spatial query is centered on the
+    continuous agent position. A resource can sit anywhere inside a window
+    cell, and the agent can sit anywhere inside its own cell, so the farthest
+    in-window sample is almost ``R+1`` cells away on each axis. Bilinear
+    deposits can also take mass from one cell beyond the window edge.
     """
-    halo = 1.0 if use_bilinear else 0.0
-    return math.hypot(observation_radius, observation_radius) + halo
+    extent = observation_radius + 1
+    if use_bilinear:
+        extent += 1
+    return math.hypot(extent, extent)
 
 
 def bilinear_distribute_value(

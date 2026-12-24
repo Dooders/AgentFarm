@@ -344,8 +344,9 @@ class PerceptionComponent(AgentComponent):
                         copy=False,
                     )
             else:
-                # Cover the square Chebyshev window, including corners the old
-                # R+1 Euclidean query missed. Bilinear deposits also need a halo.
+                # Cover the square Chebyshev window from the continuous agent
+                # pose, including resources inside corner cells. Bilinear
+                # deposits also need a halo past the window edge.
                 query_radius = observation_resource_query_radius(R, use_bilinear)
                 nearby = self._get_cached_spatial_query(query_radius, ["resources"])
                 nearby_resources = nearby.get("resources", [])

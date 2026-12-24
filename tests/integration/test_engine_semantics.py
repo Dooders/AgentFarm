@@ -274,6 +274,145 @@ def test_default_and_memmap_resources_windows_match_on_square_corners():
     assert torch.allclose(memmap_layer, expected)
 
 
+@pytest.mark.parametrize("use_bilinear", [True, False])
+def test_continuous_resource_inside_corner_cell_reaches_resources(use_bilinear):
+    """A resource inside a square-window corner cell is visible from a continuous pose."""
+    observation_radius = 6
+    agent_position = (20.0, 20.0)
+    resource_position = (20.0 + observation_radius + 0.5, 20.0 + observation_radius + 0.5)
+    config = SimulationConfig()
+    config.observation = ObservationConfig(R=observation_radius)
+    config.environment.use_bilinear_interpolation = use_bilinear
+    environment = Environment(
+        width=40,
+        height=40,
+        resource_distribution={"amount": 0},
+        config=config,
+        db_path=None,
+        max_resource=10.0,
+    )
+    try:
+        environment.resources = [
+            Resource(
+                resource_id=0,
+                position=resource_position,
+                amount=5.0,
+                regeneration_rate=0.0,
+            )
+        ]
+        services = AgentServices(spatial_service=environment.spatial_service)
+        agent = AgentFactory(services).create_default_agent(
+            "probe",
+            agent_position,
+            config=AgentComponentConfig.from_simulation_config(config),
+            environment=environment,
+        )
+        environment.add_agent(agent)
+        environment.spatial_index.set_references(list(environment._agent_objects.values()), environment.resources)
+        environment.spatial_index.update()
+
+        resources_layer = agent._create_observation()[Channel.RESOURCES]
+        size = 2 * observation_radius + 1
+        if use_bilinear:
+            # Half-cell offset splits mass; the out-of-window share is dropped.
+            assert resources_layer[size - 1, size - 1] == pytest.approx(0.125)
+        else:
+            assert resources_layer[size - 1, size - 1] == pytest.approx(0.5)
+        env_resources = torch.as_tensor(environment.observe("probe")[Channel.RESOURCES])
+        assert torch.allclose(env_resources, resources_layer)
+    finally:
+        environment.cleanup()
+
+
+def test_bilinear_halo_reaches_corner_when_agent_is_offset_in_its_cell():
+    """A sample just outside the opposite corner still contributes after an in-cell offset."""
+    observation_radius = 6
+    agent_position = (20.9, 20.9)
+    # Window origin is (14, 14). Local (-0.1, -0.1) still deposits onto cell (0, 0).
+    resource_position = (13.9, 13.9)
+    config = SimulationConfig()
+    config.observation = ObservationConfig(R=observation_radius)
+    config.environment.use_bilinear_interpolation = True
+    environment = Environment(
+        width=40,
+        height=40,
+        resource_distribution={"amount": 0},
+        config=config,
+        db_path=None,
+        max_resource=10.0,
+    )
+    try:
+        environment.resources = [
+            Resource(
+                resource_id=0,
+                position=resource_position,
+                amount=5.0,
+                regeneration_rate=0.0,
+            )
+        ]
+        services = AgentServices(spatial_service=environment.spatial_service)
+        agent = AgentFactory(services).create_default_agent(
+            "probe",
+            agent_position,
+            config=AgentComponentConfig.from_simulation_config(config),
+            environment=environment,
+        )
+        environment.add_agent(agent)
+        environment.spatial_index.set_references(list(environment._agent_objects.values()), environment.resources)
+        environment.spatial_index.update()
+
+        resources_layer = agent._create_observation()[Channel.RESOURCES]
+        assert resources_layer[0, 0] == pytest.approx(0.405)
+        env_resources = torch.as_tensor(environment.observe("probe")[Channel.RESOURCES])
+        assert torch.allclose(env_resources, resources_layer)
+    finally:
+        environment.cleanup()
+
+
+def test_nearest_corner_cell_reaches_resources_when_agent_is_offset_in_its_cell():
+    """Nearest deposits keep a corner-cell resource even when the agent is offset."""
+    observation_radius = 6
+    agent_position = (20.9, 20.9)
+    resource_position = (14.0, 14.0)
+    config = SimulationConfig()
+    config.observation = ObservationConfig(R=observation_radius)
+    config.environment.use_bilinear_interpolation = False
+    environment = Environment(
+        width=40,
+        height=40,
+        resource_distribution={"amount": 0},
+        config=config,
+        db_path=None,
+        max_resource=10.0,
+    )
+    try:
+        environment.resources = [
+            Resource(
+                resource_id=0,
+                position=resource_position,
+                amount=5.0,
+                regeneration_rate=0.0,
+            )
+        ]
+        services = AgentServices(spatial_service=environment.spatial_service)
+        agent = AgentFactory(services).create_default_agent(
+            "probe",
+            agent_position,
+            config=AgentComponentConfig.from_simulation_config(config),
+            environment=environment,
+        )
+        environment.add_agent(agent)
+        environment.spatial_index.set_references(list(environment._agent_objects.values()), environment.resources)
+        environment.spatial_index.update()
+
+        resources_layer = agent._create_observation()[Channel.RESOURCES]
+        assert resources_layer[0, 0] == pytest.approx(0.5)
+        env_resources = torch.as_tensor(environment.observe("probe")[Channel.RESOURCES])
+        assert torch.allclose(env_resources, resources_layer)
+    finally:
+        environment.cleanup()
+
+
 @pytest.mark.parametrize("storage_mode_name", ["hybrid", "dense"])
 def test_known_empty_survives_default_hybrid_rebuild(storage_mode_name):
     """KNOWN_EMPTY written on one perceive_world tick is still present after the next rebuild."""
