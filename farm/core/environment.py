@@ -523,34 +523,33 @@ class Environment(AECEnv):
         - Validation of required actions
         - Graceful handling of missing actions
         """
-        # Default mapping from ActionType enum to action registry names
-        default_action_mapping = {
-            ActionType.DEFEND: "defend",
-            ActionType.ATTACK: "attack",
-            ActionType.GATHER: "gather",
-            ActionType.SHARE: "share",
-            ActionType.MOVE: "move",
-            ActionType.REPRODUCE: "reproduce",
-            ActionType.PASS: "pass",
-            ActionType.COMMUNICATE: "communicate",
+        # Discrete indices follow registry / live-policy order, not ActionType.
+        name_to_action_type = {
+            "defend": ActionType.DEFEND,
+            "attack": ActionType.ATTACK,
+            "gather": ActionType.GATHER,
+            "share": ActionType.SHARE,
+            "move": ActionType.MOVE,
+            "reproduce": ActionType.REPRODUCE,
+            "pass": ActionType.PASS,
+            "communicate": ActionType.COMMUNICATE,
         }
+        registry_names = [action.name for action in action_registry.get_all(normalized=False)]
 
-        # Get enabled actions from config, or use all available if not specified
+        enabled_names: Optional[List[str]] = None
         if self.config and hasattr(self.config, "enabled_actions"):
             enabled_actions = getattr(self.config, "enabled_actions")
             if isinstance(enabled_actions, list):
-                # Convert list of action names to mapping
-                self._action_mapping = {}
-                for action_name in enabled_actions:
-                    # Find the corresponding Action enum value
-                    for action_enum, registry_name in default_action_mapping.items():
-                        if registry_name == action_name:
-                            self._action_mapping[action_enum] = action_name
-                            break
-            else:
-                self._action_mapping = default_action_mapping
-        else:
-            self._action_mapping = default_action_mapping
+                enabled_names = enabled_actions
+
+        ordered_names = registry_names if enabled_names is None else [
+            name for name in registry_names if name in enabled_names
+        ]
+        self._action_mapping = {}
+        for action_name in ordered_names:
+            action_enum = name_to_action_type.get(action_name)
+            if action_enum is not None:
+                self._action_mapping[action_enum] = action_name
 
         # Validate that all mapped actions exist in the registry
         missing_actions = []
@@ -2261,7 +2260,7 @@ class Environment(AECEnv):
             The ID of the agent performing the action.
         action : int
             The action index within the enabled action space (0 to len(enabled_actions)-1).
-            This gets remapped to the corresponding ActionType for execution.
+            Indices follow ``action_registry`` order, matching the live policy.
 
         Notes
         -----

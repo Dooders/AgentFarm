@@ -12,6 +12,8 @@ from farm.core.action import (
     get_action_count,
     get_action_names,
     get_action_space,
+    registry_action_index,
+    registry_action_names,
     validate_action_result,
     weighted_random_choice,
 )
@@ -31,6 +33,24 @@ def test_action_space_helpers_complete_and_consistent():
     # Spot check a couple indices
     assert action_name_to_index("move") == ActionType.MOVE.value
     assert action_name_to_index("unknown") == ActionType.DEFEND.value
+
+
+def test_registry_action_index_follows_live_policy_order():
+    names = registry_action_names()
+    assert names == [
+        "attack",
+        "move",
+        "gather",
+        "reproduce",
+        "share",
+        "defend",
+        "pass",
+        "communicate",
+    ]
+    assert registry_action_index("move") == names.index("move")
+    assert registry_action_index("move") != ActionType.MOVE.value
+    with pytest.raises(ValueError, match="Unknown action name"):
+        registry_action_index("unknown")
 
 
 def test_distance_and_closest_entity():

@@ -4,7 +4,7 @@ from typing import TYPE_CHECKING, List, Tuple
 
 import numpy as np
 
-from farm.core.action import action_name_to_index
+from farm.core.action import registry_action_index
 from farm.core.decision.feature_engineering import FeatureEngineer
 
 if TYPE_CHECKING:
@@ -38,8 +38,10 @@ class ExperienceCollector:
             # Agent selects an action based on the current state
             selected_action = agent.decide_action()
 
-            # Map action name to environment action index using centralized mapping
-            action_index = action_name_to_index(selected_action.name)
+            # Map action name to the live policy / registry index used by Environment.step
+            raw_actions = getattr(agent, "actions", None)
+            actions = raw_actions if isinstance(raw_actions, (list, tuple)) else None
+            action_index = registry_action_index(selected_action.name, actions)
 
             # Apply the action to the environment and get reward
             next_state, reward, terminated, truncated, info = environment.step(
