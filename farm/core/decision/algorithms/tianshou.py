@@ -458,7 +458,7 @@ class TianshouWrapper(RLAlgorithm):
         elif self.algorithm_name == "DQN":
             dqn_defaults = {
                 "lr": 1e-3,
-                "gamma": 0.99,
+                "gamma": 0.95,
                 # The custom replay integration in this wrapper trains on one-step transitions.
                 "n_step": 1,
                 "target_update_freq": 500,
@@ -772,7 +772,7 @@ class TianshouWrapper(RLAlgorithm):
                 # Pull the configured hidden width (the legacy hard-coded
                 # 512/256/128 stack is now derived from this base width so the
                 # ``dqn_hidden_size`` knob is honored end-to-end).
-                base_hidden = max(8, int(self.algorithm_config.get("dqn_hidden_size", 64)))
+                base_hidden = max(8, int(self.algorithm_config.get("dqn_hidden_size", 24)))
 
                 # Create Q-network that handles 1D, 2D, and 3D observations
                 class AdaptiveQNet(nn.Module):
@@ -1434,7 +1434,7 @@ class TianshouWrapper(RLAlgorithm):
                         next_q_values = next_q_values[0]
                     next_max_q = next_q_values.max(dim=1)[0]
 
-                    gamma = float(self.algorithm_config.get("gamma", 0.99))
+                    gamma = float(self.algorithm_config.get("gamma", 0.95))
                     td_errors = rewards_tensor + (1.0 - dones_tensor) * gamma * next_max_q - selected_q
                     return np.abs(td_errors.cpu().numpy())
             except Exception as exc:
@@ -1531,7 +1531,7 @@ class TianshouWrapper(RLAlgorithm):
                         if isinstance(next_q_values, tuple):
                             next_q_values = next_q_values[0]
                         next_max_q = next_q_values.max(dim=1)[0]
-                        gamma = float(self.algorithm_config.get("gamma", 0.99))
+                        gamma = float(self.algorithm_config.get("gamma", 0.95))
                         tianshou_batch.returns = rewards + (1.0 - dones) * gamma * next_max_q
 
                 # Train the policy
@@ -1836,6 +1836,7 @@ class DQNWrapper(TianshouWrapper):
             algorithm_config: DQN-specific configuration
             **kwargs: Additional arguments
         """
+        kwargs.setdefault("buffer_size", 2000)
         super().__init__(
             num_actions=num_actions,
             algorithm_name="DQN",

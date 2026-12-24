@@ -106,15 +106,15 @@ Extends `DEFAULT_HYPERPARAMETER_GENES`.
 | Gene | Range | Default | Scale | Notes |
 |---|---|---|---|---|
 | `learning_rate` *(existing)* | 1e-6 – 1.0 | 0.001 | log | already there |
-| `gamma` *(existing)* | 0.0 – 1.0 | 0.99 | linear | already there |
+| `gamma` *(existing)* | 0.0 – 1.0 | 0.95 | linear | already there |
 | `epsilon_decay` *(existing)* | ~0 – 1.0 | 0.995 | linear | already there |
-| `memory_size` *(existing)* | 1 – R-scaled cap (20,000 at default `R=6`) | 10000 | log | already projected to int; upper bound from observation footprint and per-agent budget |
+| `memory_size` *(existing)* | 1 – R-scaled cap (20,000 at default `R=6`) | 2000 | log | already projected to int; upper bound from observation footprint and per-agent budget |
 | `epsilon_start` | 0.0 – 1.0 | 1.0 | linear | exploration aggressiveness |
 | `epsilon_min` | 0.0 – 0.5 | 0.01 | log | floor for exploration |
 | `tau` | 1e-4 – 0.5 | 0.005 | log | soft-update speed; major behaviour driver |
 | `batch_size` | 8 – 1024 | 32 | log | int-projected; affects gradient noise |
 | `target_update_freq` | 1 – 5000 | 100 | log | int-projected; complementary to `tau` |
-| `dqn_hidden_size` | 8 – 512 | 64 | log | int-projected; capacity vs. overfit |
+| `dqn_hidden_size` | 8 – 512 | 24 | log | int-projected; capacity vs. overfit |
 | `rl_train_freq` | 1 – 64 | 4 | log | how often to update |
 | `per_alpha` | 0.0 – 1.0 | 0.6 | linear | only meaningful when `replay_strategy="prioritized"` |
 | `per_beta_start` | 0.0 – 1.0 | 0.4 | linear | IS-correction warmup |

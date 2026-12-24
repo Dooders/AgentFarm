@@ -35,12 +35,12 @@ class BaseDQNConfig(BaseModel):
         default=100, description="Frequency of hard target network updates"
     )
     memory_size: int = Field(
-        default=10000, description="Maximum size of experience replay buffer"
+        default=2000, description="Maximum size of experience replay buffer"
     )
     learning_rate: float = Field(
         default=0.001, description="Learning rate for the Adam optimizer"
     )
-    gamma: float = Field(default=0.99, description="Discount factor for future rewards")
+    gamma: float = Field(default=0.95, description="Discount factor for future rewards")
     epsilon_start: float = Field(
         default=1.0, description="Initial exploration rate for epsilon-greedy strategy"
     )
@@ -49,7 +49,7 @@ class BaseDQNConfig(BaseModel):
         default=0.995, description="Decay rate for exploration (multiplied each step)"
     )
     dqn_hidden_size: int = Field(
-        default=64, description="Number of neurons in hidden layers"
+        default=24, description="Number of neurons in hidden layers"
     )
     batch_size: int = Field(
         default=32, description="Number of experiences to sample for training"
@@ -151,7 +151,7 @@ class DecisionConfig(BaseDQNConfig):
         default=8, description="State dimension for RL algorithms"
     )
     rl_buffer_size: int = Field(
-        default=10000, description="Experience replay buffer size for RL algorithms"
+        default=2000, description="Experience replay buffer size for RL algorithms"
     )
     rl_batch_size: int = Field(
         default=32, description="Batch size for RL algorithm training"

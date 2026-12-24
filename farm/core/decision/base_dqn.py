@@ -17,7 +17,7 @@ Example:
     ```python
     config = BaseDQNConfig(
         learning_rate=0.001,
-        gamma=0.99,
+        gamma=0.95,
         epsilon_start=1.0,
         epsilon_min=0.01,
         epsilon_decay=0.995

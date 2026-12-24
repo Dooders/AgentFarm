@@ -8,9 +8,17 @@ This module tests the core configuration dataclasses including:
 """
 
 import unittest
+from pathlib import Path
+
 from farm.config import RedisMemoryConfig, SimulationConfig, VisualizationConfig
-from farm.config.config import DeviceConfig, PerformanceConfig
-from farm.core.agent.config.component_configs import AgentComponentConfig
+from farm.config.config import DeviceConfig, LearningConfig, PerformanceConfig
+from farm.core.agent.config.component_configs import (
+    AgentComponentConfig,
+    dqn_config_conflicts,
+    warn_if_dqn_defaults_disagree,
+)
+from farm.core.decision.config import DecisionConfig
+from farm.core.hyperparameter_chromosome import default_hyperparameter_chromosome
 from farm.core.observations import ObservationConfig
 
 
@@ -260,6 +268,44 @@ class TestAgentComponentConfig(unittest.TestCase):
         self.assertEqual(component_config.decision.tau, 0.02)
         self.assertEqual(component_config.reproduction.min_reproduction_resources, 12.0)
         self.assertEqual(component_config.reproduction.reproduction_chance, 0.75)
+
+    def test_documented_dqn_defaults_agree_across_config_paths(self):
+        """DecisionConfig, LearningConfig, and the YAML projection share one default set."""
+        learning = LearningConfig()
+        decision = DecisionConfig()
+        projected = AgentComponentConfig.from_simulation_config(SimulationConfig()).decision
+        factory_default = AgentComponentConfig.default().decision
+        chromosome = default_hyperparameter_chromosome()
+
+        self.assertEqual(learning.gamma, 0.95)
+        self.assertEqual(learning.memory_size, 2000)
+        self.assertEqual(learning.dqn_hidden_size, 24)
+        self.assertEqual(decision.gamma, 0.95)
+        self.assertEqual(decision.memory_size, 2000)
+        self.assertEqual(decision.rl_buffer_size, 2000)
+        self.assertEqual(decision.dqn_hidden_size, 24)
+        self.assertEqual(projected.gamma, 0.95)
+        self.assertEqual(projected.memory_size, 2000)
+        self.assertEqual(projected.rl_buffer_size, 2000)
+        self.assertEqual(projected.dqn_hidden_size, 24)
+        self.assertEqual(factory_default.gamma, 0.95)
+        self.assertEqual(factory_default.memory_size, 2000)
+        self.assertEqual(factory_default.rl_buffer_size, 2000)
+        self.assertEqual(factory_default.dqn_hidden_size, 24)
+        self.assertEqual(chromosome.get_value("gamma"), 0.95)
+        self.assertEqual(chromosome.get_value("memory_size"), 2000.0)
+        self.assertEqual(chromosome.get_value("dqn_hidden_size"), 24.0)
+        self.assertEqual(warn_if_dqn_defaults_disagree(), [])
+        self.assertEqual(dqn_config_conflicts(learning, decision), [])
+
+        conflicting = DecisionConfig(gamma=0.99, memory_size=10000, dqn_hidden_size=64, rl_buffer_size=10000)
+        self.assertTrue(dqn_config_conflicts(learning, conflicting))
+
+        guide = Path(__file__).resolve().parents[2] / "docs/reference/config/configuration_guide.md"
+        guide_text = guide.read_text(encoding="utf-8")
+        self.assertIn("gamma: 0.95", guide_text)
+        self.assertIn("memory_size: 2000", guide_text)
+        self.assertIn("dqn_hidden_size: 24", guide_text)
 
     def test_from_simulation_config_derives_perception_radius_from_observation(self):
         simulation_config = SimulationConfig()
