@@ -287,10 +287,21 @@ def test_live_action_keeps_pre_action_observation(learning_world):
     assert agent.alive
     assert len(transitions) == 1
     transition = transitions[0]
-    post = agent._create_observation()
+    post = agent._clone_observation(agent._create_observation())
     assert not torch_equal(observed["pre"], post)
     assert torch_equal(transition["state"], observed["pre"])
     assert torch_equal(transition["next_state"], post)
+
+    cache = agent.get_component("perception").agent_observation.dense_cache
+    cache_view = cache.detach().cpu().numpy()
+    stored_state = np.asarray(transition["state"])
+    stored_next = np.asarray(transition["next_state"])
+    assert not np.shares_memory(stored_state, cache_view)
+    assert not np.shares_memory(stored_next, cache_view)
+    cache.add_(1.0)
+    assert torch_equal(transition["state"], observed["pre"])
+    assert torch_equal(transition["next_state"], post)
+    cache.add_(-1.0)
 
 
 def test_terminal_training_respects_disable_switch(learning_world):
