@@ -201,15 +201,20 @@ move_resource_retreat_penalty: -0.2 # Penalty for moving away from resources
 
 ### Curriculum Learning
 
+The default is an empty list, so every action stays enabled. Add phases to
+restrict the action set during early steps. `-1` means the remaining steps.
+
 ```yaml
-# Phase-based learning curriculum
-curriculum_phases:
-  - steps: 100
-    enabled_actions: ["move", "gather"]
-  - steps: 200
-    enabled_actions: ["move", "gather", "share", "attack"]
-  - steps: -1  # -1 means remaining steps
-    enabled_actions: ["move", "gather", "share", "attack", "reproduce"]
+curriculum_phases: []
+
+# Example curriculum:
+# curriculum_phases:
+#   - steps: 100
+#     enabled_actions: ["move", "gather"]
+#   - steps: 200
+#     enabled_actions: ["move", "gather", "share", "attack"]
+#   - steps: -1
+#     enabled_actions: ["move", "gather", "share", "attack", "reproduce"]
 ```
 
 ### Database Configuration

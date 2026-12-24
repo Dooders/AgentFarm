@@ -180,34 +180,7 @@
   "enable_validation": true,
   "validation_include_integrity": true,
   "validation_include_statistical": true,
-  "curriculum_phases": [
-    {
-      "steps": 100,
-      "enabled_actions": [
-        "move",
-        "gather"
-      ]
-    },
-    {
-      "steps": 200,
-      "enabled_actions": [
-        "move",
-        "gather",
-        "share",
-        "attack"
-      ]
-    },
-    {
-      "steps": -1,
-      "enabled_actions": [
-        "move",
-        "gather",
-        "share",
-        "attack",
-        "reproduce"
-      ]
-    }
-  ],
+  "curriculum_phases": [],
   "device_preference": "auto",
   "device_fallback": true,
   "device_memory_fraction": null,

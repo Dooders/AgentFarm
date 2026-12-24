@@ -232,14 +232,8 @@ enable_validation: true
 validation_include_integrity: true
 validation_include_statistical: true
 
-# Curriculum learning phases
-curriculum_phases:
-  - steps: 100
-    enabled_actions: ["move", "gather"]
-  - steps: 200
-    enabled_actions: ["move", "gather", "share", "attack"]
-  - steps: -1
-    enabled_actions: ["move", "gather", "share", "attack", "reproduce"]
+# Curriculum learning phases. Empty keeps every action enabled.
+curriculum_phases: []
 
 # Device configuration for neural network computations
 device_preference: "auto"
