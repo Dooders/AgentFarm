@@ -1,13 +1,8 @@
 """Engine-level regression tests for movement, perception, and remaining review findings.
 
 The passing tests cover findings that are already fixed on ``dev``: movement,
-the RESOURCES channel, terminal transitions, and YAML action parameters
-(#1058). The remaining ``xfail(strict=True)`` test encodes double action
-logging (#1060): each agent-step writes two ``agent_actions`` rows.
-
-``pytest.ini`` sets ``xfail_strict = true``: when a fix lands the corresponding
-test starts passing, the strict xfail fails the suite, and the marker must be
-removed in the same PR. Do not loosen the assertions to make a marker unnecessary.
+the RESOURCES channel, terminal transitions, YAML action parameters
+(#1058), and one ``agent_actions`` row per agent-step (#1060).
 """
 
 from __future__ import annotations
@@ -30,8 +25,6 @@ from farm.core.resources import Resource
 from farm.core.services.implementations import EnvironmentValidationService
 from farm.core.simulation import run_simulation
 from farm.database.models import ActionModel
-
-REVIEW = "docs/research/reviews/2026-11-engine-review/README.md"
 
 
 @pytest.fixture
@@ -303,10 +296,6 @@ def test_gathering_range_from_config_is_respected():
     )
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason=f"M0-E1: DecisionModule.update logs the action a second time ({REVIEW} s2.6, s3.5)",
-)
 def test_one_action_row_per_agent_step():
     cfg = _small_config()
     steps = 40

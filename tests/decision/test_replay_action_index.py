@@ -77,9 +77,9 @@ def test_move_is_stored_and_logged_under_the_registry_index():
         finally:
             session.close()
 
-        learning_rows = [row for row in rows if row.module_type]
-        assert learning_rows, "expected a learning agent_actions row"
-        assert learning_rows[-1].action_type == "move"
+        assert len(rows) == 1, f"expected one agent_actions row, got {len(rows)}"
+        assert rows[0].module_type, "expected learning metadata on the executed-action row"
+        assert rows[0].action_type == "move"
     finally:
         environment.cleanup()
 

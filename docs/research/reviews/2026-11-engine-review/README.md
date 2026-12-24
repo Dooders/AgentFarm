@@ -2,17 +2,16 @@
 
 > **Status on current `dev`:** this review describes commit `952c6b14`.
 > Movement (#1056), the RESOURCES channel (#1057), YAML action settings
-> (#1058), terminal transitions (#1059), combat and share metrics (#1061),
-> and the `memory_size` bound (#1068) have since been fixed. Double
-> action logging (#1060) remains open and is tracked as a strict
-> expected-failure test in `tests/integration/test_engine_semantics.py`.
-> The passing tests in that file cover the findings that are already fixed.
+> (#1058), terminal transitions (#1059), double action logging (#1060),
+> combat and share metrics (#1061), and the `memory_size` bound (#1068)
+> have since been fixed. The passing tests in
+> `tests/integration/test_engine_semantics.py` cover those findings.
 > Merges that change whether two runs are comparable are listed in
 > [Engine changes](../../engine-changes.md).
 
 Repository: `AgentFarm`, branch `dev`, commit `952c6b14`
 Review environment: 4 x Intel Xeon vCPU, 15 GB RAM, no GPU, Linux 6.12, Python 3.12.3, torch 2.15.0 (CPU), tianshou (as pinned in `requirements-lock.txt`)
-All measurements in this document were produced during this review on the above machine. Raw numbers are in [`scaling_results.jsonl`](scaling_results.jsonl) and [`spatial_benchmark_verified_rerun.md`](spatial_benchmark_verified_rerun.md) next to this file. The scaling harness is committed as `scripts/engine_review/engine_baseline.py`; the remaining open findings are encoded as strict-xfail tests in `tests/integration/test_engine_semantics.py` so that fixing a finding forces the corresponding marker to be removed. The findings are tracked as GitHub issues generated from [`issues.yaml`](issues.yaml) by `scripts/engine_review/bootstrap_github_project.py`; the committed throughput baseline is `baseline_952c6b14.json`.
+All measurements in this document were produced during this review on the above machine. Raw numbers are in [`scaling_results.jsonl`](scaling_results.jsonl) and [`spatial_benchmark_verified_rerun.md`](spatial_benchmark_verified_rerun.md) next to this file. The scaling harness is committed as `scripts/engine_review/engine_baseline.py`; the engine-review findings that this file tracked are now covered by passing tests in `tests/integration/test_engine_semantics.py`. The findings are tracked as GitHub issues generated from [`issues.yaml`](issues.yaml) by `scripts/engine_review/bootstrap_github_project.py`; the committed throughput baseline is `baseline_952c6b14.json`.
 
 ---
 
