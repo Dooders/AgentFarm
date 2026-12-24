@@ -5,6 +5,7 @@ from unittest.mock import Mock
 
 import pytest
 
+from farm.config import SimulationConfig
 from farm.core.action import move_action, validate_action_result
 from farm.core.agent import AgentComponentConfig, AgentFactory, AgentServices
 from farm.core.agent.config.component_configs import MovementConfig
@@ -100,8 +101,13 @@ def test_move_without_component_fails_explicitly(agent):
     assert agent.position == (10.0, 10.0)
 
 
-@pytest.mark.parametrize("behavior", [None, SimpleNamespace()])
-def test_simulation_config_preserves_movement_default_without_setting(behavior):
-    config = AgentComponentConfig.from_simulation_config(SimpleNamespace(agent_behavior=behavior))
+def test_simulation_config_preserves_movement_default_without_setting():
+    simulation_config = SimulationConfig()
+    simulation_config.agent_behavior = SimpleNamespace(
+        gathering_range=simulation_config.agent_behavior.gathering_range,
+        max_gather_amount=simulation_config.agent_behavior.max_gather_amount,
+    )
+
+    config = AgentComponentConfig.from_simulation_config(simulation_config)
 
     assert config.movement.max_movement == MovementConfig().max_movement

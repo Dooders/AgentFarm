@@ -6,8 +6,9 @@ parameters, and thresholds. These are frozen dataclasses to ensure immutability
 and make configurations safe to share across agents.
 """
 
+from copy import deepcopy
 from dataclasses import dataclass, field
-from typing import Optional
+from typing import Any
 
 from farm.core.decision.config import DecisionConfig
 from farm.core.observations import resolve_observation_config
@@ -150,6 +151,82 @@ class ReproductionPressureConfig:
 
 
 @dataclass(frozen=True)
+class ActionConfig:
+    """Parameters for gather, attack, share, and defend actions.
+
+    Defaults match the published YAML / runtime share-and-defend values so
+    ``AgentComponentConfig.default()`` and ``from_simulation_config`` agree.
+    Invalid values raise at construction time rather than at action execution.
+    """
+
+    gathering_range: float = 30.0
+    """Maximum distance for gathering resources."""
+
+    max_gather_amount: float = 3.0
+    """Maximum resources gathered in a single gather action."""
+
+    attack_range: float = 20.0
+    """Maximum distance for attack targeting."""
+
+    share_range: float = 30.0
+    """Maximum distance for sharing resources with another agent."""
+
+    share_amount: float = 2.0
+    """Fixed amount transferred by a successful share action."""
+
+    min_keep_resources: float = 5.0
+    """Resources the sharing agent must retain."""
+
+    defense_duration: int = 3
+    """Turns a defend action keeps the agent in a defensive stance."""
+
+    defense_healing: float = 1.0
+    """Health restored when defend succeeds."""
+
+    defense_cost: float = 0.0
+    """Resource cost to activate defend."""
+
+    def __post_init__(self) -> None:
+        """Reject missing or non-physical action parameters at config construction."""
+        _require_positive("gathering_range", self.gathering_range)
+        _require_positive("max_gather_amount", self.max_gather_amount)
+        _require_positive("attack_range", self.attack_range)
+        _require_positive("share_range", self.share_range)
+        _require_positive("share_amount", self.share_amount)
+        _require_non_negative("min_keep_resources", self.min_keep_resources)
+        if type(self.defense_duration) is bool or not isinstance(self.defense_duration, int):
+            raise ValueError(f"defense_duration must be an int >= 1, got {self.defense_duration!r}")
+        if self.defense_duration < 1:
+            raise ValueError(f"defense_duration must be >= 1, got {self.defense_duration}")
+        _require_non_negative("defense_healing", self.defense_healing)
+        _require_non_negative("defense_cost", self.defense_cost)
+
+
+def _require_positive(name: str, value: Any) -> None:
+    if value is None or isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise ValueError(f"{name} must be a number > 0, got {value!r}")
+    if value <= 0:
+        raise ValueError(f"{name} must be > 0, got {value}")
+
+
+def _require_non_negative(name: str, value: Any) -> None:
+    if value is None or isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise ValueError(f"{name} must be a number >= 0, got {value!r}")
+    if value < 0:
+        raise ValueError(f"{name} must be >= 0, got {value}")
+
+
+def _require_action_param(section: Any, section_name: str, field_name: str) -> Any:
+    """Read a required action parameter from a simulation config section."""
+    if section is None or not hasattr(section, field_name):
+        raise ValueError(f"Missing action parameter '{section_name}.{field_name}'")
+    value = getattr(section, field_name)
+    if value is None:
+        raise ValueError(f"Missing action parameter '{section_name}.{field_name}'")
+    return value
+
+
+@dataclass(frozen=True)
 class RewardConfig:
     """Configuration for reward calculation and tracking."""
     
@@ -247,6 +324,9 @@ class AgentComponentConfig:
     
     communication: CommunicationConfig = field(default_factory=CommunicationConfig)
     """Agent-to-agent communication configuration."""
+
+    action: ActionConfig = field(default_factory=ActionConfig)
+    """Gather, attack, share, and defend action parameters."""
 
     device_preference: str = "auto"
     """Compute device preference copied from ``SimulationConfig.device``.
@@ -386,6 +466,28 @@ class AgentComponentConfig:
                 if hasattr(learning, learning_field):
                     decision_kwargs[decision_field] = getattr(learning, learning_field)
 
+        combat = getattr(sim_config, "combat", None)
+        modules = getattr(sim_config, "modules", None)
+        curriculum = getattr(sim_config, "curriculum", None)
+        if curriculum is None or not hasattr(curriculum, "curriculum_phases"):
+            raise ValueError("Missing action parameter 'curriculum.curriculum_phases'")
+        curriculum_phases = curriculum.curriculum_phases
+        if curriculum_phases is None:
+            raise ValueError("Missing action parameter 'curriculum.curriculum_phases'")
+        decision_kwargs["curriculum_phases"] = deepcopy(list(curriculum_phases))
+
+        action = ActionConfig(
+            gathering_range=_require_action_param(agent_behavior, "agent_behavior", "gathering_range"),
+            max_gather_amount=_require_action_param(agent_behavior, "agent_behavior", "max_gather_amount"),
+            attack_range=_require_action_param(combat, "combat", "attack_range"),
+            share_range=_require_action_param(modules, "modules", "share_range"),
+            share_amount=_require_action_param(modules, "modules", "share_amount"),
+            min_keep_resources=_require_action_param(modules, "modules", "min_keep_resources"),
+            defense_duration=_require_action_param(combat, "combat", "defense_duration"),
+            defense_healing=_require_action_param(combat, "combat", "defense_healing"),
+            defense_cost=_require_action_param(combat, "combat", "defense_cost"),
+        )
+
         return cls(
             movement=MovementConfig(
                 max_movement=getattr(agent_behavior, "max_movement", MovementConfig.max_movement),
@@ -413,6 +515,7 @@ class AgentComponentConfig:
                 reproduction_chance=reproduction_chance,
             ),
             decision=DecisionConfig(**decision_kwargs),
+            action=action,
             device_preference=device_preference,
             device_fallback=device_fallback,
             device_memory_fraction=device_memory_fraction,
