@@ -20,6 +20,7 @@ from typing import TYPE_CHECKING, Any, Dict, List, Optional, Tuple, Union
 import numpy as np
 import torch
 
+from farm.core.action import registry_action_index
 from farm.core.decision.config import DecisionConfig
 from farm.core.decision.shape_utils import batch_observation
 from farm.utils.logging import get_logger
@@ -699,10 +700,9 @@ class DecisionModule:
         """
         # Handle Action objects by converting to index first
         if hasattr(action_index, "name"):
-            # This is an Action object, convert to full action space index and return directly
-            from farm.core.action import action_name_to_index
-
-            return action_name_to_index(action_index.name)
+            raw_actions = getattr(self.agent, "actions", None)
+            actions = raw_actions if isinstance(raw_actions, (list, tuple)) else None
+            return registry_action_index(action_index.name, actions)
 
         if enabled_actions is None or len(enabled_actions) == 0:
             # No curriculum restrictions, action_index is already in full space

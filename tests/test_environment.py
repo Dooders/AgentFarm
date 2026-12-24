@@ -7,7 +7,7 @@ from gymnasium import spaces
 
 from farm.config import SimulationConfig
 from farm.config.config import EnvironmentConfig, PopulationConfig, ResourceConfig
-from farm.core.action import ActionType
+from farm.core.action import ActionType, registry_action_names
 from farm.core.agent import (
     AgentComponentConfig,
     AgentCore,
@@ -32,6 +32,13 @@ from farm.core.agent.config.component_configs import (
 )
 from farm.core.environment import Environment
 from farm.core.observations import ObservationConfig
+
+
+def _enabled_action_index(environment: Environment, action_name: str) -> int:
+    for index, action_type in enumerate(environment._enabled_action_types):
+        if environment._action_mapping.get(action_type) == action_name:
+            return index
+    raise AssertionError(f"{action_name!r} is not in the enabled action space")
 
 
 class TestEnvironment(unittest.TestCase):
@@ -378,7 +385,7 @@ class TestEnvironment(unittest.TestCase):
         # Test defend action (skip if agent has mock attributes that cause comparison issues)
         try:
             initial_defending = getattr(agent, "is_defending", False)
-            self.env._process_action(agent_id, ActionType.DEFEND)
+            self.env._process_action(agent_id, _enabled_action_index(self.env, "defend"))
             # Only check is_defending if the action succeeded and attribute exists
             if hasattr(agent, "is_defending"):
                 # The defend action may not change state if agent is already defending
@@ -390,14 +397,14 @@ class TestEnvironment(unittest.TestCase):
             pass
 
         # Test other actions (they should execute without error)
-        for action in [
-            ActionType.ATTACK,
-            ActionType.GATHER,
-            ActionType.SHARE,
-            ActionType.MOVE,
-            ActionType.REPRODUCE,
+        for action_name in [
+            "attack",
+            "gather",
+            "share",
+            "move",
+            "reproduce",
         ]:
-            self.env._process_action(agent_id, action)
+            self.env._process_action(agent_id, _enabled_action_index(self.env, action_name))
 
     def test_reward_calculation(self):
         """Test reward calculation logic"""
@@ -822,7 +829,7 @@ class TestEnvironment(unittest.TestCase):
             self.env._process_action(agent_id, 999)  # Invalid action
 
             # Test action on non-existent agent
-            self.env._process_action("non_existent", ActionType.DEFEND)
+            self.env._process_action("non_existent", _enabled_action_index(self.env, "defend"))
 
         # Test observation for dead agent
         if self.env.agent_objects:
@@ -1052,6 +1059,7 @@ class TestEnvironment(unittest.TestCase):
 
         # Test action space matches the enabled action mapping (not raw enum)
         self.assertEqual(len(self.env._action_mapping), self.env.action_space().n)
+        self.assertEqual(list(self.env._action_mapping.values()), registry_action_names())
 
     def test_configuration_edge_cases(self):
         """Test various configuration edge cases"""

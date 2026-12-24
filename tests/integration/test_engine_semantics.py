@@ -20,7 +20,7 @@ import torch
 from sqlalchemy import func, select
 
 from farm.config import SimulationConfig
-from farm.core.action import ActionType, move_action
+from farm.core.action import move_action, registry_action_index
 from farm.core.agent import AgentComponentConfig, AgentFactory, AgentServices
 from farm.core.channels import Channel
 from farm.core.environment import Environment
@@ -68,7 +68,7 @@ def test_agents_move(moving_environment, monkeypatch):
     assert agent.get_component("movement").validation_service is agent.validation_service
 
     environment.reset()
-    environment.step(int(ActionType.MOVE))
+    environment.step(registry_action_index("move"))
 
     assert agent.position == (old_position[0] + agent.config.movement.max_movement, old_position[1])
     assert agent.get_component("movement").position == agent.position

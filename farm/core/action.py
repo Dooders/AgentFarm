@@ -1492,7 +1492,11 @@ def get_action_space() -> dict[str, int]:
 
 
 def action_name_to_index(action_name: str) -> int:
-    """Convert action name to index using the centralized action space.
+    """Convert action name to the ``ActionType`` enum value.
+
+    This is **not** the live policy index. Default agents choose and execute
+    actions in ``action_registry`` order; use :func:`registry_action_index`
+    for replay, training, and ``Environment.step``.
 
     Args:
         action_name: Name of the action (case-insensitive)
@@ -1502,6 +1506,37 @@ def action_name_to_index(action_name: str) -> int:
     """
     action_space = get_action_space()
     return action_space.get(action_name.lower(), ActionType.DEFEND.value)
+
+
+def registry_action_names() -> list[str]:
+    """Return registered action names in live policy / registry order."""
+    return [action.name for action in action_registry.get_all(normalized=False)]
+
+
+def registry_action_index(action_name: str, actions: Optional[List[Action]] = None) -> int:
+    """Return the live policy index for ``action_name``.
+
+    Default agents sample and execute ``agent.actions``, which follows
+    ``action_registry`` registration order:
+
+    ``attack, move, gather, reproduce, share, defend, pass, communicate``.
+
+    Args:
+        action_name: Name of the action (case-insensitive)
+        actions: Optional action list to index. Defaults to the global registry.
+
+    Returns:
+        int: Index of ``action_name`` in ``actions`` or the registry.
+
+    Raises:
+        ValueError: If ``action_name`` is not in the action list.
+    """
+    pool: List[Action] = actions if actions is not None else action_registry.get_all(normalized=False)
+    needle = action_name.lower()
+    for index, action in enumerate(pool):
+        if action.name.lower() == needle:
+            return index
+    raise ValueError(f"Unknown action name: {action_name!r}")
 
 
 def get_action_names() -> list[str]:

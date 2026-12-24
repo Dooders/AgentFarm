@@ -37,7 +37,7 @@ class TestExperienceCollector:
         # Mock feature extraction to return a fixed vector
         collector.feature_engineer.extract_features = MagicMock(return_value=np.zeros(9))
 
-        with patch("farm.core.decision.training.collector.action_name_to_index", return_value=0):
+        with patch("farm.core.decision.training.collector.registry_action_index", return_value=0):
             data = collector.collect_episode(agent, env, max_steps=3)
 
         assert len(data) == 3
@@ -51,7 +51,7 @@ class TestExperienceCollector:
         agent, env = _make_agent_and_env(terminated=True)
         collector.feature_engineer.extract_features = MagicMock(return_value=np.zeros(9))
 
-        with patch("farm.core.decision.training.collector.action_name_to_index", return_value=1):
+        with patch("farm.core.decision.training.collector.registry_action_index", return_value=1):
             data = collector.collect_episode(agent, env, max_steps=100)
 
         # terminated=True on first step → only 1 experience collected
@@ -62,7 +62,7 @@ class TestExperienceCollector:
         agent, env = _make_agent_and_env(truncated=True)
         collector.feature_engineer.extract_features = MagicMock(return_value=np.zeros(9))
 
-        with patch("farm.core.decision.training.collector.action_name_to_index", return_value=2):
+        with patch("farm.core.decision.training.collector.registry_action_index", return_value=2):
             data = collector.collect_episode(agent, env, max_steps=100)
 
         assert len(data) == 1
@@ -72,7 +72,7 @@ class TestExperienceCollector:
         agent, env = _make_agent_and_env()
         collector.feature_engineer.extract_features = MagicMock(return_value=np.zeros(9))
 
-        with patch("farm.core.decision.training.collector.action_name_to_index", return_value=0):
+        with patch("farm.core.decision.training.collector.registry_action_index", return_value=0):
             collector.collect_episode(agent, env, max_steps=2)
 
         env.reset.assert_called_once()
@@ -82,7 +82,7 @@ class TestExperienceCollector:
         agent, env = _make_agent_and_env()
         collector.feature_engineer.extract_features = MagicMock(return_value=np.zeros(9))
 
-        with patch("farm.core.decision.training.collector.action_name_to_index", return_value=0):
+        with patch("farm.core.decision.training.collector.registry_action_index", return_value=0):
             data = collector.collect_episode(agent, env, max_steps=5)
 
         assert agent.decide_action.call_count == 5
@@ -92,17 +92,27 @@ class TestExperienceCollector:
         agent, env = _make_agent_and_env()
         collector.feature_engineer.extract_features = MagicMock(return_value=np.zeros(9))
 
-        with patch("farm.core.decision.training.collector.action_name_to_index", return_value=3) as mock_idx:
+        with patch("farm.core.decision.training.collector.registry_action_index", return_value=3) as mock_idx:
             data = collector.collect_episode(agent, env, max_steps=2)
 
         env.step.assert_called_with(3)
+
+    def test_collect_episode_stores_registry_index_for_move(self):
+        collector = ExperienceCollector()
+        agent, env = _make_agent_and_env(action_name="move")
+        collector.feature_engineer.extract_features = MagicMock(return_value=np.zeros(9))
+
+        data = collector.collect_episode(agent, env, max_steps=1)
+
+        assert data[0][1] == 1
+        env.step.assert_called_with(1)
 
     def test_collect_episode_empty_when_max_steps_zero(self):
         collector = ExperienceCollector()
         agent, env = _make_agent_and_env()
         collector.feature_engineer.extract_features = MagicMock(return_value=np.zeros(9))
 
-        with patch("farm.core.decision.training.collector.action_name_to_index", return_value=0):
+        with patch("farm.core.decision.training.collector.registry_action_index", return_value=0):
             data = collector.collect_episode(agent, env, max_steps=0)
 
         assert data == []
