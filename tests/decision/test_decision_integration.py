@@ -113,121 +113,13 @@ class TestDecisionModuleIntegration(unittest.TestCase):
         action = module.decide_action(state)
         self.assertEqual(action, 1)  # From mock
 
-    @patch("farm.core.decision.decision.TIANSHOU_AVAILABLE", True)
-    @patch("farm.core.decision.decision._ALGORITHM_REGISTRY")
-    def test_decision_module_with_tianshou_ppo(self, mock_registry):
-        """Test DecisionModule with Tianshou PPO."""
-        mock_algorithm = Mock()
-        mock_algorithm.predict_proba.return_value = _concentrated_proba(2)
-        mock_wrapper_class = Mock(return_value=mock_algorithm)
-        mock_registry.__getitem__.return_value = mock_wrapper_class
-        mock_registry.__contains__.return_value = True
-
-        config = DecisionConfig(algorithm_type="ppo")
-        module = DecisionModule(
-            self.mock_agent,
-            self.mock_env.action_space,
-            self.mock_env.observation_space,
-            config,
-        )
-
-        # Verify PPO was initialized
-        mock_wrapper_class.assert_called_once()
-        call_kwargs = mock_wrapper_class.call_args[1]
-        self.assertEqual(call_kwargs["algorithm_config"]["lr"], config.learning_rate)
-        self.assertEqual(call_kwargs["algorithm_config"]["gamma"], config.gamma)
-
-        # Test functionality
-        state = torch.randn(8)
-        action = module.decide_action(state)
-        self.assertEqual(action, 2)  # From mock
-
-    @patch("farm.core.decision.decision.TIANSHOU_AVAILABLE", True)
-    @patch("farm.core.decision.decision._ALGORITHM_REGISTRY")
-    def test_decision_module_with_tianshou_sac(self, mock_registry):
-        """Test DecisionModule with Tianshou SAC."""
-        mock_algorithm = Mock()
-        mock_algorithm.predict_proba.return_value = _concentrated_proba(3)
-        mock_wrapper_class = Mock(return_value=mock_algorithm)
-        mock_registry.__getitem__.return_value = mock_wrapper_class
-        mock_registry.__contains__.return_value = True
-
-        config = DecisionConfig(algorithm_type="sac")
-        module = DecisionModule(
-            self.mock_agent,
-            self.mock_env.action_space,
-            self.mock_env.observation_space,
-            config,
-        )
-
-        # Verify SAC was initialized
-        mock_wrapper_class.assert_called_once()
-        call_kwargs = mock_wrapper_class.call_args[1]
-        self.assertEqual(call_kwargs["num_actions"], 4)
-        self.assertEqual(call_kwargs["state_dim"], 8)
-
-        # Test functionality
-        state = torch.randn(8)
-        action = module.decide_action(state)
-        self.assertEqual(action, 3)  # From mock
-
-    @patch("farm.core.decision.decision.TIANSHOU_AVAILABLE", True)
-    @patch("farm.core.decision.decision._ALGORITHM_REGISTRY")
-    def test_decision_module_with_tianshou_a2c(self, mock_registry):
-        """Test DecisionModule with Tianshou A2C."""
-        mock_algorithm = Mock()
-        mock_algorithm.predict_proba.return_value = _concentrated_proba(0)
-        mock_wrapper_class = Mock(return_value=mock_algorithm)
-        mock_registry.__getitem__.return_value = mock_wrapper_class
-        mock_registry.__contains__.return_value = True
-
-        config = DecisionConfig(algorithm_type="a2c")
-        module = DecisionModule(
-            self.mock_agent,
-            self.mock_env.action_space,
-            self.mock_env.observation_space,
-            config,
-        )
-
-        # Verify A2C was initialized
-        mock_wrapper_class.assert_called_once()
-        call_kwargs = mock_wrapper_class.call_args[1]
-        self.assertEqual(call_kwargs["num_actions"], 4)
-        self.assertEqual(call_kwargs["state_dim"], 8)
-
-        # Test functionality
-        state = torch.randn(8)
-        action = module.decide_action(state)
-        self.assertEqual(action, 0)  # From mock
-
-    @patch("farm.core.decision.decision.TIANSHOU_AVAILABLE", True)
-    @patch("farm.core.decision.decision._ALGORITHM_REGISTRY")
-    def test_decision_module_with_tianshou_ddpg(self, mock_registry):
-        """Test DecisionModule with Tianshou DDPG."""
-        mock_algorithm = Mock()
-        mock_algorithm.predict_proba.return_value = _concentrated_proba(1)
-        mock_wrapper_class = Mock(return_value=mock_algorithm)
-        mock_registry.__getitem__.return_value = mock_wrapper_class
-        mock_registry.__contains__.return_value = True
-
-        config = DecisionConfig(algorithm_type="ddpg")
-        module = DecisionModule(
-            self.mock_agent,
-            self.mock_env.action_space,
-            self.mock_env.observation_space,
-            config,
-        )
-
-        # Verify DDPG was initialized
-        mock_wrapper_class.assert_called_once()
-        call_kwargs = mock_wrapper_class.call_args[1]
-        self.assertEqual(call_kwargs["num_actions"], 4)
-        self.assertEqual(call_kwargs["state_dim"], 8)
-
-        # Test functionality
-        state = torch.randn(8)
-        action = module.decide_action(state)
-        self.assertEqual(action, 1)  # From mock
+    def test_decision_module_refuses_unsupported_algorithms(self):
+        """Unsupported live algorithms raise instead of constructing a wrapper."""
+        for algo in ("ddqn", "ppo", "sac", "a2c", "ddpg"):
+            with self.subTest(algorithm_type=algo):
+                with self.assertRaises(ValueError) as cm:
+                    DecisionConfig(algorithm_type=algo)
+                self.assertIn("refused", str(cm.exception))
 
     def test_decision_module_with_custom_config_dict(self):
         """Test DecisionModule with config created from dictionary."""
@@ -391,7 +283,7 @@ class TestEndToEndDecisionWorkflow(unittest.TestCase):
 
     def test_persistence_with_different_algorithms(self):
         """Test save/load with different algorithm types."""
-        algorithms_to_test = ["fallback", "ppo", "sac", "dqn", "a2c", "ddpg"]
+        algorithms_to_test = ["fallback", "dqn"]
 
         for algorithm in algorithms_to_test:
             with self.subTest(algorithm=algorithm):
@@ -399,7 +291,7 @@ class TestEndToEndDecisionWorkflow(unittest.TestCase):
                 config = DecisionConfig(algorithm_type=algorithm)
 
                 # Use appropriate patch based on algorithm
-                if algorithm in ["ppo", "sac", "dqn", "a2c", "ddpg"]:
+                if algorithm in ["dqn"]:
                     with patch("farm.core.decision.decision.TIANSHOU_AVAILABLE", True):
                         with patch(
                             f"farm.core.decision.decision.{algorithm.upper()}Wrapper"
@@ -442,7 +334,7 @@ class TestEndToEndDecisionWorkflow(unittest.TestCase):
 
                     # Create new module and load
                     new_config = DecisionConfig(algorithm_type=algorithm)
-                    if algorithm in ["ppo", "sac", "dqn", "a2c", "ddpg"]:
+                    if algorithm in ["dqn"]:
                         with patch(
                             "farm.core.decision.decision.TIANSHOU_AVAILABLE", True
                         ):
@@ -898,14 +790,12 @@ class TestDecisionSystemRobustness(unittest.TestCase):
 
     def test_algorithm_initialization_failure_recovery(self):
         """Test recovery when algorithm initialization fails."""
-        config = DecisionConfig(
-            algorithm_type="ppo"
-        )  # Should fallback if Tianshou fails
+        config = DecisionConfig(algorithm_type="dqn")
 
         with patch("farm.core.decision.decision.TIANSHOU_AVAILABLE", True):
-            with patch(
-                "farm.core.decision.decision.PPOWrapper",
-                side_effect=Exception("Init failed"),
+            with patch.dict(
+                "farm.core.decision.decision._ALGORITHM_REGISTRY",
+                {"dqn": Mock(side_effect=Exception("Init failed"))},
             ):
                 module = DecisionModule(
                     self.mock_agent,
@@ -916,7 +806,7 @@ class TestDecisionSystemRobustness(unittest.TestCase):
 
                 # Should have fallen back to fallback algorithm
                 self.assertIsNotNone(module.algorithm)
-                self.assertEqual(module.config.algorithm_type, "ppo")
+                self.assertEqual(module.config.algorithm_type, "dqn")
 
                 # Should still work
                 state = torch.randn(8)

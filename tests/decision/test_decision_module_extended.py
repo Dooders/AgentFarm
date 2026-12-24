@@ -42,24 +42,13 @@ class TestDecisionModuleAlgorithmRegistry(unittest.TestCase):
         # Should use fallback algorithm
         self.assertIsNotNone(module.algorithm)
 
-    def test_algorithm_selection_ppo(self):
-        """Test PPO algorithm selection."""
-        config = DecisionConfig(algorithm_type="ppo")
-        module = DecisionModule(
-            self.mock_agent, self.action_space, self.observation_space, config
-        )
-
-        # Should initialize (may fallback if Tianshou not available)
-        self.assertIsNotNone(module.algorithm)
-
-    def test_algorithm_selection_sac(self):
-        """Test SAC algorithm selection."""
-        config = DecisionConfig(algorithm_type="sac")
-        module = DecisionModule(
-            self.mock_agent, self.action_space, self.observation_space, config
-        )
-
-        self.assertIsNotNone(module.algorithm)
+    def test_unsupported_algorithms_are_refused(self):
+        """PPO, SAC, A2C, DDPG, and DDQN raise instead of constructing."""
+        for algo in ("ppo", "sac", "a2c", "ddpg", "ddqn"):
+            with self.subTest(algorithm_type=algo):
+                with self.assertRaises(ValueError) as cm:
+                    DecisionConfig(algorithm_type=algo)
+                self.assertIn("refused", str(cm.exception))
 
     def test_algorithm_selection_dqn(self):
         """Test DQN algorithm selection."""
@@ -199,7 +188,7 @@ class TestDecisionModuleTrainingFlows(unittest.TestCase):
     def test_algorithm_params_override(self):
         """Test that algorithm_params override defaults."""
         config = DecisionConfig(
-            algorithm_type="ppo", algorithm_params={"eps_clip": 0.3}
+            algorithm_type="dqn", algorithm_params={"eps_clip": 0.3}
         )
 
         module = DecisionModule(

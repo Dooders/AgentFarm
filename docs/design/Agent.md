@@ -128,7 +128,7 @@ AgentFarm supports five primary agent types, all inheriting from `BaseAgent`:
 - **Population Dynamics**: Support for evolutionary pressure
 
 #### 5. Decision Making
-- **Multiple Algorithms**: Support for various RL algorithms (PPO, SAC, DQN, A2C, DDPG)
+- **Multiple Algorithms**: Live training uses DQN. `ddqn`, PPO, A2C, SAC, and DDPG are refused until correct trainers exist.
 - **Fallback Systems**: Graceful degradation when advanced algorithms unavailable
 - **Curriculum Learning**: Progressive action space expansion
 - **Experience Replay**: Learning from past experiences
@@ -191,7 +191,7 @@ AgentFarm supports five primary agent types, all inheriting from `BaseAgent`:
 - **Distributed Memory**: Redis-based shared memory systems
 
 ### 5. Learning Capabilities
-- **Multiple RL Algorithms**: Support for state-of-the-art methods
+- **Live RL trainer**: DQN. `ddqn`, PPO, A2C, SAC, and DDPG are refused until correct trainers exist.
 - **Experience Replay**: Efficient learning from past experiences
 - **Curriculum Learning**: Progressive skill development
 - **Genetic Evolution**: Long-term adaptation through evolution

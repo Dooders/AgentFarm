@@ -96,7 +96,7 @@ In `AgentCore.step()`:
 
 The DecisionModule supports:
 - Epsilon-greedy exploration
-- Multiple algorithms (DQN default, plus PPO/SAC/A2C/DDPG and traditional ML options)
+- Multiple algorithms (DQN default, plus traditional ML options). `ddqn`, PPO, A2C, SAC, and DDPG are refused until correct trainers exist.
 - Per-agent models for personalized learning
 
 Curriculum learning progressively enables actions through phases defined in config.
