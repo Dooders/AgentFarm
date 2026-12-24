@@ -1,7 +1,23 @@
-"""Engine-level regression tests for movement and perception semantics."""
+"""Engine-level regression tests for movement, perception, and remaining review findings.
+
+The passing tests cover findings that are already fixed on ``dev``: movement,
+the RESOURCES channel, and terminal transitions. The two ``xfail(strict=True)``
+tests encode findings that are still open: YAML ``gathering_range`` is ignored
+(#1058) and each agent-step writes two ``agent_actions`` rows (#1060).
+
+``pytest.ini`` sets ``xfail_strict = true``: when a fix lands the corresponding
+test starts passing, the strict xfail fails the suite, and the marker must be
+removed in the same PR. Do not loosen the assertions to make a marker unnecessary.
+"""
+
+from __future__ import annotations
+
+import hashlib
+from collections.abc import Callable
 
 import pytest
 import torch
+from sqlalchemy import func, select
 
 from farm.config import SimulationConfig
 from farm.core.action import ActionType, move_action
@@ -13,6 +29,9 @@ from farm.core.observations import ObservationConfig
 from farm.core.resources import Resource
 from farm.core.services.implementations import EnvironmentValidationService
 from farm.core.simulation import run_simulation
+from farm.database.models import ActionModel
+
+REVIEW = "docs/research/reviews/2026-11-engine-review/README.md"
 
 
 @pytest.fixture
@@ -192,3 +211,173 @@ def test_every_death_stores_a_terminal_transition():
         assert terminal_count == len(dead)
     finally:
         environment.cleanup()
+
+
+def _small_config(seed: int = 11, agents_per_type: int = 4, max_population: int = 12) -> SimulationConfig:
+    cfg = SimulationConfig.from_centralized_config(environment="development")
+    cfg.seed = seed
+    cfg.population.system_agents = agents_per_type
+    cfg.population.independent_agents = agents_per_type
+    cfg.population.control_agents = agents_per_type
+    cfg.population.max_population = max_population
+    cfg.database.use_in_memory_db = True
+    cfg.database.persist_db_on_completion = False
+    cfg.database.enable_validation = False
+    # Keep the learning stack (transitions are still stored) but skip gradient updates so the
+    # tests measure engine semantics, not DQN training time.
+    cfg.performance.max_learning_updates_per_step = -1
+    return cfg
+
+
+def _run(cfg: SimulationConfig, steps: int, **hooks: Callable) -> Environment:
+    return run_simulation(
+        num_steps=steps,
+        config=cfg,
+        path=None,
+        save_config=False,
+        seed=cfg.seed,
+        disable_console_logging=True,
+        **hooks,
+    )
+
+
+def _single_agent_env(
+    cfg: SimulationConfig, position: tuple[int, int], resources: list[Resource]
+) -> tuple[Environment, object]:
+    env = Environment(
+        width=50,
+        height=50,
+        resource_distribution={"amount": 0},
+        config=cfg,
+        db_path=":memory:",
+    )
+    env.resources = resources
+    services = AgentServices(
+        spatial_service=env.spatial_service,
+        time_service=getattr(env, "time_service", None),
+        metrics_service=getattr(env, "metrics_service", None),
+        logging_service=getattr(env, "logging_service", None),
+        validation_service=getattr(env, "validation_service", None),
+        lifecycle_service=getattr(env, "lifecycle_service", None),
+    )
+    agent = AgentFactory(services).create_learning_agent(
+        agent_id="probe",
+        position=position,
+        initial_resources=0.0,
+        config=AgentComponentConfig.from_simulation_config(cfg),
+        environment=env,
+    )
+    env.add_agent(agent)
+    env.spatial_index.set_references(list(env._agent_objects.values()), env.resources)
+    env.spatial_index.update()
+    return env, agent
+
+
+def _force_action(agent, name: str) -> None:
+    """Make the agent's decision module always pick ``name`` from the enabled action list."""
+    full_idx = next(i for i, a in enumerate(agent.actions) if a.name == name)
+
+    def decide(state, enabled_actions=None, action_weights=None):
+        if enabled_actions:
+            for rel, idx in enumerate(enabled_actions):
+                if idx == full_idx:
+                    return rel
+            return 0
+        return full_idx
+
+    agent.behavior.decision_module.decide_action = decide
+
+
+@pytest.mark.xfail(
+    strict=True,
+    reason=f"M0-C: gather_action uses getattr(agent.config, 'gathering_range', 30); YAML value never reaches the action ({REVIEW} s2.5)",
+)
+def test_gathering_range_from_config_is_respected():
+    cfg = _small_config()
+    cfg.agent_behavior.gathering_range = 1
+    far_resource = Resource(resource_id=1, position=(35, 25), amount=10.0, max_amount=10.0, regeneration_rate=0.0)
+    _env, agent = _single_agent_env(cfg, (25, 25), [far_resource])
+    _force_action(agent, "gather")
+
+    before = far_resource.amount
+    agent.act()
+
+    assert far_resource.amount == before, (
+        f"agent 10 cells away gathered {before - far_resource.amount} with gathering_range=1"
+    )
+
+
+@pytest.mark.xfail(
+    strict=True,
+    reason=f"M0-E1: DecisionModule.update logs the action a second time ({REVIEW} s2.6, s3.5)",
+)
+def test_one_action_row_per_agent_step():
+    cfg = _small_config()
+    steps = 40
+    counts: dict[str, int] = {}
+    population = {"alive": 0}
+
+    def remember_population(env: Environment) -> None:
+        population["alive"] = len(env.alive_agent_objects)
+
+    def count_rows_on_last_step(env: Environment, step: int) -> None:
+        # Count the agents that were alive at the start of the step: those are the
+        # agent-steps that should each have written one action row. Agents that die
+        # during the step still acted.
+        counts["agent_steps"] = counts.get("agent_steps", 0) + population["alive"]
+        population["alive"] = len(env.alive_agent_objects)
+        # run_simulation closes the in-memory DB on exit, so the rows must be counted in-run.
+        if step != steps - 1:
+            return
+        env.db.logger.flush_all_buffers()
+        session = env.db.Session()
+        try:
+            counts["total"] = session.execute(select(func.count()).select_from(ActionModel)).scalar_one()
+            counts["distinct"] = session.execute(
+                select(func.count()).select_from(
+                    select(ActionModel.step_number, ActionModel.agent_id).distinct().subquery()
+                )
+            ).scalar_one()
+        finally:
+            session.close()
+
+    _run(cfg, steps=steps, on_environment_ready=remember_population, on_step_end=count_rows_on_last_step)
+
+    assert counts.get("total", 0) > 0, "no actions were logged"
+    assert counts["distinct"] == counts["agent_steps"], (
+        f"{counts['distinct']} distinct (step, agent) pairs for {counts['agent_steps']} agent-steps"
+    )
+    assert counts["total"] == counts["distinct"], (
+        f"{counts['total']} agent_actions rows for {counts['distinct']} distinct (step, agent) pairs"
+    )
+
+
+def _state_digest(env: Environment) -> str:
+    digest = hashlib.sha256()
+    for agent in env.alive_agent_objects:
+        digest.update(
+            f"{agent.agent_id}|{agent.position}|{agent.resource_level:.6f}|{agent.current_health:.6f}".encode()
+        )
+    for resource in env.resources:
+        digest.update(f"{resource.position}|{resource.amount:.6f}".encode())
+    return digest.hexdigest()[:16]
+
+
+def _digests_for(seed: int, steps: int) -> list[str]:
+    cfg = _small_config(seed=seed)
+    digests: list[str] = []
+    _run(cfg, steps=steps, on_step_end=lambda env, step: digests.append(_state_digest(env)))
+    return digests
+
+
+@pytest.mark.determinism
+def test_same_seed_is_deterministic():
+    first = _digests_for(seed=123, steps=40)
+    second = _digests_for(seed=123, steps=40)
+    other = _digests_for(seed=124, steps=40)
+
+    assert len(first) == 40
+    assert first == second, "identical seeds diverged: first differing step " + str(
+        next(i for i, (a, b) in enumerate(zip(first, second)) if a != b)
+    )
+    assert first != other, "different seeds produced identical trajectories"
