@@ -18,6 +18,8 @@ The active path is what gets used when `DecisionConfig.algorithm_type="dqn"` and
 - `replay_strategy`: `"uniform"` or `"prioritized"`
 - `per_alpha`, `per_beta_start`, `per_beta_end`, `per_beta_steps`, `per_epsilon`
 
+The authoritative defaults are the `LearningConfig` / `default.yaml` values: `gamma=0.95`, `memory_size=2000`, `dqn_hidden_size=24`. `DecisionConfig()` uses the same numbers.
+
 Example:
 
 ```python
@@ -27,7 +29,9 @@ config = DecisionConfig(
     algorithm_type="dqn",
     replay_strategy="prioritized",
     learning_rate=1e-3,
-    gamma=0.99,
+    gamma=0.95,
+    memory_size=2000,
+    dqn_hidden_size=24,
     target_update_freq=500,
     epsilon_start=1.0,
     epsilon_min=0.01,

@@ -117,7 +117,7 @@ def test_reproduce_with_policy_mutates_learning_rate_and_passes_child_config():
     assert child_config is not parent.config
     assert child_config.decision.learning_rate == pytest.approx(0.012, abs=1e-9)
     assert child_config.decision.epsilon_decay == pytest.approx(0.997, abs=1e-9)
-    assert child_config.decision.gamma == pytest.approx(0.992, abs=1e-9)
+    assert child_config.decision.gamma == pytest.approx(0.952, abs=1e-9)
     assert child_config.decision.memory_size == 2000
     assert offspring.hyperparameter_chromosome.get_value("learning_rate") == pytest.approx(0.012, abs=1e-9)
 

@@ -77,6 +77,8 @@ class TestTianshouWrapperInitialization(unittest.TestCase):
 
         self.assertEqual(wrapper.num_actions, self.num_actions)
         self.assertEqual(wrapper.algorithm_name, "DQN")
+        self.assertEqual(wrapper.algorithm_config["gamma"], 0.95)
+        self.assertEqual(wrapper.replay_buffer.max_size, 2000)
         self.assertIsNotNone(wrapper.policy)
         self.assertIsNotNone(wrapper.replay_buffer)
 

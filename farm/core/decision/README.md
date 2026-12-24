@@ -120,7 +120,7 @@ config = DecisionConfig(
     
     # RL parameters (for RL algorithms)
     rl_state_dim=8,
-    rl_buffer_size=10000,
+    rl_buffer_size=2000,
     rl_batch_size=32,
     rl_train_freq=4
 )

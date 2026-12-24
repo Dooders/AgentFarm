@@ -56,7 +56,7 @@ The chromosome model is intentionally narrow and strict:
 The default registry is defined in `DEFAULT_HYPERPARAMETER_GENES`:
 
 - `learning_rate` (evolvable) — range `[1e-6, 1.0]`, encoded with **log-scale 8-bit quantization** by default so that equal bucket steps map to multiplicative LR changes
-- `gamma` (evolvable) — discount factor, range `[0.0, 1.0]`, default `0.99`, encoded with **linear 8-bit quantization**
+- `gamma` (evolvable) — discount factor, range `[0.0, 1.0]`, default `0.95`, encoded with **linear 8-bit quantization**
 - `epsilon_decay` (evolvable) — exploration decay rate, range `(0, 1.0]`, default `0.995`, encoded with **linear 8-bit quantization**
 - `memory_size` (fixed placeholder) — integer-rounding concerns are kept separate from the continuous-gene evolution phase
 
