@@ -175,6 +175,21 @@ class TestReplayCopyOnStore:
             loaded["state"][:] = -1.0
             np.testing.assert_array_equal(original["state"], _obs(float(index)))
 
+    def test_sample_returns_owned_observation_batch(self):
+        buffer = PrioritizedReplayBuffer(max_size=8, replay_strategy="uniform")
+        _fill_consecutive(buffer, 6)
+        batch = buffer.sample(4)
+        sampled_states = np.array(batch["state"], copy=True)
+        sampled_next = np.array(batch["next_state"], copy=True)
+
+        buffer._states[:] = -1.0
+        for fallback in buffer._next_fallback:
+            if fallback is not None:
+                fallback[:] = -2.0
+
+        np.testing.assert_array_equal(batch["state"], sampled_states)
+        np.testing.assert_array_equal(batch["next_state"], sampled_next)
+
 
 def _learning_agents(environment) -> list:
     agents = []
@@ -187,7 +202,7 @@ def _learning_agents(environment) -> list:
 
 
 def test_live_replay_keeps_historical_snapshots_after_perceive():
-    """Live buffers must not alias dense_cache or collapse to the current observation."""
+    """Live buffers must own historical copies, including distinct state/next_state rows."""
     config = SimulationConfig.from_centralized_config(environment="development")
     config.database.use_in_memory_db = True
     config.database.persist_db_on_completion = False
@@ -221,6 +236,7 @@ def test_live_replay_keeps_historical_snapshots_after_perceive():
         assert mid_snapshots, "expected historical replay snapshots after step 4"
 
         checked = 0
+        saw_distinct_history = False
         agents_by_id = {agent.agent_id: agent for agent in agents}
         for agent_id, snapshots in mid_snapshots.items():
             agent = agents_by_id.get(agent_id)
@@ -254,9 +270,15 @@ def test_live_replay_keeps_historical_snapshots_after_perceive():
             distinct_history = any(
                 not np.array_equal(state, next_state) for state, next_state in current_snapshots
             )
-            assert distinct_history or not historical_equals_current
+            if distinct_history:
+                saw_distinct_history = True
+            assert not historical_equals_current
 
             if cache is not None:
+                cache_view = cache.detach().cpu().numpy()
+                for entry in buffer.buffer:
+                    assert not np.shares_memory(entry["state"], cache_view)
+                    assert not np.shares_memory(entry["next_state"], cache_view)
                 cache.add_(1.0)
                 for entry, (state_snapshot, next_snapshot) in zip(buffer.buffer, current_snapshots):
                     np.testing.assert_array_equal(entry["state"], state_snapshot)
@@ -264,5 +286,6 @@ def test_live_replay_keeps_historical_snapshots_after_perceive():
                 cache.add_(-1.0)
 
         assert checked >= 1
+        assert saw_distinct_history, "expected at least one historical transition with state != next_state"
     finally:
         environment.cleanup()
