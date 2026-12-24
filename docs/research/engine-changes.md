@@ -49,13 +49,13 @@ evolution search, or GPU placement stayed the same.
 | 2026-12-24 | [#1195](https://github.com/Dooders/AgentFarm/pull/1195) | Each agent-step writes one `agent_actions` row. The executed action, core details, and learning metadata share that row. | Fingerprint matched. Recorded `agent_actions` counts and any analysis that counted those rows change: totals are about half the previous doubled values. | Analyses of saved DBs that count, group, or threshold `agent_actions`, including combat, share, and learning-experience queries. |
 | 2026-12-24 | [#1197](https://github.com/Dooders/AgentFarm/pull/1197) | Recorded `total_reward` is the cumulative training reward from `AgentCore._calculate_reward`. `RewardComponent` and action helpers no longer write a second total. | Fingerprint matched. Recorded `agent.total_reward` and `agent_states.total_reward` change to the training sum. | Analyses of reward over time, early-life fitness, and any write-up that treated `agent_states.total_reward` as the RL signal. |
 | 2026-12-24 | [#1199](https://github.com/Dooders/AgentFarm/pull/1199) | `DecisionConfig`, chromosome defaults, factory fallbacks, and Tianshou DQN fallbacks now use the `LearningConfig` / `default.yaml` values `gamma=0.95`, `memory_size=2000`, `dqn_hidden_size=24`. | Default `SimulationConfig` fingerprints matched. Direct `DecisionConfig()` and factory paths that previously used 0.99 / 10000 / 64 now train with the YAML learner. | Direct `DecisionConfig()` construction, `AgentComponentConfig.default()`, factory agents created without a simulation config, and any write-up that assumed the old 0.99 / 10000 / 64 defaults. |
+| 2026-12-24 | [#1201](https://github.com/Dooders/AgentFarm/pull/1201) | `ddqn`, PPO, A2C, SAC, and DDPG raise `ValueError` naming the missing trainer. Live RL stays on `dqn`. | Default `dqn` fingerprints matched. Runs that selected a refused algorithm now fail at config construction instead of running a random or untrained policy. | Only runs that set `algorithm_type` to `ddqn`, `ppo`, `a2c`, `sac`, or `ddpg`. |
 
 ## Still open on `dev`
 
 These findings still change, or still fail to honour, the engine relative to a
 finished M0 gate. A run on current `dev` is not yet an M0-engine run.
 
-- `ddqn`, PPO, A2C, SAC, and DDPG do not train as those algorithms ([#1063](https://github.com/Dooders/AgentFarm/issues/1063), [#1064](https://github.com/Dooders/AgentFarm/issues/1064), [#1148](https://github.com/Dooders/AgentFarm/issues/1148)).
 - Default observations still miss some window cells and do not persist `KNOWN_EMPTY` ([#1150](https://github.com/Dooders/AgentFarm/issues/1150), [#1134](https://github.com/Dooders/AgentFarm/issues/1134)).
 
 When a later merge closes one of those items, add a row to the table above.
