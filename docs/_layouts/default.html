@@ -18,6 +18,21 @@
   <link rel="canonical" href="{{ page.url | absolute_url | xml_escape }}" />
   <link rel="icon" type="image/svg+xml" href="{{ '/assets/favicon.svg' | relative_url }}" />
   <link rel="stylesheet" href="{{ '/assets/css/agentfarm.css' | relative_url }}" />
+  {% if page.plain_version %}
+  <script>
+    (function () {
+      try {
+        var params = new URLSearchParams(window.location.search);
+        var requested = params.get("view");
+        var stored = window.localStorage.getItem("agentfarm-devlog-view");
+        var view = requested === "plain" || requested === "technical" ? requested : stored;
+        if (view === "plain") {
+          document.documentElement.setAttribute("data-devlog-view", "plain");
+        }
+      } catch (e) {}
+    })();
+  </script>
+  {% endif %}
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link
@@ -61,7 +76,24 @@
                 {% endif %}
               </header>
             {% endif %}
-            {{ content }}
+            {% if page.plain_version %}
+              {% capture plain_markdown %}{% include_relative {{ page.plain_version }} %}{% endcapture %}
+              <div class="devlog-view" data-devlog-view-root>
+                <div class="devlog-view__toggle" role="group" aria-label="Reading level">
+                  <button type="button" class="devlog-view__btn" data-devlog-view-btn="technical" aria-pressed="true">Technical</button>
+                  <button type="button" class="devlog-view__btn" data-devlog-view-btn="plain" aria-pressed="false">Plain language</button>
+                </div>
+                <p class="devlog-view__hint">Same post, two readings. Plain language keeps the findings and drops the methods detail.</p>
+                <div class="devlog-view__panel" data-devlog-version="technical">
+                  {{ content }}
+                </div>
+                <div class="devlog-view__panel" data-devlog-version="plain" hidden>
+                  {{ plain_markdown | markdownify }}
+                </div>
+              </div>
+            {% else %}
+              {{ content }}
+            {% endif %}
           </article>
         </div>
       </div>
@@ -72,6 +104,7 @@
 
   {% include footer.html %}
   <script src="{{ '/assets/js/nav.js' | relative_url }}"></script>
+  <script src="{{ '/assets/js/devlog-view.js' | relative_url }}"></script>
   <script src="{{ '/assets/js/toc.js' | relative_url }}"></script>
   <script src="https://cdn.jsdelivr.net/npm/mermaid@10.9.8/dist/mermaid.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/svg-pan-zoom@3.6.2/dist/svg-pan-zoom.min.js"></script>

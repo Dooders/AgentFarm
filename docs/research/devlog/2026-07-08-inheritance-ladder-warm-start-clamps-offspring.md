@@ -1,6 +1,7 @@
 ---
 layout: page
 title: "The inheritance ladder doesn't climb: warm-start clamps offspring reward"
+plain_version: 2026-07-08-inheritance-ladder-warm-start-clamps-offspring.plain.md
 ---
 
 The [06-20 transferable-signal gate](2026-06-20-transferable-signal-budget.md)

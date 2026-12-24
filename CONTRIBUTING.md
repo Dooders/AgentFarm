@@ -43,7 +43,7 @@ git checkout -b my-feature-branch
 2. Ensure your branch is up to date with the latest `dev` before opening or updating your PR
 3. Ensure your code follows the project's coding standards
 4. Make sure CI passes — see [docs/guides/continuous-integration.md](docs/guides/continuous-integration.md) for what each workflow checks and which jobs block a merge
-5. Update documentation as necessary
+5. Update documentation as necessary. New research devlog posts should include a plain-language companion (`POSTNAME.plain.md`) and `plain_version` in the technical post front matter; companion links and images should use Jekyll `relative_url`.
 6. Include a clear description of the changes in your pull request
 7. Link any relevant issues in your pull request description
 8. Be responsive to feedback and be willing to make changes if requested

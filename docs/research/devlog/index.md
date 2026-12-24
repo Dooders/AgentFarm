@@ -4,6 +4,8 @@ title: Devlog
 subtitle: Build notes, design decisions, and experiment outcomes from AgentFarm development.
 ---
 
+Each post can be read as a technical write-up or in plain language. Open a post and use the reading-level toggle; the choice is remembered for later posts.
+
 <ul class="posts">
   <li>
     <a class="post-card" href="{{ '/research/devlog/2026-09-12-veil-ceiling-observation-collapse/' | relative_url }}">

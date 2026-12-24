@@ -1,6 +1,7 @@
 ---
 layout: page
 title: "The transferable-signal gate: do learned policies beat their own init?"
+plain_version: 2026-06-20-transferable-signal-budget.plain.md
 ---
 
 This is the first step of the larger inheritance-ladder experiment tracked in

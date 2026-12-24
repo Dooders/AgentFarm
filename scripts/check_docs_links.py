@@ -16,6 +16,7 @@ SCAN_ROOTS = [
 ]
 
 LINK_PATTERN = re.compile(r"\[[^\]]*\]\(([^)]+)\)")
+LIQUID_RELATIVE_URL = re.compile(r"^\{\{\s*'(/[^']*)'\s*\|\s*relative_url\s*\}\}$")
 
 # Skip links to code, assets, CI, or non-doc paths
 SKIP_SUBSTRINGS = (
@@ -55,7 +56,11 @@ def iter_markdown_files() -> list[Path]:
         if root.is_file():
             files.append(root)
         elif root.is_dir():
-            files.extend(sorted(root.rglob("*.md")))
+            files.extend(
+                path
+                for path in sorted(root.rglob("*.md"))
+                if not any(part in {"vendor", "_site", ".jekyll-cache", ".bundle"} for part in path.parts)
+            )
     return files
 
 
@@ -64,17 +69,37 @@ def is_checkable(target: str) -> bool:
         return False
     if target.startswith(("http://", "https://", "mailto:", "ftp://")):
         return False
+    if LIQUID_RELATIVE_URL.match(target.strip()):
+        return not any(part in target for part in SKIP_SUBSTRINGS)
     if target.startswith("/"):
         return False
-    if any(part in target for part in SKIP_SUBSTRINGS):
-        return False
-    return True
+    return not any(part in target for part in SKIP_SUBSTRINGS)
+
+
+def resolve_site_path(site_path: str) -> Path | None:
+    clean = site_path.split("#", 1)[0].split("?", 1)[0].strip("/")
+    docs = REPO / "docs"
+    if not clean:
+        index = docs / "index.md"
+        return index if index.is_file() else None
+    candidates = [
+        docs / f"{clean}.md",
+        docs / clean / "index.md",
+        docs / clean / "README.md",
+    ]
+    for candidate in candidates:
+        if candidate.is_file():
+            return candidate
+    return None
 
 
 def resolve_link(source: Path, target: str) -> Path | None:
     clean = target.split("#", 1)[0].split("?", 1)[0].strip()
     if not clean:
         return source
+    liquid = LIQUID_RELATIVE_URL.match(target.strip())
+    if liquid:
+        return resolve_site_path(liquid.group(1))
     candidate = (source.parent / clean).resolve()
     if candidate.is_file() and candidate.suffix == ".md":
         return candidate

@@ -1,6 +1,7 @@
 ---
 layout: page
 title: "DNA-Style Hyperparameter Evolution Results"
+plain_version: 2026-04-17-dna-hyperparameter-evolution.plain.md
 ---
 
 # DNA-Style Hyperparameter Evolution Results
