@@ -409,12 +409,12 @@ class PrioritizedReplayBuffer(ExperienceReplayBuffer):
 
     def _append(
         self,
-        priority: Optional[float],
+        priority: float | None,
         /,
-        state: Union[np.ndarray, torch.Tensor],
+        state: np.ndarray | torch.Tensor,
         action: int,
         reward: float,
-        next_state: Union[np.ndarray, torch.Tensor],
+        next_state: np.ndarray | torch.Tensor,
         done: bool,
         **kwargs: Any,
     ) -> None:
