@@ -1,6 +1,7 @@
 ---
 layout: page
 title: "Baldwinian vs Lamarckian: policy warm-start across three resource regimes"
+plain_version: 2026-05-21-baldwinian-vs-lamarckian-ab-harness.plain.md
 ---
 
 Issue [#849](https://github.com/Dooders/AgentFarm/issues/849) asked for a matched
