@@ -44,13 +44,13 @@ evolution search, or GPU placement stayed the same.
 | 2026-12-23 | [#1182](https://github.com/Dooders/AgentFarm/pull/1182) | Tianshou policies are built on the device resolved from `SimulationConfig.device`. `cpu_threads` stays 1 and is not reapplied per agent. | CPU fingerprints matched. GPU hosts now place the learner on the configured device, so GPU learning runs are a different engine from earlier CPU-only wrapper runs. | GPU learning runs, and any comparison of a GPU run with a run from before this merge. |
 | 2026-12-24 | [#1183](https://github.com/Dooders/AgentFarm/pull/1183) | YAML action parameters reach gather, attack, share, and defend through `ActionConfig`. Default `max_gather_amount` is 3. `curriculum_phases` restrict enabled actions. | Changes default trajectories. Fingerprint diverges from the previous `dev`. | Any run that trusted YAML ranges, `max_gather_amount: 3`, or early-phase action restrictions. |
 | 2026-12-24 | [#1189](https://github.com/Dooders/AgentFarm/pull/1189) | Default `curriculum_phases` is empty, so every action stays enabled unless a config turns a curriculum on. | Changes default trajectories. Fingerprint diverges from the previous `dev`. | Default and development runs. Explicit curricula, including the research profile, still restrict actions. |
+| 2026-12-24 | [#1191](https://github.com/Dooders/AgentFarm/pull/1191) | `ExperimentRunner` seeds iteration `i` with `base_seed + i`, applies nested config variations, and analyses the `simulation_{id}.db` file it wrote. | Default `run_simulation` fingerprints stay the same. Multi-iteration ExperimentRunner and `Research.run_experiment` studies change: iterations diverge and analysis output is produced. | ExperimentRunner studies, research-project experiments, and any write-up that treated N iterations as N copies of one seed. |
 
 ## Still open on `dev`
 
 These findings still change, or still fail to honour, the engine relative to a
 finished M0 gate. A run on current `dev` is not yet an M0-engine run.
 
-- `ExperimentRunner` does not seed iterations, apply nested variations, or find the database it wrote ([#1067](https://github.com/Dooders/AgentFarm/issues/1067)).
 - Each action is logged twice ([#1060](https://github.com/Dooders/AgentFarm/issues/1060)).
 - Recorded `total_reward` disagrees with the training reward ([#1062](https://github.com/Dooders/AgentFarm/issues/1062)).
 - `ddqn`, PPO, A2C, SAC, and DDPG do not train as those algorithms ([#1063](https://github.com/Dooders/AgentFarm/issues/1063), [#1064](https://github.com/Dooders/AgentFarm/issues/1064), [#1148](https://github.com/Dooders/AgentFarm/issues/1148)).

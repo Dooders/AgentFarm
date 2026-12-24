@@ -11,7 +11,8 @@ multi-seed cohorts, etc.), see [Experiments](../research/experiments-catalog.md)
 The runner allows you to:
 
 - Run multiple iterations of simulations
-- Test different parameter configurations
+- Give iteration `i` the seed `base_seed + i`
+- Test different parameter configurations, including nested keys
 - Collect and analyze results
 - Generate summary reports
 - Compare outcomes across iterations
@@ -28,9 +29,12 @@ from farm.runners import ExperimentRunner
 from farm.config import SimulationConfig
 
 base_config = SimulationConfig(
-    num_steps=1000,
-    num_agents=100,
+    max_steps=1000,
+    seed=11,
 )
+base_config.population.system_agents = 10
+base_config.population.independent_agents = 10
+base_config.population.control_agents = 10
 
 runner = ExperimentRunner(
     base_config=base_config,
@@ -43,14 +47,15 @@ runner.generate_report()
 
 ### Parameter variations
 
-You can test different parameter configurations across iterations:
+You can test different parameter configurations across iterations.
+Use nested keys such as `population.system_agents`. Iteration `i` still
+receives seed `base_seed + i` after the variation is applied.
 
 ```python
 variations = [
-    {"num_agents": 50},
-    {"num_agents": 150},
-    {"resource_rate": 2.0},
-    {"system_threshold": 0.8},
+    {"population.system_agents": 5},
+    {"population.system_agents": 15},
+    {"resources.initial_resources": 200},
 ]
 
 runner.run_iterations(
@@ -61,7 +66,11 @@ runner.run_iterations(
 
 ## Results analysis
 
-The experiment runner generates two main result files:
+After each iteration the runner opens the database written as
+`simulation_{id}.db` and writes significant-events output to
+`iteration_N/analysis/significant_events.json`.
+
+The experiment runner also documents two summary result files:
 
 1. `{experiment_name}_results.csv` — Detailed results for each iteration,
    including:

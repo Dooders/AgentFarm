@@ -8,14 +8,18 @@ This module provides functionality to:
 - Generate summary reports
 """
 
+import dataclasses
 import os
 from datetime import datetime
 from pathlib import Path
-from typing import Dict, List, Optional
+from typing import Any, Dict, List, Optional
 
 import pandas as pd
+from pydantic import BaseModel
 from tqdm import tqdm
 
+from farm.analysis.common.context import AnalysisContext
+from farm.analysis.significant_events import analyze_significant_events
 from farm.config import SimulationConfig
 from farm.core.interfaces import ChartAnalyzerProtocol
 from farm.core.simulation import run_simulation
@@ -23,6 +27,51 @@ from farm.database.database import SimulationDatabase
 from farm.utils.logging import get_logger, log_experiment
 
 DEFAULT_NUM_STEPS = 1000
+
+
+def _get_config_child(obj: Any, name: str) -> Any:
+    """Return a nested config object, dict entry, or attribute."""
+    if isinstance(obj, dict):
+        if name not in obj:
+            raise KeyError(name)
+        return obj[name]
+    if not hasattr(obj, name):
+        raise AttributeError(f"{type(obj).__name__} has no attribute {name!r}")
+    return getattr(obj, name)
+
+
+def _set_config_child(obj: Any, name: str, value: Any) -> Any:
+    """Assign a nested config value, replacing frozen or pydantic parents."""
+    if isinstance(obj, dict):
+        obj[name] = value
+        return obj
+    if dataclasses.is_dataclass(obj) and obj.__dataclass_params__.frozen:
+        return dataclasses.replace(obj, **{name: value})
+    if isinstance(obj, BaseModel):
+        return obj.model_copy(update={name: value})
+    setattr(obj, name, value)
+    return obj
+
+
+def apply_config_variation(config: Any, path: str, value: Any) -> Any:
+    """Apply one config variation, including dotted nested keys."""
+    if "." not in path:
+        child = getattr(config, path, None) if hasattr(config, path) else None
+        if isinstance(value, dict) and child is not None and not isinstance(child, dict):
+            updated = child
+            for child_key, child_value in value.items():
+                updated = apply_config_variation(updated, child_key, child_value)
+            return _set_config_child(config, path, updated)
+        if not hasattr(config, path) and not isinstance(config, dict):
+            raise AttributeError(f"{type(config).__name__} has no attribute {path!r}")
+        return _set_config_child(config, path, value)
+
+    head, rest = path.split(".", 1)
+    child = _get_config_child(config, head)
+    if child is None:
+        raise AttributeError(f"Cannot apply {path!r}: {head!r} is None")
+    updated_child = apply_config_variation(child, rest, value)
+    return _set_config_child(config, head, updated_child)
 
 
 class ExperimentRunner:
@@ -113,11 +162,9 @@ class ExperimentRunner:
         )
 
         # Check if in-memory database is enabled in base config
-        using_in_memory = getattr(self.base_config, "use_in_memory_db", False)
+        using_in_memory = self.base_config.database.use_in_memory_db
         if using_in_memory:
-            memory_limit = getattr(
-                self.base_config, "in_memory_db_memory_limit_mb", None
-            )
+            memory_limit = self.base_config.database.in_memory_db_memory_limit_mb
             self.logger.info(
                 "using_in_memory_database",
                 memory_limit_mb=memory_limit,
@@ -153,6 +200,7 @@ class ExperimentRunner:
                     num_steps=num_steps,
                     config=iteration_config,
                     path=str(iteration_path) if iteration_path else None,
+                    seed=iteration_config.seed,
                 )
 
                 # Ensure all data is flushed
@@ -162,77 +210,21 @@ class ExperimentRunner:
                 self.logger.info("iteration_completed", iteration=i + 1)
 
                 if run_analysis and iteration_path:
-                    # Create a new database connection for analysis
-                    db_path = iteration_path / "simulation.db"
-
-                    # Skip analysis if using in-memory DB without persistence
-                    if using_in_memory and not getattr(
-                        iteration_config, "persist_db_on_completion", True
-                    ):
-                        self.logger.warning(
-                            "analysis_skipped",
-                            iteration=i + 1,
-                            reason="in_memory_db_without_persistence",
-                        )
-                        continue
-
-                    # Ensure database file exists before analysis
-                    if not os.path.exists(db_path):
-                        self.logger.warning(
-                            "analysis_skipped",
-                            iteration=i + 1,
-                            reason="database_file_not_found",
-                            db_path=str(db_path),
-                        )
-                        continue
-
-                    analysis_db = SimulationDatabase(str(db_path))
-
                     try:
-                        # Run chart analysis if analyzer is provided
-                        if self.chart_analyzer is not None:
-                            self.chart_analyzer.analyze_all_charts(
-                                str(iteration_path), analysis_db
-                            )
-
-                        # Run significant events analysis
-                        from farm.analysis.service import (
-                            AnalysisRequest,
-                            AnalysisService,
+                        self._analyze_iteration(
+                            env=env,
+                            iteration_config=iteration_config,
+                            iteration_path=iteration_path,
+                            num_steps=num_steps,
+                            iteration=i + 1,
                         )
-                        from farm.core.services import EnvConfigService
-
-                        config_service = EnvConfigService()
-                        analysis_service = AnalysisService(config_service)
-
-                        # Create analysis request for significant events
-                        request = AnalysisRequest(
-                            module_name="significant_events",
-                            experiment_path=iteration_path,
-                            output_path=iteration_path / "analysis",
-                            analysis_kwargs={
-                                "start_step": 0,
-                                "end_step": num_steps,
-                                "min_severity": 0.3,
-                                "db_connection": analysis_db,
-                            },
+                    except Exception as e:
+                        self.logger.error(
+                            "analysis_failed",
+                            iteration=i + 1,
+                            error_type=type(e).__name__,
+                            error_message=str(e),
                         )
-
-                        try:
-                            result = analysis_service.run(request)
-                            if result.success:
-                                self.logger.info(
-                                    f"Significant events analysis completed for iteration {i + 1}"
-                                )
-                            else:
-                                self.logger.warning(
-                                    f"Significant events analysis failed: {result.error}"
-                                )
-                        except Exception as e:
-                            self.logger.error(f"Significant events analysis error: {e}")
-                    finally:
-                        # Clean up analysis database connection
-                        analysis_db.close()
 
             except Exception as e:
                 self.logger.error(
@@ -246,15 +238,114 @@ class ExperimentRunner:
     def _create_iteration_config(
         self, iteration: int, variations: Optional[List[Dict]] = None
     ) -> SimulationConfig:
-        """Create configuration for specific iteration."""
+        """Create configuration for specific iteration.
+
+        Iteration ``i`` uses ``base_seed + i``. Nested keys such as
+        ``population.system_agents`` are applied on the copied config objects.
+        """
         config = self.base_config.copy()
 
         if variations and iteration < len(variations):
-            # Apply variation to config
             for key, value in variations[iteration].items():
-                setattr(config, key, value)
+                config = apply_config_variation(config, key, value)
 
+        base_seed = 0 if self.base_config.seed is None else int(self.base_config.seed)
+        config.seed = base_seed + iteration
         return config
+
+    def _analyze_iteration(
+        self,
+        env,
+        iteration_config: SimulationConfig,
+        iteration_path: Path,
+        num_steps: int,
+        iteration: int,
+    ) -> None:
+        """Analyse the database written by one completed iteration."""
+        skip_unpersisted_memory = (
+            iteration_config.database.use_in_memory_db
+            and not iteration_config.database.persist_db_on_completion
+        )
+        if skip_unpersisted_memory:
+            self.logger.warning(
+                "analysis_skipped",
+                iteration=iteration,
+                reason="in_memory_db_without_persistence",
+            )
+            return
+
+        db_path = self._resolve_iteration_db_path(env, iteration_path)
+        if db_path is None or not os.path.exists(db_path):
+            self.logger.warning(
+                "analysis_skipped",
+                iteration=iteration,
+                reason="database_file_not_found",
+                db_path=str(db_path) if db_path is not None else None,
+            )
+            return
+
+        simulation_id = getattr(env, "simulation_id", None)
+        analysis_db = SimulationDatabase(str(db_path), simulation_id=simulation_id)
+        try:
+            if self.chart_analyzer is not None:
+                self.chart_analyzer.analyze_all_charts(str(iteration_path), analysis_db)
+
+            self._run_significant_events_analysis(
+                analysis_db=analysis_db,
+                iteration_path=iteration_path,
+                num_steps=num_steps,
+                iteration=iteration,
+            )
+        finally:
+            analysis_db.close()
+
+    def _resolve_iteration_db_path(self, env, iteration_path: Path) -> Path | None:
+        """Return the database file written by this iteration, if it exists."""
+        db = getattr(env, "db", None)
+        db_path = getattr(db, "db_path", None) if db is not None else None
+        if db_path and db_path != ":memory:":
+            candidate = Path(db_path)
+            if candidate.exists():
+                return candidate
+
+        simulation_id = getattr(env, "simulation_id", None)
+        if simulation_id:
+            candidate = iteration_path / f"simulation_{simulation_id}.db"
+            if candidate.exists():
+                return candidate
+        return None
+
+    def _run_significant_events_analysis(
+        self,
+        analysis_db: SimulationDatabase,
+        iteration_path: Path,
+        num_steps: int,
+        iteration: int,
+    ) -> None:
+        """Write significant-events analysis for the database this iteration wrote."""
+        output_path = iteration_path / "analysis"
+        ctx = AnalysisContext(output_path=output_path)
+        session_manager = getattr(analysis_db, "session_manager", analysis_db)
+        try:
+            analyze_significant_events(
+                ctx,
+                db_connection=session_manager,
+                start_step=0,
+                end_step=num_steps,
+                min_severity=0.3,
+            )
+            self.logger.info(
+                "significant_events_analysis_completed",
+                iteration=iteration,
+                output_path=str(output_path),
+            )
+        except Exception as e:
+            self.logger.error(
+                "significant_events_analysis_failed",
+                iteration=iteration,
+                error_type=type(e).__name__,
+                error_message=str(e),
+            )
 
     # def _analyze_iteration(self, db_path: str) -> Dict:
     #     """
