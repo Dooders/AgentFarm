@@ -1,11 +1,11 @@
 # AgentFarm Simulation Engine: Architecture, Performance and Scientific Viability Review
 
 > **Status on current `dev`:** this review describes commit `952c6b14`.
-> Movement (#1056), the RESOURCES channel (#1057), terminal transitions
-> (#1059), combat and share metrics (#1061), and the `memory_size` bound
-> (#1068) have since been fixed. YAML action settings (#1058) and double
-> action logging (#1060) remain open and are tracked as strict
-> expected-failure tests in `tests/integration/test_engine_semantics.py`.
+> Movement (#1056), the RESOURCES channel (#1057), YAML action settings
+> (#1058), terminal transitions (#1059), combat and share metrics (#1061),
+> and the `memory_size` bound (#1068) have since been fixed. Double
+> action logging (#1060) remains open and is tracked as a strict
+> expected-failure test in `tests/integration/test_engine_semantics.py`.
 > The passing tests in that file cover the findings that are already fixed.
 
 Repository: `AgentFarm`, branch `dev`, commit `952c6b14`

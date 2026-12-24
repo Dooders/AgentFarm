@@ -1,6 +1,7 @@
 """Agent component configuration module."""
 
 from .component_configs import (
+    ActionConfig,
     AgentComponentConfig,
     CombatConfig,
     CommunicationConfig,
@@ -13,6 +14,7 @@ from .component_configs import (
 )
 
 __all__ = [
+    "ActionConfig",
     "AgentComponentConfig",
     "CommunicationConfig",
     "MovementConfig",

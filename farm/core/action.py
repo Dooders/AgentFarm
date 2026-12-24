@@ -569,7 +569,7 @@ def attack_action(agent: "AgentCore") -> dict:
         }
 
     # Get attack range from config
-    attack_range = getattr(agent.config, "attack_range", 20.0)
+    attack_range = agent.config.action.attack_range
 
     try:
         # Find nearby agents using spatial index
@@ -666,7 +666,7 @@ def gather_action(agent: "AgentCore") -> dict:
     - Uses configurable gathering_range (default: 30 units) to find nearby resources
     - Filters resources to exclude depleted or empty resource nodes
     - Selects the closest available resource using Euclidean distance
-    - Gathers up to max_gather amount (configurable, default: 10) or available amount
+    - Gathers up to max_gather amount (configurable, default: 3) or available amount
     - Transfers gathered resources directly to agent's resource pool
     - Calculates reward based on amount gathered (0.1 per unit)
     - Records resource gathering metrics and logs the interaction for analysis
@@ -683,7 +683,7 @@ def gather_action(agent: "AgentCore") -> dict:
         }
 
     # Get gathering range from config
-    gathering_range = getattr(agent.config, "gathering_range", 30)
+    gathering_range = agent.config.action.gathering_range
 
     try:
         # Find nearby resources using spatial index
@@ -716,8 +716,7 @@ def gather_action(agent: "AgentCore") -> dict:
         resource_amount_before = closest_resource.amount
 
         # Determine how much to gather
-        # Prefer config.max_gather_amount if present; fall back to 10
-        max_gather = getattr(agent.config, "max_gather_amount", 10)
+        max_gather = agent.config.action.max_gather_amount
         gather_amount = min(max_gather, closest_resource.amount)
 
         if gather_amount <= 0:
@@ -804,7 +803,7 @@ def share_action(agent: "AgentCore") -> dict:
         }
 
     # Get sharing range from config
-    share_range = getattr(agent.config, "share_range", 30)
+    share_range = agent.config.action.share_range
 
     try:
         # Find nearby agents using spatial index
@@ -826,8 +825,8 @@ def share_action(agent: "AgentCore") -> dict:
         target = min(valid_targets, key=lambda a: a.resource_level)
 
         # Determine share amount (simple fixed amount if agent has enough resources)
-        share_amount = getattr(agent.config, "share_amount", 2)
-        min_keep = getattr(agent.config, "min_keep_resources", 5)
+        share_amount = agent.config.action.share_amount
+        min_keep = agent.config.action.min_keep_resources
 
         # Only share if agent has enough resources to keep minimum and share
         if not check_resource_requirement(agent, min_keep + share_amount, "share", "resources to share"):
@@ -1163,9 +1162,9 @@ def defend_action(agent: "AgentCore") -> dict:
         }
 
     # Get defense parameters from config
-    defense_duration = getattr(agent.config, "defense_duration", 3)
-    defense_healing = getattr(agent.config, "defense_healing", 1)
-    defense_cost = getattr(agent.config, "defense_cost", 0)
+    defense_duration = agent.config.action.defense_duration
+    defense_healing = agent.config.action.defense_healing
+    defense_cost = agent.config.action.defense_cost
 
     try:
         # Check if agent has enough resources for defense cost
