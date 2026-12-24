@@ -130,12 +130,26 @@ def test_peak_rss_uses_platform_units(monkeypatch) -> None:
     class Usage:
         ru_maxrss = 2048
 
-    monkeypatch.setattr(harness.resource, "getrusage", lambda _who: Usage())
+    class FakeResource:
+        RUSAGE_SELF = 0
+
+        @staticmethod
+        def getrusage(_who):
+            return Usage()
+
+    # Windows has no resource module, so the harness stores None. Install a
+    # stand-in so the Linux/macOS unit conversion can still be checked there.
+    monkeypatch.setattr(harness, "resource", FakeResource)
     monkeypatch.setattr(harness.sys, "platform", "linux")
     assert harness._peak_rss_mb() == 2.0
     monkeypatch.setattr(harness.sys, "platform", "darwin")
     Usage.ru_maxrss = 2 * 1024 * 1024
     assert harness._peak_rss_mb() == 2.0
+
+
+def test_peak_rss_unavailable_without_resource(monkeypatch) -> None:
+    monkeypatch.setattr(harness, "resource", None)
+    assert harness._peak_rss_mb() is None
 
 
 def test_main_unknown_only_label_exits_nonzero(tmp_path: Path, monkeypatch) -> None:
