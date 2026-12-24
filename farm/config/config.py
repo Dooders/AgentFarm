@@ -483,16 +483,7 @@ class DeviceConfig:
 class CurriculumConfig:
     """Configuration for curriculum learning phases."""
 
-    curriculum_phases: List[Dict[str, Any]] = field(
-        default_factory=lambda: [
-            {"steps": 100, "enabled_actions": ["move", "gather"]},
-            {"steps": 200, "enabled_actions": ["move", "gather", "share", "attack"]},
-            {
-                "steps": -1,
-                "enabled_actions": ["move", "gather", "share", "attack", "reproduce"],
-            },
-        ]
-    )  # -1 for remaining steps
+    curriculum_phases: List[Dict[str, Any]] = field(default_factory=list)
 
 
 @dataclass
