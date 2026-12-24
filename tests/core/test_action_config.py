@@ -192,8 +192,35 @@ def test_defend_fields_from_live_component_config_are_respected():
         environment.cleanup()
 
 
+def test_default_curriculum_leaves_every_action_enabled():
+    cfg = SimulationConfig()
+    environment = _environment(cfg)
+    try:
+        agent = _agent(environment, "student", (10.0, 10.0))
+
+        assert cfg.curriculum.curriculum_phases == []
+        assert agent.config.decision.curriculum_phases == []
+        assert agent._get_enabled_actions() is None
+        assert sorted(action.name for action in agent.actions) == [
+            "attack",
+            "communicate",
+            "defend",
+            "gather",
+            "move",
+            "pass",
+            "reproduce",
+            "share",
+        ]
+    finally:
+        environment.cleanup()
+
+
 def test_curriculum_phases_restrict_enabled_actions_in_early_steps():
     cfg = SimulationConfig()
+    cfg.curriculum.curriculum_phases = [
+        {"steps": 100, "enabled_actions": ["move", "gather"]},
+        {"steps": -1, "enabled_actions": ["move", "gather", "share", "attack", "reproduce"]},
+    ]
     environment = _environment(cfg)
     try:
         agent = _agent(environment, "student", (10.0, 10.0))
