@@ -5,7 +5,7 @@ an agent's state/observation. It supports configurable algorithms with Tianshou
 as the default RL library, and ensures each agent has its own model/policy.
 
 Key Features:
-    - Configurable decision algorithms (PPO, SAC, DQN, A2C, DDPG via Tianshou)
+    - Configurable decision algorithms (DQN via Tianshou, plus traditional ML)
     - Per-agent model/policy isolation
     - Integration with environment action spaces
     - Tianshou integration for reinforcement learning
@@ -21,7 +21,7 @@ import numpy as np
 import torch
 
 from farm.core.action import registry_action_index
-from farm.core.decision.config import DecisionConfig
+from farm.core.decision.config import DecisionConfig, refuse_unsupported_algorithm
 from farm.core.decision.shape_utils import batch_observation
 from farm.utils.logging import get_logger
 
@@ -42,24 +42,10 @@ _ALGORITHM_REGISTRY = {}
 # Import Tianshou wrappers if available and populate registry
 if TIANSHOU_AVAILABLE:
     try:
-        from farm.core.decision.algorithms.tianshou import (
-            A2CWrapper,
-            DDPGWrapper,
-            DQNWrapper,
-            PPOWrapper,
-            SACWrapper,
-        )
+        from farm.core.decision.algorithms.tianshou import DQNWrapper
 
-        # Populate registry with available wrappers
-        _ALGORITHM_REGISTRY.update(
-            {
-                "a2c": A2CWrapper,
-                "ddpg": DDPGWrapper,
-                "dqn": DQNWrapper,
-                "ppo": PPOWrapper,
-                "sac": SACWrapper,
-            }
-        )
+        # Populate registry with the live Tianshou trainer
+        _ALGORITHM_REGISTRY.update({"dqn": DQNWrapper})
 
     except ImportError:
         logger.warning("tianshou_wrappers_unavailable", message="Using fallback algorithms")
@@ -79,7 +65,7 @@ class DecisionModule:
     Attributes:
         agent_id (str): Unique identifier of the associated agent
         config (DecisionConfig): Configuration object with algorithm settings
-        algorithm: The underlying decision algorithm (Tianshou PPO, SAC, etc.)
+        algorithm: The underlying decision algorithm (Tianshou DQN, traditional ML, or fallback)
         num_actions (int): Number of possible actions
         state_dim (int): Dimension of state/observation space
         _is_trained (bool): Whether the model has been trained
@@ -159,17 +145,10 @@ class DecisionModule:
     def _initialize_algorithm(self):
         """Initialize the decision algorithm based on configuration."""
         algorithm_type = self.config.algorithm_type
+        refuse_unsupported_algorithm(algorithm_type)
 
-        if algorithm_type == "ppo" and TIANSHOU_AVAILABLE:
-            self._initialize_tianshou_ppo()
-        elif algorithm_type == "sac" and TIANSHOU_AVAILABLE:
-            self._initialize_tianshou_sac()
-        elif algorithm_type == "dqn" and TIANSHOU_AVAILABLE:
+        if algorithm_type == "dqn" and TIANSHOU_AVAILABLE:
             self._initialize_tianshou_dqn()
-        elif algorithm_type == "a2c" and TIANSHOU_AVAILABLE:
-            self._initialize_tianshou_a2c()
-        elif algorithm_type == "ddpg" and TIANSHOU_AVAILABLE:
-            self._initialize_tianshou_ddpg()
         elif algorithm_type in {
             "mlp",
             "svm",
@@ -275,102 +254,6 @@ class DecisionModule:
         configured.update(self.config.algorithm_params)
         return configured
 
-    def _initialize_tianshou_ppo(self):
-        """Initialize PPO using Tianshou."""
-        if "ppo" not in _ALGORITHM_REGISTRY:
-            logger.warning("algorithm_not_available", algorithm="ppo", agent_id=self.agent_id)
-            self._initialize_fallback()
-            return
-
-        try:
-            # Configure PPO parameters
-            algorithm_config = self._with_algorithm_device(
-                {
-                    "lr": self.config.learning_rate,
-                    "gamma": self.config.gamma,
-                    "eps_clip": 0.2,
-                    "max_grad_norm": 0.5,
-                    "vf_coef": 0.5,
-                    "ent_coef": 0.01,
-                    "gae_lambda": 0.95,
-                    "max_batchsize": self.config.rl_batch_size,
-                }
-            )
-
-            self.algorithm = _ALGORITHM_REGISTRY["ppo"](
-                num_actions=self.num_actions,
-                state_dim=self.state_dim,
-                observation_shape=self.observation_shape,
-                algorithm_config=algorithm_config,
-                buffer_size=self.config.rl_buffer_size,
-                batch_size=self.config.rl_batch_size,
-                train_freq=self.config.rl_train_freq,
-                replay_strategy=self.config.replay_strategy,
-                per_alpha=self.config.per_alpha,
-                per_beta_start=self.config.per_beta_start,
-                per_beta_end=self.config.per_beta_end,
-                per_beta_steps=self.config.per_beta_steps,
-                per_epsilon=self.config.per_epsilon,
-            )
-            logger.debug("algorithm_initialized", algorithm="ppo", agent_id=self.agent_id)
-
-        except Exception as e:
-            logger.error(
-                "algorithm_initialization_failed",
-                algorithm="ppo",
-                agent_id=self.agent_id,
-                error_type=type(e).__name__,
-                error_message=str(e),
-            )
-            self._initialize_fallback()
-
-    def _initialize_tianshou_sac(self):
-        """Initialize SAC using Tianshou."""
-        if "sac" not in _ALGORITHM_REGISTRY:
-            logger.warning("algorithm_not_available", algorithm="sac", agent_id=self.agent_id)
-            self._initialize_fallback()
-            return
-
-        try:
-            # Configure SAC parameters
-            algorithm_config = self._with_algorithm_device(
-                {
-                    "lr": self.config.learning_rate,
-                    "gamma": self.config.gamma,
-                    "tau": 0.005,
-                    "alpha": 0.2,
-                    "auto_alpha": True,
-                    "target_entropy": "auto",
-                }
-            )
-
-            self.algorithm = _ALGORITHM_REGISTRY["sac"](
-                num_actions=self.num_actions,
-                state_dim=self.state_dim,
-                observation_shape=self.observation_shape,
-                algorithm_config=algorithm_config,
-                buffer_size=self.config.rl_buffer_size,
-                batch_size=self.config.rl_batch_size,
-                train_freq=self.config.rl_train_freq,
-                replay_strategy=self.config.replay_strategy,
-                per_alpha=self.config.per_alpha,
-                per_beta_start=self.config.per_beta_start,
-                per_beta_end=self.config.per_beta_end,
-                per_beta_steps=self.config.per_beta_steps,
-                per_epsilon=self.config.per_epsilon,
-            )
-            logger.debug("algorithm_initialized", algorithm="sac", agent_id=self.agent_id)
-
-        except Exception as e:
-            logger.error(
-                "algorithm_initialization_failed",
-                algorithm="sac",
-                agent_id=self.agent_id,
-                error_type=type(e).__name__,
-                error_message=str(e),
-            )
-            self._initialize_fallback()
-
     def _initialize_tianshou_dqn(self):
         """Initialize DQN using Tianshou."""
         if "dqn" not in _ALGORITHM_REGISTRY:
@@ -415,99 +298,6 @@ class DecisionModule:
             logger.error(
                 "algorithm_initialization_failed",
                 algorithm="dqn",
-                agent_id=self.agent_id,
-                error_type=type(e).__name__,
-                error_message=str(e),
-            )
-            self._initialize_fallback()
-
-    def _initialize_tianshou_a2c(self):
-        """Initialize A2C using Tianshou."""
-        if "a2c" not in _ALGORITHM_REGISTRY:
-            logger.warning(f"Tianshou A2C not available for agent {self.agent_id}")
-            self._initialize_fallback()
-            return
-
-        try:
-            # Configure A2C parameters
-            algorithm_config = self._with_algorithm_device(
-                {
-                    "lr": self.config.learning_rate,
-                    "gamma": self.config.gamma,
-                    "gae_lambda": 1.0,
-                    "max_grad_norm": 0.5,
-                    "vf_coef": 0.5,
-                    "ent_coef": 0.01,
-                    "max_batchsize": self.config.rl_batch_size,
-                }
-            )
-
-            self.algorithm = _ALGORITHM_REGISTRY["a2c"](
-                num_actions=self.num_actions,
-                state_dim=self.state_dim,
-                observation_shape=self.observation_shape,
-                algorithm_config=algorithm_config,
-                buffer_size=self.config.rl_buffer_size,
-                batch_size=self.config.rl_batch_size,
-                train_freq=self.config.rl_train_freq,
-                replay_strategy=self.config.replay_strategy,
-                per_alpha=self.config.per_alpha,
-                per_beta_start=self.config.per_beta_start,
-                per_beta_end=self.config.per_beta_end,
-                per_beta_steps=self.config.per_beta_steps,
-                per_epsilon=self.config.per_epsilon,
-            )
-            logger.debug("algorithm_initialized", algorithm="a2c", agent_id=self.agent_id)
-
-        except Exception as e:
-            logger.error(
-                "algorithm_initialization_failed",
-                algorithm="a2c",
-                agent_id=self.agent_id,
-                error_type=type(e).__name__,
-                error_message=str(e),
-            )
-            self._initialize_fallback()
-
-    def _initialize_tianshou_ddpg(self):
-        """Initialize DDPG using Tianshou."""
-        if "ddpg" not in _ALGORITHM_REGISTRY:
-            logger.warning(f"Tianshou DDPG not available for agent {self.agent_id}")
-            self._initialize_fallback()
-            return
-
-        try:
-            # Configure DDPG parameters
-            algorithm_config = self._with_algorithm_device(
-                {
-                    "lr": self.config.learning_rate,
-                    "gamma": self.config.gamma,
-                    "tau": 0.005,
-                    "exploration_noise": 0.1,
-                }
-            )
-
-            self.algorithm = _ALGORITHM_REGISTRY["ddpg"](
-                num_actions=self.num_actions,
-                state_dim=self.state_dim,
-                observation_shape=self.observation_shape,
-                algorithm_config=algorithm_config,
-                buffer_size=self.config.rl_buffer_size,
-                batch_size=self.config.rl_batch_size,
-                train_freq=self.config.rl_train_freq,
-                replay_strategy=self.config.replay_strategy,
-                per_alpha=self.config.per_alpha,
-                per_beta_start=self.config.per_beta_start,
-                per_beta_end=self.config.per_beta_end,
-                per_beta_steps=self.config.per_beta_steps,
-                per_epsilon=self.config.per_epsilon,
-            )
-            logger.debug("algorithm_initialized", algorithm="ddpg", agent_id=self.agent_id)
-
-        except Exception as e:
-            logger.error(
-                "algorithm_initialization_failed",
-                algorithm="ddpg",
                 agent_id=self.agent_id,
                 error_type=type(e).__name__,
                 error_message=str(e),

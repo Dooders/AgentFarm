@@ -261,7 +261,7 @@ BLEND would need a guard to no-op for non-real types.
 
 | Gene | Type | Domain |
 |---|---|---|
-| `decision.algorithm_type` | CATEGORICAL | `dqn`, `ddqn`, `ppo`, `sac`, `a2c`, `mlp`, `random_forest`, `gradient_boost`, `knn` |
+| `decision.algorithm_type` | CATEGORICAL | `dqn`, `mlp`, `random_forest`, `gradient_boost`, `knn`. `ddqn`, `ppo`, `sac`, and `a2c` are refused on the live path. |
 | `decision.replay_strategy` | CATEGORICAL | `uniform`, `prioritized` |
 | `decision.use_exploration_bonus` | BINARY | 0 / 1 |
 | `decision.dqn_hidden_size` | INTEGER | 8 – 512 |

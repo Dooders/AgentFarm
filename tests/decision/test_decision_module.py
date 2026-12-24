@@ -28,7 +28,7 @@ class TestDecisionModule(unittest.TestCase):
     """Test cases for DecisionModule class."""
 
     # Algorithm types used across multiple test methods
-    ALGORITHM_TYPES = ['ppo', 'sac', 'dqn', 'a2c', 'ddpg']
+    ALGORITHM_TYPES = ["dqn", "fallback"]
 
     def setUp(self):
         """Set up test fixtures."""
@@ -852,45 +852,14 @@ class TestDecisionModule(unittest.TestCase):
 
         self.assertEqual(module.num_actions, 10)
 
-    def test_initialization_with_tianshou_ppo(self):
-        """Test DecisionModule initialization with Tianshou PPO."""
-        with patch("farm.core.decision.decision.TIANSHOU_AVAILABLE", True):
-            with patch("farm.core.decision.decision._ALGORITHM_REGISTRY") as mock_registry:
-                mock_algorithm = Mock()
-                mock_wrapper_class = Mock(return_value=mock_algorithm)
-                mock_registry.__getitem__.return_value = mock_wrapper_class
-                mock_registry.__contains__.return_value = True
-
-                config = DecisionConfig(algorithm_type="ppo")
-                module = DecisionModule(
-                    self.mock_agent,
-                    self.mock_env.action_space,
-                    self.observation_space,
-                    config,
-                )
-
-                mock_wrapper_class.assert_called_once()
-                self.assertEqual(module.config.algorithm_type, "ppo")
-
-    def test_initialization_with_tianshou_sac(self):
-        """Test DecisionModule initialization with Tianshou SAC."""
-        with patch("farm.core.decision.decision.TIANSHOU_AVAILABLE", True):
-            with patch("farm.core.decision.decision._ALGORITHM_REGISTRY") as mock_registry:
-                mock_algorithm = Mock()
-                mock_wrapper_class = Mock(return_value=mock_algorithm)
-                mock_registry.__getitem__.return_value = mock_wrapper_class
-                mock_registry.__contains__.return_value = True
-
-                config = DecisionConfig(algorithm_type="sac")
-                module = DecisionModule(
-                    self.mock_agent,
-                    self.mock_env.action_space,
-                    self.observation_space,
-                    config,
-                )
-
-                mock_wrapper_class.assert_called_once()
-                self.assertEqual(module.config.algorithm_type, "sac")
+    def test_unsupported_algorithms_are_refused(self):
+        """DecisionModule refuses algorithms that cannot train on the live path."""
+        for algo in ("ddqn", "ppo", "a2c", "sac", "ddpg"):
+            with self.subTest(algorithm_type=algo):
+                with self.assertRaises(ValueError) as cm:
+                    DecisionConfig(algorithm_type=algo)
+                self.assertIn(algo, str(cm.exception))
+                self.assertIn("refused", str(cm.exception))
 
     def test_initialization_with_tianshou_dqn(self):
         """Test DecisionModule initialization with Tianshou DQN."""
@@ -944,46 +913,6 @@ class TestDecisionModule(unittest.TestCase):
                 self.assertAlmostEqual(kwargs["per_beta_end"], 1.0)
                 self.assertEqual(kwargs["per_beta_steps"], 50_000)
                 self.assertAlmostEqual(kwargs["per_epsilon"], 1e-5)
-
-    def test_initialization_with_tianshou_a2c(self):
-        """Test DecisionModule initialization with Tianshou A2C."""
-        with patch("farm.core.decision.decision.TIANSHOU_AVAILABLE", True):
-            with patch("farm.core.decision.decision._ALGORITHM_REGISTRY") as mock_registry:
-                mock_algorithm = Mock()
-                mock_wrapper_class = Mock(return_value=mock_algorithm)
-                mock_registry.__getitem__.return_value = mock_wrapper_class
-                mock_registry.__contains__.return_value = True
-
-                config = DecisionConfig(algorithm_type="a2c")
-                module = DecisionModule(
-                    self.mock_agent,
-                    self.mock_env.action_space,
-                    self.observation_space,
-                    config,
-                )
-
-                mock_wrapper_class.assert_called_once()
-                self.assertEqual(module.config.algorithm_type, "a2c")
-
-    def test_initialization_with_tianshou_ddpg(self):
-        """Test DecisionModule initialization with Tianshou DDPG."""
-        with patch("farm.core.decision.decision.TIANSHOU_AVAILABLE", True):
-            with patch("farm.core.decision.decision._ALGORITHM_REGISTRY") as mock_registry:
-                mock_algorithm = Mock()
-                mock_wrapper_class = Mock(return_value=mock_algorithm)
-                mock_registry.__getitem__.return_value = mock_wrapper_class
-                mock_registry.__contains__.return_value = True
-
-                config = DecisionConfig(algorithm_type="ddpg")
-                module = DecisionModule(
-                    self.mock_agent,
-                    self.mock_env.action_space,
-                    self.observation_space,
-                    config,
-                )
-
-                mock_wrapper_class.assert_called_once()
-                self.assertEqual(module.config.algorithm_type, "ddpg")
 
     def test_initialization_algorithm_fallback(self):
         """Test that invalid algorithm falls back to fallback algorithm."""
@@ -1169,7 +1098,7 @@ class TestDecisionModuleIntegration(unittest.TestCase):
                 mock_registry.__getitem__.return_value = mock_wrapper_class
                 mock_registry.__contains__.return_value = True
 
-                config = DecisionConfig(algorithm_type="ppo")
+                config = DecisionConfig(algorithm_type="dqn")
                 module = DecisionModule(
                     self.mock_agent,
                     self.mock_env.action_space,
@@ -1190,7 +1119,7 @@ class TestDecisionModuleIntegration(unittest.TestCase):
 
                 # Test model info
                 info = module.get_model_info()
-                self.assertEqual(info["algorithm_type"], "ppo")
+                self.assertEqual(info["algorithm_type"], "dqn")
 
     def test_integration_with_custom_config(self):
         """Test integration with custom configuration."""

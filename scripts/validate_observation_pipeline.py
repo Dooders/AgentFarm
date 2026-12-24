@@ -156,7 +156,7 @@ class PipelineValidator:
         """Validate CNN network architectures for RL algorithms."""
         try:
             # Test each algorithm's network creation
-            algorithms = ["ppo", "sac", "dqn", "a2c"]
+            algorithms = ["dqn"]
             observation_shape = (13, 13, 13)  # 13 channels, 13x13 spatial
             num_actions = 8
 
@@ -272,7 +272,7 @@ class PipelineValidator:
     def validate_action_masking(self):
         """Validate action masking and curriculum learning support."""
         try:
-            config = DecisionConfig(algorithm_type="ppo")
+            config = DecisionConfig(algorithm_type="dqn")
             mock_spatial = MockSpatialService()
             mock_agent = BaseAgent(
                 agent_id="test_agent_masking",
@@ -338,7 +338,7 @@ class PipelineValidator:
                 spatial_service=mock_spatial,
             )
 
-            decision_config = DecisionConfig(algorithm_type="ppo")
+            decision_config = DecisionConfig(algorithm_type="dqn")
             decision_module = DecisionModule(
                 agent=mock_agent,
                 action_space=type("MockSpace", (), {"n": 8, "shape": (8,)})(),
