@@ -2,7 +2,8 @@
 
 The passing tests cover findings that are already fixed on ``dev``: movement,
 the RESOURCES channel, terminal transitions, YAML action parameters
-(#1058), and one ``agent_actions`` row per agent-step (#1060).
+(#1058), one ``agent_actions`` row per agent-step (#1060), and recorded
+``total_reward`` matching the training reward (#1062).
 """
 
 from __future__ import annotations
@@ -24,7 +25,7 @@ from farm.core.observations import ObservationConfig
 from farm.core.resources import Resource
 from farm.core.services.implementations import EnvironmentValidationService
 from farm.core.simulation import run_simulation
-from farm.database.models import ActionModel
+from farm.database.models import ActionModel, AgentStateModel
 
 
 @pytest.fixture
@@ -294,6 +295,104 @@ def test_gathering_range_from_config_is_respected():
     assert far_resource.amount == before, (
         f"agent 10 cells away gathered {before - far_resource.amount} with gathering_range=1"
     )
+
+
+def _wrap_training_rewards(agent, sums: dict[str, float]) -> None:
+    """Accumulate every reward passed to ``behavior.update`` for ``agent``."""
+    behavior = agent.behavior
+    if getattr(behavior, "_reward_wrapped", False):
+        return
+    original = behavior.update
+
+    def update(*args, **kwargs):
+        reward = kwargs.get("reward", args[2] if len(args) > 2 else 0.0)
+        sums[agent.agent_id] = sums.get(agent.agent_id, 0.0) + float(reward)
+        return original(*args, **kwargs)
+
+    behavior.update = update
+    behavior._reward_wrapped = True
+
+
+def _assert_recorded_reward_matches_training(agent, training_sum: float) -> None:
+    reward_comp = agent.get_component("reward")
+    assert agent.total_reward == pytest.approx(training_sum)
+    assert agent.state.total_reward == pytest.approx(training_sum)
+    if reward_comp is not None:
+        assert reward_comp.cumulative_reward == pytest.approx(training_sum)
+
+
+def test_recorded_total_reward_matches_training_reward():
+    """Every agent's recorded total equals the sum of rewards passed to ``behavior.update``."""
+    cfg = _small_config()
+    steps = 20
+    sums: dict[str, float] = {}
+    persisted: dict[str, float] = {}
+
+    def wrap_agents(env: Environment) -> None:
+        for agent in env._agent_objects.values():
+            _wrap_training_rewards(agent, sums)
+
+    def check_last_step(env: Environment, step: int) -> None:
+        wrap_agents(env)
+        if step != steps - 1:
+            return
+        env.db.logger.flush_all_buffers()
+        session = env.db.Session()
+        try:
+            rows = (
+                session.query(AgentStateModel)
+                .filter(AgentStateModel.step_number == env.time)
+                .all()
+            )
+            # Metrics persist the state after the step; ``env.time`` is the completed step.
+            if not rows:
+                latest = session.query(AgentStateModel.step_number).order_by(AgentStateModel.step_number.desc()).first()
+                if latest is not None:
+                    rows = session.query(AgentStateModel).filter(AgentStateModel.step_number == latest[0]).all()
+            for row in rows:
+                persisted[row.agent_id] = float(row.total_reward)
+        finally:
+            session.close()
+
+        agents = list(env._agent_objects.values())
+        assert agents, "no agents remained to compare"
+        for agent in agents:
+            training_sum = sums.get(agent.agent_id, 0.0)
+            _assert_recorded_reward_matches_training(agent, training_sum)
+            if agent.agent_id in persisted:
+                assert persisted[agent.agent_id] == pytest.approx(training_sum)
+
+        assert persisted, "no agent_states rows were persisted"
+        compared = [agent_id for agent_id in persisted if agent_id in sums or agent_id in env._agent_objects]
+        assert compared, "persisted totals did not overlap live agents"
+
+    _run(cfg, steps=steps, on_environment_ready=wrap_agents, on_step_end=check_last_step)
+
+
+def test_gather_probe_unifies_reward_stores():
+    """One gather step records the same training reward on every store."""
+    cfg = _small_config()
+    resource = Resource(resource_id=1, position=(10, 10), amount=10.0, max_amount=10.0, regeneration_rate=0.0)
+    env, agent = _single_agent_env(cfg, (10, 10), [resource])
+    agent.resource_level = 5.0
+    env.max_resource = 10.0
+    _force_action(agent, "gather")
+    captured: list[float] = []
+    original = agent.behavior.update
+
+    def update(*args, **kwargs):
+        captured.append(float(kwargs.get("reward", args[2] if len(args) > 2 else 0.0)))
+        return original(*args, **kwargs)
+
+    agent.behavior.update = update
+    try:
+        agent.act()
+        assert captured, "gather step did not pass a training reward"
+        training_sum = sum(captured)
+        _assert_recorded_reward_matches_training(agent, training_sum)
+        assert training_sum != 0.0
+    finally:
+        env.cleanup()
 
 
 def test_one_action_row_per_agent_step():

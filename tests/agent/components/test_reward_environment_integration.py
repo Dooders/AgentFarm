@@ -54,16 +54,14 @@ class TestRewardEnvironmentIntegration:
         # Health is managed by combat component, so we'll work with the reward component directly
         agent.alive = True
         
-        # Simulate step lifecycle
-        reward_component.on_step_start()
-        reward_component.on_step_end()
+        reward_component.record_training_reward(1.135)
         
         # Get reward through environment method
         reward = env._get_agent_reward("test_agent", None)
         
-        # Should use reward component's calculation
+        # Should use the recorded training reward
         assert reward == reward_component.step_reward
-        assert reward != 0.0
+        assert reward == 1.135
     
     def test_environment_fallback_to_original_calculation(self):
         """Test that environment returns 0.0 when no reward component."""
@@ -129,16 +127,13 @@ class TestRewardEnvironmentIntegration:
         # Health is managed by combat component, so we'll work with the reward component directly
         agent.alive = True
         
-        # Simulate step lifecycle
-        reward_component.on_step_start()
-        reward_component.on_step_end()
+        reward_component.record_training_reward(0.5)
         
         # Get reward through environment
         reward = env._get_agent_reward("custom_agent", None)
         
-        # Should use custom configuration
         assert reward == reward_component.step_reward
-        assert reward != 0.0
+        assert reward == 0.5
         
         # Verify custom config is being used
         assert reward_component.config.resource_reward_scale == 2.0
@@ -168,17 +163,14 @@ class TestRewardEnvironmentIntegration:
             # Health is managed by combat component, so we'll work with the reward component directly
             agent.alive = True
             
-            # Simulate step lifecycle
-            reward_component.on_step_start()
-            reward_component.on_step_end()
+            reward_component.record_training_reward(0.1 * (step + 1))
             
             # Get reward through environment
             reward = env._get_agent_reward("lifecycle_agent", None)
             
-            # Should have calculated reward
             assert reward == reward_component.step_reward
             assert reward != 0.0
         
         # Should have accumulated rewards
         assert len(reward_component.reward_history) == 3
-        assert reward_component.cumulative_reward != 0.0
+        assert reward_component.cumulative_reward == pytest.approx(0.6)

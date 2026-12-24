@@ -81,14 +81,14 @@ class TestRewardComponentIntegration:
         assert reward_component.step_reward == 0.0
         assert reward_component.reward_history == []
         
-        # Simulate step start
         reward_component.on_step_start()
-        assert reward_component.pre_action_state is not None
-        
-        # Simulate step end
         reward_component.on_step_end()
+        assert reward_component.reward_history == []
+        assert reward_component.cumulative_reward == 0.0
+
+        reward_component.record_training_reward(1.135)
         assert len(reward_component.reward_history) == 1
-        assert reward_component.cumulative_reward != 0.0
+        assert reward_component.cumulative_reward == 1.135
     
     def test_learning_agent_includes_reward_component(self):
         """Test that learning agents also include reward component."""
@@ -141,20 +141,11 @@ class TestRewardComponentIntegration:
         if hasattr(agent, 'age'):
             agent.age = 5
         
-        # Test step lifecycle
-        reward_component.on_step_start()
+        reward_component.record_training_reward(1.0)
         
-        # Change state through components
-        if hasattr(agent, 'resource_level'):
-            agent.resource_level += 10.0
-        # Health is managed by combat component, so we'll work with the reward component directly
-        
-        reward_component.on_step_end()
-        
-        # Should have calculated rewards
         assert len(reward_component.reward_history) == 1
-        assert reward_component.cumulative_reward != 0.0
-        assert reward_component.step_reward != 0.0
+        assert reward_component.cumulative_reward == 1.0
+        assert reward_component.step_reward == 1.0
     
     def test_reward_component_is_default_reward_system(self):
         """Test that reward component is used as the default reward system."""
@@ -174,14 +165,8 @@ class TestRewardComponentIntegration:
         if hasattr(agent, 'alive'):
             agent.alive = True
         
-        # Simulate step lifecycle
-        reward_component.on_step_start()
-        reward_component.on_step_end()
+        reward_component.record_training_reward(1.135)
         
-        # The reward component should have calculated a reward
-        assert reward_component.step_reward != 0.0
-        assert reward_component.cumulative_reward != 0.0
-        
-        # Verify the reward component provides the reward that would be used by the environment
-        expected_reward = reward_component.step_reward
-        assert expected_reward == reward_component.current_reward
+        assert reward_component.step_reward == 1.135
+        assert reward_component.cumulative_reward == 1.135
+        assert reward_component.step_reward == reward_component.current_reward

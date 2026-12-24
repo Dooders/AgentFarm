@@ -47,13 +47,13 @@ evolution search, or GPU placement stayed the same.
 | 2026-12-24 | [#1191](https://github.com/Dooders/AgentFarm/pull/1191) | `ExperimentRunner` seeds iteration `i` with `base_seed + i`, applies nested config variations, and analyses the `simulation_{id}.db` file it wrote. | Default `run_simulation` fingerprints stay the same. Multi-iteration ExperimentRunner and `Research.run_experiment` studies change: iterations diverge and analysis output is produced. | ExperimentRunner studies, research-project experiments, and any write-up that treated N iterations as N copies of one seed. |
 | 2026-12-24 | [#1193](https://github.com/Dooders/AgentFarm/pull/1193) | Replay, learning logs, collector rollouts, and `Environment.step` use the live policy's registry action index instead of `ActionType` values. | Training-off fingerprints matched. Training-on fingerprints diverged at step 40 after the first updates. | Default DQN learning runs, and any analysis that interpreted stored or logged action indices as `ActionType` values. |
 | 2026-12-24 | [#1195](https://github.com/Dooders/AgentFarm/pull/1195) | Each agent-step writes one `agent_actions` row. The executed action, core details, and learning metadata share that row. | Fingerprint matched. Recorded `agent_actions` counts and any analysis that counted those rows change: totals are about half the previous doubled values. | Analyses of saved DBs that count, group, or threshold `agent_actions`, including combat, share, and learning-experience queries. |
+| 2026-12-24 | [#1197](https://github.com/Dooders/AgentFarm/pull/1197) | Recorded `total_reward` is the cumulative training reward from `AgentCore._calculate_reward`. `RewardComponent` and action helpers no longer write a second total. | Fingerprint matched. Recorded `agent.total_reward` and `agent_states.total_reward` change to the training sum. | Analyses of reward over time, early-life fitness, and any write-up that treated `agent_states.total_reward` as the RL signal. |
 
 ## Still open on `dev`
 
 These findings still change, or still fail to honour, the engine relative to a
 finished M0 gate. A run on current `dev` is not yet an M0-engine run.
 
-- Recorded `total_reward` disagrees with the training reward ([#1062](https://github.com/Dooders/AgentFarm/issues/1062)).
 - `ddqn`, PPO, A2C, SAC, and DDPG do not train as those algorithms ([#1063](https://github.com/Dooders/AgentFarm/issues/1063), [#1064](https://github.com/Dooders/AgentFarm/issues/1064), [#1148](https://github.com/Dooders/AgentFarm/issues/1148)).
 - `DecisionConfig()` defaults disagree with `LearningConfig` ([#1065](https://github.com/Dooders/AgentFarm/issues/1065)).
 - Default observations still miss some window cells and do not persist `KNOWN_EMPTY` ([#1150](https://github.com/Dooders/AgentFarm/issues/1150), [#1134](https://github.com/Dooders/AgentFarm/issues/1134)).

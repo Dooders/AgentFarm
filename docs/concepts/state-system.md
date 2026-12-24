@@ -34,7 +34,7 @@ Captures the current state of an individual agent including its position, resour
 - `resource_level`: Current resource amount (0-1)
 - `current_health`: Current health level (0-1)
 - `is_defending`: Whether agent is in defensive stance
-- `total_reward`: Cumulative reward received
+- `total_reward`: Cumulative training reward passed to `behavior.update`
 - `age`: Number of steps agent has existed
 
 #### Factory Method
