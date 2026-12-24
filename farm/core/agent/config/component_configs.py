@@ -247,7 +247,25 @@ class AgentComponentConfig:
     
     communication: CommunicationConfig = field(default_factory=CommunicationConfig)
     """Agent-to-agent communication configuration."""
-    
+
+    device_preference: str = "auto"
+    """Compute device preference copied from ``SimulationConfig.device``.
+
+    ``AgentCore`` resolves this through ``create_device_from_config``.
+    ``cpu_threads`` is intentionally not copied here: that setting is applied
+    by the process bootstrap, and projecting it onto agents would change the
+    current CPU thread count of default runs.
+    """
+
+    device_fallback: bool = True
+    """Whether to fall back to CPU when the preferred device is unavailable."""
+
+    device_memory_fraction: float | None = None
+    """Optional CUDA memory fraction."""
+
+    device_validate_compatibility: bool = True
+    """Whether to validate tensor compatibility when moving devices."""
+
     @classmethod
     def default(cls) -> "AgentComponentConfig":
         """Create a default configuration with standard values."""
@@ -310,6 +328,11 @@ class AgentComponentConfig:
         # Extract values from simulation config with fallbacks
         agent_behavior = getattr(sim_config, 'agent_behavior', None)
         learning = getattr(sim_config, "learning", None)
+        sim_device = getattr(sim_config, "device", None)
+        device_preference = getattr(sim_device, "device_preference", "auto")
+        device_fallback = getattr(sim_device, "device_fallback", True)
+        device_memory_fraction = getattr(sim_device, "device_memory_fraction", None)
+        device_validate_compatibility = getattr(sim_device, "device_validate_compatibility", True)
         
         if agent_behavior:
             # Use values from agent_behavior config
@@ -390,4 +413,8 @@ class AgentComponentConfig:
                 reproduction_chance=reproduction_chance,
             ),
             decision=DecisionConfig(**decision_kwargs),
+            device_preference=device_preference,
+            device_fallback=device_fallback,
+            device_memory_fraction=device_memory_fraction,
+            device_validate_compatibility=device_validate_compatibility,
         )
