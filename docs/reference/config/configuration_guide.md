@@ -244,8 +244,13 @@ verbose_logging: false               # Enable verbose logging
 ```
 
 When running many small per-agent models on CPU, `cpu_threads: 1` usually avoids
-thread oversubscription and improves step time. For a single large model on CPU,
-increasing `cpu_threads` may improve throughput.
+thread oversubscription and improves step time. The default stays `1` so CPU
+runs remain deterministic; measuring more threads is later performance work.
+For a single large model on CPU, increasing `cpu_threads` may improve throughput.
+
+`device_preference` is resolved once per agent and passed to the Tianshou
+policy. `"auto"` uses CUDA when a working GPU is present and CPU otherwise.
+Default CPU runs stay on CPU.
 
 ## Visualization Configuration
 
