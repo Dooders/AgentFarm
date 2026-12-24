@@ -274,8 +274,9 @@ class TestCommunicateAction:
         mock_services.spatial_service.get_nearby.return_value = {"agents": [recipient]}
 
         reward_before = sender.total_reward
-        communicate_action(sender)
-        assert sender.total_reward > reward_before
+        result = communicate_action(sender)
+        assert result["details"]["reward_earned"] > 0
+        assert sender.total_reward == reward_before
 
     def test_communicate_no_comm_component(self, mock_services, factory):
         """Action fails gracefully when sender has no CommunicationComponent."""

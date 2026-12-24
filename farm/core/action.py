@@ -742,10 +742,6 @@ def gather_action(agent: "AgentCore") -> dict:
         # Add to agent's resources
         agent.resource_level += actual_gathered
 
-        # Calculate simple reward based on amount gathered
-        reward = actual_gathered * 0.1  # Simple reward per unit gathered
-        agent.total_reward += reward
-
         logger.debug(f"Agent {agent.agent_id} gathered {actual_gathered} resources from {min_distance:.2f} units away")
 
         return {
@@ -849,9 +845,8 @@ def share_action(agent: "AgentCore") -> dict:
         agent.resource_level -= share_amount
         target.resource_level += share_amount
 
-        # Calculate simple reward
+        # Action-detail bonus kept for logs; training reward is recorded by AgentCore.
         reward = share_amount * 0.05  # Small reward per resource shared
-        agent.total_reward += reward
 
         # Update environment's resources_shared counter
         if hasattr(agent, "metrics_service") and agent.metrics_service:
@@ -1205,10 +1200,8 @@ def defend_action(agent: "AgentCore") -> dict:
                 if healing_applied > 0:
                     logger.debug(f"Agent {agent.agent_id} healed {healing_applied} health while defending")
 
-        # Calculate simple reward for defensive action
-        # Use config value if available, otherwise fall back to default
+        # Action-detail bonus kept for logs; training reward is recorded by AgentCore.
         reward = getattr(getattr(agent.config, "action_rewards", None), "defend_success_reward", 0.02)
-        agent.total_reward += reward
 
         logger.debug(
             f"Agent {agent.agent_id} entered defensive stance for {defense_duration} turns "
@@ -1269,10 +1262,8 @@ def pass_action(agent: "AgentCore") -> dict:
         }
 
     try:
-        # Calculate small reward for strategic inaction
-        # Use config value if available, otherwise fall back to default
+        # Action-detail bonus kept for logs; training reward is recorded by AgentCore.
         reward = getattr(getattr(agent.config, "action_rewards", None), "pass_action_reward", 0.01)
-        agent.total_reward += reward
 
         logger.debug(f"Agent {agent.agent_id} chose to pass this turn")
 
@@ -1436,10 +1427,9 @@ def communicate_action(agent: "AgentCore") -> dict:
                     if recipient_id is not None:
                         break
 
-        # Small reward per successful delivery
+        # Action-detail bonus kept for logs; training reward is recorded by AgentCore.
         reward_per_msg = agent.config.communication.reward_per_message
         reward = reward_per_msg * delivered
-        agent.total_reward += reward
 
         logger.debug(
             f"Agent {agent.agent_id} broadcasted message to {delivered} agents "

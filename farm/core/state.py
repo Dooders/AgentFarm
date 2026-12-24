@@ -908,6 +908,12 @@ class AgentStateManager:
         self._state = self._state.model_copy(update={
             "total_reward": self._state.total_reward + reward,
         })
+
+    def set_total_reward(self, total_reward: float) -> None:
+        """Replace the cumulative reward."""
+        self._state = self._state.model_copy(update={
+            "total_reward": float(total_reward),
+        })
     
     def reset_reward(self) -> None:
         """Reset total reward to zero."""

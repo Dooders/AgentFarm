@@ -215,7 +215,6 @@ class AgentCore:
         self.config = config
         self.environment = environment
         self.alive = True
-        self.total_reward = 0.0
         self.generation = generation
 
         # Name of the most recently executed action this agent took.  Set in
@@ -884,6 +883,7 @@ class AgentCore:
                     train_now=train_now,
                     log_action=False,
                 )
+                self._record_training_reward(reward)
                 if not self.alive:
                     self._train_terminal_transition()
                     self._terminal_transition_stored = True
@@ -981,6 +981,20 @@ class AgentCore:
             reward += weights[action_bonus_gene]
 
         return reward
+
+    def _record_training_reward(self, reward: float) -> None:
+        """Add one training reward to the recorded cumulative total.
+
+        ``behavior.update`` is the only consumer of the training scalar. The
+        recorded total, ``agent.state.total_reward``, and ``RewardComponent``
+        history all follow that same value so analyses of ``total_reward``
+        match the learning signal.
+        """
+        self.state.add_reward(reward)
+        reward_comp = self.get_component("reward")
+        record = getattr(reward_comp, "record_training_reward", None) if reward_comp is not None else None
+        if callable(record):
+            record(reward)
 
     def _include_metabolic_cost(self) -> bool:
         """Return whether training reward should include this step's metabolism."""
@@ -1157,6 +1171,7 @@ class AgentCore:
                 # Off-turn deaths have no action row for this step.
                 log_action=False,
             )
+            self._record_training_reward(reward)
             self._train_terminal_transition()
             self._terminal_transition_stored = True
             self._last_observation = next_state
@@ -1214,6 +1229,16 @@ class AgentCore:
             )
 
     # Properties delegating to components
+
+    @property
+    def total_reward(self) -> float:
+        """Cumulative training reward recorded on ``state``."""
+        return float(self.state.total_reward)
+
+    @total_reward.setter
+    def total_reward(self, value: float) -> None:
+        """Set the cumulative recorded reward. Live steps use ``_record_training_reward``."""
+        self.state.set_total_reward(float(value))
 
     @property
     def position(self) -> tuple[float, float]:
