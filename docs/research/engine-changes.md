@@ -53,14 +53,17 @@ evolution search, or GPU placement stayed the same.
 | 2026-12-24 | [#1203](https://github.com/Dooders/AgentFarm/pull/1203) | Default non-memmap RESOURCES observations fill the square Chebyshev window, including corners, and no longer clamp a resource at `R+1` onto the edge. Default HYBRID storage persists and decays `KNOWN_EMPTY`. | Changes observations, and therefore learning and any policy that used RESOURCES or `KNOWN_EMPTY`. Training fingerprints diverge from the previous `dev`. | Learning runs, default development runs, and any analysis of resource perception or known-empty memory. Memmap resource runs already filled the square window. |
 | 2026-12-24 | [#1205](https://github.com/Dooders/AgentFarm/pull/1205) | A starvation death or an off-turn death before the agent acts writes one `pass` row to `agent_actions`, if that agent was alive at the start of the step. A death after the agent already acted, including through `Environment.step`, keeps the executed-action row. A child born during the step and killed before its first turn writes no row. | Fingerprint matched against the previous `dev`. Recorded `agent_actions` counts rise by one row per death that previously wrote none. | Analyses that count, group, or threshold `agent_actions`, including runs with starvation or combat deaths. |
 
-## Still open on `dev`
+## M0 gate on `dev`
 
-These findings still change, or still fail to honour, the engine relative to a
-finished M0 gate. A run on current `dev` is not yet an M0-engine run.
+A 200-step development run on `dev` at `66906938`, after #1205, meets the M0
+exit criterion: 53 agents moved, the RESOURCES channel maximum was
+`0.9422590732574463`, all 15 deaths stored one `done=True` transition, and
+9424 agent-steps wrote 9424 distinct `(step, agent)` `agent_actions` rows.
+Attack and share rows were present. `tests/integration/test_engine_semantics.py`
+has no remaining xfail markers, and that suite passed.
 
-The remaining M0 observation items from #1150 and #1134 are recorded in the table above. Egocentric shifting of DYNAMIC maps on movement was left as a separate design choice.
-
-A 200-step development run on `dev` after #1203 still misses one `agent_actions` row for each starvation death, because the agent returns from `step` before acting. That gap is the death-row change in #1205. The M0 gate stays open until that change is merged and the 200-step run is repeated on `dev`.
+Egocentric shifting of DYNAMIC maps on movement remains a separate design
+choice. It is not an open M0 gate item.
 
 When a later merge closes an open item, add a row to the table above.
 
