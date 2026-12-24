@@ -1,7 +1,8 @@
 """Engine-level regression tests for movement, perception, and remaining review findings.
 
 The passing tests cover findings that are already fixed on ``dev``: movement,
-the RESOURCES channel, terminal transitions, YAML action parameters
+the RESOURCES channel, square observation windows, KNOWN_EMPTY persistence,
+terminal transitions, YAML action parameters
 (#1058), one ``agent_actions`` row per agent-step (#1060), and recorded
 ``total_reward`` matching the training reward (#1062).
 """
@@ -21,7 +22,7 @@ from farm.core.agent import AgentComponentConfig, AgentFactory, AgentServices
 from farm.core.channels import Channel
 from farm.core.environment import Environment
 from farm.core.hyperparameter_chromosome import default_reward_weights
-from farm.core.observations import ObservationConfig
+from farm.core.observations import AgentObservation, ObservationConfig, StorageMode
 from farm.core.resources import Resource
 from farm.core.services.implementations import EnvironmentValidationService
 from farm.core.simulation import run_simulation
@@ -109,7 +110,15 @@ def test_resources_channel_sees_nearby_resources(agent_position, observation_rad
     config = SimulationConfig()
     config.observation = ObservationConfig(R=observation_radius)
     # (dx, dy) from the agent, including the outermost row and column of the window
-    offsets = [(2, 0), (0, -2), (-2, 2), (-observation_radius, 0), (0, observation_radius)]
+    offsets = [
+        (2, 0),
+        (0, -2),
+        (-2, 2),
+        (-observation_radius, 0),
+        (0, observation_radius),
+        (observation_radius, observation_radius),
+        (-observation_radius, -observation_radius),
+    ]
     environment = Environment(
         width=40,
         height=40,
@@ -147,8 +156,90 @@ def test_resources_channel_sees_nearby_resources(agent_position, observation_rad
             expected[observation_radius + dy, observation_radius + dx] = 0.5
         assert resources_layer.shape == (size, size)
         assert torch.allclose(resources_layer, expected)
+
+        env_obs = environment.observe("probe")
+        env_resources = torch.as_tensor(env_obs[Channel.RESOURCES])
+        assert torch.allclose(env_resources, expected)
     finally:
         environment.cleanup()
+
+
+@pytest.mark.parametrize("observation_radius", [6, 4])
+@pytest.mark.parametrize("use_bilinear", [True, False])
+def test_resource_just_outside_square_window_does_not_fill_the_edge(observation_radius, use_bilinear):
+    """A resource at Chebyshev R+1 must not leak onto the observation edge."""
+    config = SimulationConfig()
+    config.observation = ObservationConfig(R=observation_radius)
+    config.environment.use_bilinear_interpolation = use_bilinear
+    agent_position = (20.0, 20.0)
+    environment = Environment(
+        width=40,
+        height=40,
+        resource_distribution={"amount": 0},
+        config=config,
+        db_path=None,
+        max_resource=10.0,
+    )
+    try:
+        environment.resources = [
+            Resource(
+                resource_id=0,
+                position=(agent_position[0] + observation_radius + 1, agent_position[1]),
+                amount=5.0,
+                regeneration_rate=0.0,
+            )
+        ]
+        services = AgentServices(spatial_service=environment.spatial_service)
+        agent = AgentFactory(services).create_default_agent(
+            "probe",
+            agent_position,
+            config=AgentComponentConfig.from_simulation_config(config),
+            environment=environment,
+        )
+        environment.add_agent(agent)
+        environment.spatial_index.set_references(list(environment._agent_objects.values()), environment.resources)
+        environment.spatial_index.update()
+
+        resources_layer = agent._create_observation()[Channel.RESOURCES]
+        assert torch.count_nonzero(resources_layer) == 0
+        env_resources = torch.as_tensor(environment.observe("probe")[Channel.RESOURCES])
+        assert torch.count_nonzero(env_resources) == 0
+    finally:
+        environment.cleanup()
+
+
+@pytest.mark.parametrize("storage_mode_name", ["hybrid", "dense"])
+def test_known_empty_survives_default_hybrid_rebuild(storage_mode_name):
+    """KNOWN_EMPTY written on one perceive_world tick is still present after the next rebuild."""
+    storage_mode = StorageMode.HYBRID if storage_mode_name == "hybrid" else StorageMode.DENSE
+    config = ObservationConfig(R=4, storage_mode=storage_mode)
+    observation = AgentObservation(config)
+    empty_world = {
+        "RESOURCES": torch.zeros(20, 20),
+        "OBSTACLES": torch.zeros(20, 20),
+    }
+    observation.perceive_world(
+        world_layers=empty_world,
+        agent_world_pos=(10, 10),
+        self_hp01=1.0,
+        allies=[],
+        enemies=[],
+    )
+    assert observation.tensor()[Channel.KNOWN_EMPTY, 4, 4] == pytest.approx(1.0)
+
+    occupied_world = {
+        "RESOURCES": torch.zeros(20, 20),
+        "OBSTACLES": torch.zeros(20, 20),
+    }
+    occupied_world["RESOURCES"][10, 10] = 1.0
+    observation.perceive_world(
+        world_layers=occupied_world,
+        agent_world_pos=(10, 10),
+        self_hp01=1.0,
+        allies=[],
+        enemies=[],
+    )
+    assert observation.tensor()[Channel.KNOWN_EMPTY, 4, 4] == pytest.approx(config.gamma_known)
 
 
 def _agent_transitions(agent) -> list[dict]:

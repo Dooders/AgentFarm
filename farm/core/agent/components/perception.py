@@ -20,7 +20,7 @@ from farm.core.perception import PerceptionData
 from farm.utils.logging import get_logger
 
 # Import bilinear_distribute_value from spatial utilities
-from farm.utils.spatial import bilinear_distribute_value
+from farm.utils.spatial import bilinear_distribute_value, observation_resource_query_radius
 
 from .base import AgentComponent
 
@@ -344,10 +344,10 @@ class PerceptionComponent(AgentComponent):
                         copy=False,
                     )
             else:
-                # Use cached spatial query to avoid redundant calls
-                # Note: Using R+1 radius to ensure we capture resources at the edge of perception
-                # This accounts for discretization and ensures complete coverage
-                nearby = self._get_cached_spatial_query(R + 1, ["resources"])
+                # Cover the square Chebyshev window, including corners the old
+                # R+1 Euclidean query missed. Bilinear deposits also need a halo.
+                query_radius = observation_resource_query_radius(R, use_bilinear)
+                nearby = self._get_cached_spatial_query(query_radius, ["resources"])
                 nearby_resources = nearby.get("resources", [])
         except Exception as e:
             logger.warning(f"Failed to query nearby resources: {e}")
@@ -370,6 +370,7 @@ class PerceptionComponent(AgentComponent):
                     float(res.amount) / float(max_amount),
                     resource_np,
                     (S, S),
+                    clamp=False,
                 )
                 # 4 target points per bilinear distribution
                 self._perception_profile["bilinear_points"] += 4

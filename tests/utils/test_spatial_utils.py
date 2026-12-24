@@ -11,7 +11,7 @@ from hypothesis import strategies as st
 
 import torch
 
-from farm.utils.spatial import bilinear_distribute_value  # noqa: E402
+from farm.utils.spatial import bilinear_distribute_value, observation_resource_query_radius  # noqa: E402
 
 WIDTH, HEIGHT = 10, 8
 
@@ -48,6 +48,30 @@ class TestBilinearExamples:
         grid = make_grid()
         bilinear_distribute_value((WIDTH - 1.0, HEIGHT - 1.0), 1.0, grid, (WIDTH, HEIGHT))
         assert grid[HEIGHT - 1, WIDTH - 1].item() == pytest.approx(1.0)
+
+    def test_unclamped_outside_sample_does_not_land_on_the_edge(self):
+        grid = make_grid()
+        bilinear_distribute_value((WIDTH, 1.0), 1.0, grid, (WIDTH, HEIGHT), clamp=False)
+        assert grid.sum().item() == pytest.approx(0.0)
+
+    def test_unclamped_partial_overlap_keeps_only_in_grid_mass(self):
+        grid = make_grid()
+        bilinear_distribute_value((WIDTH - 0.5, 1.0), 1.0, grid, (WIDTH, HEIGHT), clamp=False)
+        assert grid[1, WIDTH - 1].item() == pytest.approx(0.5)
+        assert grid.sum().item() == pytest.approx(0.5)
+
+
+class TestObservationResourceQueryRadius:
+    def test_covers_square_corners_and_bilinear_halo(self):
+        radius = 6
+        assert observation_resource_query_radius(radius, use_bilinear=False) == pytest.approx(
+            (radius**2 + radius**2) ** 0.5
+        )
+        assert observation_resource_query_radius(radius, use_bilinear=True) == pytest.approx(
+            (radius**2 + radius**2) ** 0.5 + 1.0
+        )
+        # Old R+1 query missed the square corners at Chebyshev distance R.
+        assert observation_resource_query_radius(radius, use_bilinear=False) > radius + 1
 
 
 class TestBilinearProperties:
