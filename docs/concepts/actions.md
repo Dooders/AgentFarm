@@ -46,6 +46,12 @@ class Action:
         self.function(agent, *args, **kwargs)
 ```
 
+Live policy indices follow **registry order**, not `ActionType` values. Default agents choose, execute, store, and train on:
+
+`attack=0, move=1, gather=2, reproduce=3, share=4, defend=5, pass=6, communicate=7`
+
+`ActionType` remains an identifier enum (`DEFEND=0`, `MOVE=4`, …). `Environment.step` uses the same registry indices as the live policy.
+
 ### Action Registry
 
 A global registry for managing available actions:

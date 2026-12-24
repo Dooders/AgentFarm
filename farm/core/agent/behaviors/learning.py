@@ -9,7 +9,7 @@ from typing import Optional
 import numpy as np
 import torch
 
-from farm.core.action import Action, action_registry, action_name_to_index
+from farm.core.action import Action, action_registry, registry_action_index
 from farm.core.decision.action_weight_policy import (
     compute_action_weights,
     extract_signals,
@@ -149,9 +149,12 @@ class LearningAgentBehavior(IAgentBehavior):
             log_action: Whether to write an ``agent_actions`` row for this update
         """
         try:
-            # Convert action to index
-            action_index = action_name_to_index(action.name)
-            
+            # Store the same registry index the live policy used to execute.
+            agent = getattr(self.decision_module, "agent", None)
+            raw_actions = getattr(agent, "actions", None) if agent is not None else None
+            actions = raw_actions if isinstance(raw_actions, (list, tuple)) else None
+            action_index = registry_action_index(action.name, actions)
+
             # Update decision module
             self.decision_module.update(
                 state=state,
