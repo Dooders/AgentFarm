@@ -17,6 +17,7 @@ import torch
 from sqlalchemy import func, select
 
 from farm.config import SimulationConfig
+from farm.config.config import MemmapConfig
 from farm.core.action import move_action, registry_action_index
 from farm.core.agent import AgentComponentConfig, AgentFactory, AgentServices
 from farm.core.channels import Channel
@@ -206,6 +207,71 @@ def test_resource_just_outside_square_window_does_not_fill_the_edge(observation_
         assert torch.count_nonzero(env_resources) == 0
     finally:
         environment.cleanup()
+
+
+def test_default_and_memmap_resources_windows_match_on_square_corners():
+    """Non-memmap RESOURCES now fills the same square corners as the memmap crop."""
+    observation_radius = 6
+    agent_position = (20.0, 20.0)
+    offsets = [
+        (observation_radius, observation_radius),
+        (-observation_radius, observation_radius),
+        (observation_radius, -observation_radius),
+        (-observation_radius, -observation_radius),
+        (observation_radius, 0),
+    ]
+
+    def resources_layer(use_memmap: bool) -> torch.Tensor:
+        config = SimulationConfig()
+        config.observation = ObservationConfig(R=observation_radius)
+        config.resources.max_resource_amount = 10
+        if use_memmap:
+            config.memmap = MemmapConfig(use_for_resources=True)
+        environment = Environment(
+            width=40,
+            height=40,
+            resource_distribution={"amount": 0},
+            config=config,
+            db_path=None,
+            max_resource=10.0,
+        )
+        try:
+            environment.resources = [
+                Resource(
+                    resource_id=index,
+                    position=(agent_position[0] + dx, agent_position[1] + dy),
+                    amount=5.0,
+                    regeneration_rate=0.0,
+                )
+                for index, (dx, dy) in enumerate(offsets)
+            ]
+            environment.resource_manager.resources = environment.resources
+            if use_memmap:
+                environment.resource_manager._rebuild_memmap_from_resources()
+            services = AgentServices(spatial_service=environment.spatial_service)
+            agent = AgentFactory(services).create_default_agent(
+                "probe",
+                agent_position,
+                config=AgentComponentConfig.from_simulation_config(config),
+                environment=environment,
+            )
+            environment.add_agent(agent)
+            environment.spatial_index.set_references(
+                list(environment._agent_objects.values()), environment.resources
+            )
+            environment.spatial_index.update()
+            return agent._create_observation()[Channel.RESOURCES].clone()
+        finally:
+            environment.cleanup()
+
+    default_layer = resources_layer(False)
+    memmap_layer = resources_layer(True)
+    size = 2 * observation_radius + 1
+    expected = torch.zeros((size, size))
+    for dx, dy in offsets:
+        expected[observation_radius + dy, observation_radius + dx] = 0.5
+    assert torch.allclose(default_layer, expected)
+    assert torch.allclose(memmap_layer, expected)
 
 
 @pytest.mark.parametrize("storage_mode_name", ["hybrid", "dense"])
