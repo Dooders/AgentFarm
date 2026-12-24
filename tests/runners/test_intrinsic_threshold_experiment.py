@@ -18,6 +18,7 @@ from farm.runners.intrinsic_threshold_experiment import (
     DRIVER_FAMILIES,
     IntrinsicThresholdExperiment,
     IntrinsicThresholdExperimentConfig,
+    active_habitat_node_count,
     apply_allee_gate,
     apply_habitat_fragmentation,
     community_mix_counts,
@@ -88,6 +89,13 @@ def test_allee_gate_blocks_reproduction_below_census():
     )
 
 
+def test_active_habitat_node_count_falls_with_fragmentation():
+    assert active_habitat_node_count(8, 0.0) == 8
+    assert active_habitat_node_count(8, 0.5) == 5
+    assert active_habitat_node_count(8, 1.0) == 2
+    assert active_habitat_node_count(8, 1.0) < active_habitat_node_count(8, 0.25)
+
+
 def test_apply_habitat_fragmentation_increases_isolation():
     rng_layout = random.Random(0)
     resources = [
@@ -105,18 +113,27 @@ def test_apply_habitat_fragmentation_increases_isolation():
     before_nn = mean_nearest_neighbor_distance(
         [tuple(r.position) for r in env.resources]
     )
-    layout = apply_habitat_fragmentation(env, 1.0, random.Random(1))
-    after_nn = mean_nearest_neighbor_distance(
+    mild = apply_habitat_fragmentation(env, 0.25, random.Random(1))
+    mild_nn = mean_nearest_neighbor_distance(
         [tuple(r.position) for r in env.resources]
     )
-    assert layout["n_patches"] >= 2
-    assert after_nn < before_nn
+    assert mild["n_patches"] >= 2
+    assert mild["n_active"] == active_habitat_node_count(16, 0.25)
+    assert len(env.resources) == int(mild["n_active"])
+    assert mild_nn < before_nn
+
+    severe = apply_habitat_fragmentation(env, 1.0, random.Random(3))
+    assert severe["n_active"] == active_habitat_node_count(16, 1.0)
+    assert len(env.resources) == int(severe["n_active"])
+    assert severe["n_active"] < mild["n_active"]
 
     restored = apply_habitat_fragmentation(env, 0.0, random.Random(2))
     restored_nn = mean_nearest_neighbor_distance(
         [tuple(r.position) for r in env.resources]
     )
     assert restored["n_patches"] == 1.0
+    assert restored["n_active"] == 16
+    assert len(env.resources) == 16
     assert restored_nn == pytest.approx(before_nn)
 
 

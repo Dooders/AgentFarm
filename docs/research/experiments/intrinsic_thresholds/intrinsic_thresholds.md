@@ -11,7 +11,7 @@ The design follows the threshold types in
 | Article concept | AgentFarm driver | What is swept |
 | --- | --- | --- |
 | Ecological / climate / habitat-quality threshold | `ecological_productivity` | Resource regeneration rate |
-| Habitat fragmentation threshold | `habitat_fragmentation` | Isolation of resource patches |
+| Habitat fragmentation threshold | `habitat_fragmentation` | Isolation of resource patches and loss of usable nodes |
 | Population / minimum viable population | `population_mvp` | Founding population size |
 | Community / competitive-interaction threshold | `community_mix` | Control-agent fraction in a three-type community |
 
@@ -131,8 +131,9 @@ regime.
 
 - **Productivity** stands in for climate or habitat quality: lower
   regeneration is a poorer habitat.
-- **Fragmentation** relocates resource nodes into tighter, more numerous
-  patches, leaving unused gaps between islands.
+- **Fragmentation** removes usable resource nodes and relocates the
+  survivors into tighter, more numerous patches. Fragmentation 0 keeps
+  all eight nodes. Fragmentation 1 keeps two.
 - **MVP** changes only the founding census, split across System,
   Independent, and Control agents. An Allee gate blocks reproduction
   while fewer than `--allee-census` agents are alive.
@@ -165,10 +166,9 @@ steps 60 and 120. Rolling variance peaked during that drop.
 - Development runs cap population (`max_population`), which can hide a
   high-productivity boom. Raise the cap when studying the upper end of the
   productivity ladder.
-- Fragmentation is a spatial isolation treatment on resource nodes. It does
-  not add movement barriers; isolation acts through travel distance to food.
-  With the default eight resource nodes, the isolation index can stay nearly
-  flat even when the layout changes.
+- Fragmentation combines habitat loss with patch isolation. It does not add
+  movement barriers. The isolation index is computed on the nodes that
+  remain, so it is a layout score rather than a persistence score.
 - Intrinsic evolution confounds genotype with location and timing. Compare
   distributions across seeds, not one dramatic lineage.
 

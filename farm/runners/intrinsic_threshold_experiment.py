@@ -12,7 +12,8 @@ variables that map onto the ecology literature:
 
 - ``ecological_productivity`` — habitat quality / climate analogue,
   implemented as resource regeneration rate.
-- ``habitat_fragmentation`` — isolation of resource patches.
+- ``habitat_fragmentation`` — isolation of resource patches and loss of
+  usable habitat nodes.
 - ``population_mvp`` — founding population size (minimum viable
   population analogue).
 - ``community_mix`` — fraction of Control agents in a three-type
@@ -92,6 +93,8 @@ DEFAULT_DEGRADED_DRIVERS: Dict[str, float] = {
 }
 # Regeneration for families that do not sweep productivity. High enough that a
 # founding census above the Allee gate can persist on the scarce node layout.
+# At full fragmentation, this fraction of the original resource nodes remains.
+DEFAULT_MIN_HABITAT_FRACTION = 0.25
 DEFAULT_HABITAT_REGEN_RATE: float = 0.16
 
 ARTICLE_URL = "https://www.numberanalytics.com/blog/ultimate-guide-thresholds-wildlife-ecology"
@@ -157,11 +160,19 @@ def community_mix_counts(total: int, control_fraction: float) -> Tuple[int, int,
     return system, independent, control
 
 
-def _remember_original_resource_positions(environment: Any, resources: Sequence[Any]) -> None:
-    if getattr(environment, "_threshold_original_resource_positions", None) is None:
+def _remember_original_habitat(environment: Any, resources: Sequence[Any]) -> None:
+    if getattr(environment, "_threshold_original_resources", None) is None:
+        environment._threshold_original_resources = list(resources)
         environment._threshold_original_resource_positions = [
             tuple(resource.position) for resource in resources
         ]
+
+
+def _original_habitat(environment: Any, live_resources: Sequence[Any]) -> List[Any]:
+    saved = getattr(environment, "_threshold_original_resources", None)
+    if saved:
+        return list(saved)
+    return list(live_resources)
 
 
 def _restore_original_resource_positions(environment: Any, resources: Sequence[Any]) -> None:
@@ -170,6 +181,27 @@ def _restore_original_resource_positions(environment: Any, resources: Sequence[A
         return
     for resource, position in zip(resources, original):
         resource.position = tuple(position)
+
+
+def active_habitat_node_count(
+    n_resources: int,
+    fragmentation: float,
+    *,
+    min_fraction: float = DEFAULT_MIN_HABITAT_FRACTION,
+) -> int:
+    """Usable resource nodes left after habitat loss at this fragmentation.
+
+    Fragmentation 0 keeps every node. Higher values remove nodes linearly
+    until ``min_fraction`` of the original habitat remains.
+    """
+    if n_resources <= 0:
+        return 0
+    fragmentation = _clamp(float(fragmentation), 0.0, 1.0)
+    min_fraction = _clamp(float(min_fraction), 0.0, 1.0)
+    if fragmentation <= 0.0:
+        return n_resources
+    fraction = 1.0 - fragmentation * (1.0 - min_fraction)
+    return max(1, min(n_resources, int(round(n_resources * fraction))))
 
 
 def _refresh_resource_spatial_state(environment: Any, resources: Sequence[Any]) -> None:
@@ -195,30 +227,35 @@ def apply_habitat_fragmentation(
     fragmentation: float,
     rng: random.Random,
 ) -> Dict[str, float]:
-    """Relocate resource nodes into isolated patches.
+    """Relocate remaining resource nodes into isolated patches and drop habitat.
 
-    ``fragmentation=0`` restores the original layout when one was saved,
-    otherwise it leaves the existing layout unchanged. Higher values
-    increase patch count and tighten clusters, producing unused gaps
-    between resource islands.
+    ``fragmentation=0`` restores every original node and its saved position.
+    Higher values remove usable nodes and cluster the survivors, so agents
+    face both less habitat and longer gaps between the remaining patches.
+    Removed nodes are withheld from the live resource list until the driver
+    returns to 0.
     """
     fragmentation = _clamp(float(fragmentation), 0.0, 1.0)
-    resources = list(getattr(environment, "resources", []) or [])
+    live_resources = list(getattr(environment, "resources", []) or [])
     width = float(getattr(environment, "width", 0.0) or 0.0)
     height = float(getattr(environment, "height", 0.0) or 0.0)
-    _remember_original_resource_positions(environment, resources)
+    _remember_original_habitat(environment, live_resources)
+    resources = _original_habitat(environment, live_resources)
+    _restore_original_resource_positions(environment, resources)
     if fragmentation <= 0.0 or not resources or width <= 0.0 or height <= 0.0:
-        _restore_original_resource_positions(environment, resources)
         _refresh_resource_spatial_state(environment, resources)
         positions = [tuple(r.position) for r in resources]
         return {
             "fragmentation": fragmentation,
             "n_patches": 1.0,
+            "n_active": float(len(resources)),
             "isolation_index": habitat_isolation_index(
                 positions, width=width or 1.0, height=height or 1.0
             ),
         }
 
+    active_count = active_habitat_node_count(len(resources), fragmentation)
+    active = resources[:active_count]
     n_patches = max(2, int(round(2 + fragmentation * 6)))
     margin_x = width * 0.12
     margin_y = height * 0.12
@@ -233,18 +270,19 @@ def apply_habitat_fragmentation(
         centers.append((cx, cy))
 
     sigma = max(0.6, (1.0 - 0.85 * fragmentation) * 0.18 * min(width, height))
-    for i, resource in enumerate(resources):
+    for i, resource in enumerate(active):
         cx, cy = centers[i % n_patches]
         x = _clamp(rng.gauss(cx, sigma), 0.0, width)
         y = _clamp(rng.gauss(cy, sigma), 0.0, height)
         resource.position = (x, y)
 
-    _refresh_resource_spatial_state(environment, resources)
+    _refresh_resource_spatial_state(environment, active)
 
-    positions = [tuple(r.position) for r in resources]
+    positions = [tuple(r.position) for r in active]
     return {
         "fragmentation": fragmentation,
         "n_patches": float(n_patches),
+        "n_active": float(len(active)),
         "isolation_index": habitat_isolation_index(positions, width=width, height=height),
         "cluster_sigma": float(sigma),
     }
