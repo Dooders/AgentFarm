@@ -269,6 +269,8 @@ class AgentCore:
         self._terminal_transition_stored: bool = False
         # Step number of the single ``agent_actions`` row written for this agent.
         self._action_logged_step: Optional[int] = None
+        # True while ``Environment._process_action`` is executing this turn.
+        self._action_in_flight: bool = False
 
         # Explicit reward baselines for the current step. The pre-metabolism
         # snapshot is taken from ``self.state`` before ``on_step_start`` so
@@ -896,6 +898,10 @@ class AgentCore:
         if self.alive:
             self._last_observation = self._clone_observation(next_state_tensor)
 
+    def mark_action_logged(self, step_number: int) -> None:
+        """Record that this step already has its single ``agent_actions`` row."""
+        self._action_logged_step = step_number
+
     def _learning_action_log_fields(self, action: Action) -> Dict[str, Any]:
         """Return learning metadata for the single ``agent_actions`` row.
 
@@ -1097,7 +1103,7 @@ class AgentCore:
         # Starvation and off-turn deaths never reach ``_execute_action_body``.
         # Write the missing agent-step row here. A death during this agent's
         # own action still logs the executed action after ``execute`` returns.
-        if self._pending_transition is None:
+        if self._pending_transition is None and not self._action_in_flight:
             self._log_unacted_death_step()
 
         # Notify all components
@@ -1212,6 +1218,9 @@ class AgentCore:
         try:
             current_time = self.services.get_current_time()
             if self._action_logged_step == current_time:
+                return
+            counts_as_step = getattr(self.environment, "agent_counts_as_step_start", None)
+            if callable(counts_as_step) and not counts_as_step(self.agent_id):
                 return
 
             action = action_registry.get("pass")

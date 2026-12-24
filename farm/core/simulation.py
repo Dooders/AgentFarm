@@ -452,6 +452,7 @@ def run_simulation(
             ):
                 logger.debug("step_starting", step=step, total_steps=num_steps)
                 step_start_time = time.time()
+                environment.begin_agent_step()
                 alive_agents = environment.alive_agent_objects
                 if len(alive_agents) < 1:
                     logger.info(
@@ -485,6 +486,7 @@ def run_simulation(
                         data_logger.flush_all_buffers()
 
                 environment.update()
+                environment.end_agent_step()
                 if on_step_end is not None:
                     on_step_end(environment, step)
 
@@ -704,6 +706,7 @@ def run_simulation(
             step_start_time = time.time()
 
             # Process agents in batches
+            environment.begin_agent_step()
             alive_agents = environment.alive_agent_objects
 
             # Stop if no agents are alive
@@ -750,6 +753,7 @@ def run_simulation(
             
             # Update environment once per step
             environment.update()
+            environment.end_agent_step()
 
             # Per-step hook (e.g., chromosome telemetry).  Runs after env update
             # so consumers see the post-step state.

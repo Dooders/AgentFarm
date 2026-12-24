@@ -282,6 +282,9 @@ class Environment(AECEnv):
         self.agents = []
         self._agent_objects = {}  # Internal mapping: agent_id -> agent object
         self._alive_agents: set[str] = set()  # Set of agent_ids that are currently alive
+        # Agents alive when the current step began. Mid-step births are absent.
+        self._step_start_agent_ids: Optional[set[str]] = None
+        self._agent_step_open = False
         self.resources = []
         self.time = 0
 
@@ -626,6 +629,26 @@ class Environment(AECEnv):
             for aid, agent in self._agent_objects.items()
             if aid in self._alive_agents and getattr(agent, "alive", True)
         ]
+
+    def begin_agent_step(self) -> None:
+        """Record the agents that are alive at the start of this step.
+
+        A child born later in the step is not an agent-step for the current
+        time, so a death before its first turn must not write an action row.
+        """
+        self._step_start_agent_ids = set(self._alive_agents)
+        self._agent_step_open = True
+
+    def end_agent_step(self) -> None:
+        """Close the current step snapshot after the world advances."""
+        self._agent_step_open = False
+        self._step_start_agent_ids = None
+
+    def agent_counts_as_step_start(self, agent_id: str) -> bool:
+        """Return whether ``agent_id`` was alive when the current step began."""
+        if not self._agent_step_open or self._step_start_agent_ids is None:
+            return True
+        return agent_id in self._step_start_agent_ids
 
     def mark_positions_dirty(self) -> None:
         """Public method for agents to mark positions as dirty when they move."""
@@ -2322,8 +2345,13 @@ class Environment(AECEnv):
                 # Capture resource level before action
                 resources_before = agent.resource_level if agent else None
 
-                # Execute the action
-                action_result = action_obj.execute(agent)
+                # Execute the action. Mark the turn in flight so a death during
+                # ``execute`` does not also write the unacted-death ``pass`` row.
+                agent._action_in_flight = True
+                try:
+                    action_result = action_obj.execute(agent)
+                finally:
+                    agent._action_in_flight = False
 
                 # Log the action to the database
                 # Note: This is necessary because _process_action directly calls action_obj.execute()
@@ -2357,6 +2385,7 @@ class Environment(AECEnv):
                             reward=None,  # Reward is not available at this point; it will be calculated elsewhere in the learning system. None indicates the value is not yet available.
                             details=action_result.get("details", {}),
                         )
+                        agent.mark_action_logged(self.time)
                     except Exception as e:
                         # Log warning but don't crash on database logging failure
                         logger.warning(f"Failed to log agent action {action_name} for agent {agent_id}: {e}")
@@ -2565,6 +2594,7 @@ class Environment(AECEnv):
         # Reset cycle tracking for proper timestep semantics
         self._agents_acted_this_cycle = 0
         self._cycle_complete = False
+        self.end_agent_step()
 
         # Rebuild PettingZoo agent lists and alive-agents set from current alive agents
         self._alive_agents = {a.agent_id for a in self._agent_objects.values() if a.alive}
@@ -2612,6 +2642,9 @@ class Environment(AECEnv):
         agent_id = self.agent_selection
         agent = self._agent_objects.get(agent_id)
 
+        if not self._agent_step_open:
+            self.begin_agent_step()
+
         # Process the action
         self._process_action(agent_id, action)
 
@@ -2632,6 +2665,10 @@ class Environment(AECEnv):
             terminated = terminated or self.cached_total_resources == 0
 
             self._cycle_complete = False  # Reset for next cycle
+            self.end_agent_step()
+        elif self._cycle_complete:
+            self._cycle_complete = False
+            self.end_agent_step()
 
         # Check truncation after potential environment update
         truncated = self.time >= self.max_steps
