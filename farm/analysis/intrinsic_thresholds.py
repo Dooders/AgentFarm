@@ -330,7 +330,9 @@ def aggregate_family_sweep(
         persisted = [1.0 if bool(r.get("persisted")) else 0.0 for r in rows]
         finals = [_finite(r.get("final_population")) or 0.0 for r in rows]
         extinctions = [1.0 if bool(r.get("extinct")) else 0.0 for r in rows]
+        collapses = [1.0 if bool(r.get("collapsed")) else 0.0 for r in rows]
         diversities = [_finite(r.get("type_diversity")) or 0.0 for r in rows]
+        isolations = [_finite(r.get("isolation_index")) or 0.0 for r in rows]
         gene_lr = []
         for row in rows:
             stats = row.get("final_gene_statistics") or {}
@@ -348,8 +350,10 @@ def aggregate_family_sweep(
             "n_runs": len(rows),
             "persistence_probability": statistics.fmean(persisted) if persisted else 0.0,
             "extinction_probability": statistics.fmean(extinctions) if extinctions else 0.0,
+            "collapse_probability": statistics.fmean(collapses) if collapses else 0.0,
             "mean_final_population": statistics.fmean(finals) if finals else 0.0,
             "mean_type_diversity": statistics.fmean(diversities) if diversities else 0.0,
+            "mean_isolation_index": statistics.fmean(isolations) if isolations else 0.0,
             "mean_learning_rate": statistics.fmean(gene_lr) if gene_lr else None,
             "mean_early_warning_variance": statistics.fmean(warnings) if warnings else 0.0,
         }
@@ -380,10 +384,11 @@ def summarize_hysteresis(
     denom = healthy - degraded
     if abs(denom) > 1e-9:
         recovery_fraction = (restored - degraded) / denom
-    elif healthy > 0.0 and abs(restored - healthy) <= 1e-9:
-        recovery_fraction = 1.0
     else:
-        recovery_fraction = 0.0
+        # Controls did not separate, so recovery is how closely the restored
+        # arm matches that shared regime rather than an exact-equality test.
+        scale = max(abs(healthy), 1.0)
+        recovery_fraction = max(0.0, min(1.0, 1.0 - abs(restored - healthy) / scale))
     irreversible = restored < (0.5 * healthy) and healthy > 0.0
     return {
         "mean_healthy_final_population": healthy,

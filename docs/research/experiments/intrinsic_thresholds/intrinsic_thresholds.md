@@ -42,6 +42,9 @@ seeds, the analyzer estimates:
 
 A threshold is reported when persistence falls by at least 0.2 between
 adjacent stress-ordered levels, or when persistence first drops below 0.5.
+Persistence means the final census is at least `--mvp-floor` (default 5).
+A smaller remainder is treated as a collapsed population, matching the
+minimum-viable-population idea in the source article.
 
 ### Hysteresis
 
@@ -99,6 +102,28 @@ python scripts/run_intrinsic_threshold_experiment.py \
 | `threshold_population.png` | Mean final population vs driver |
 | `threshold_analysis.md` | Human-readable threshold and hysteresis report |
 
+## Default ecology
+
+The default world is intentionally scarce so the ladder can cross a
+threshold inside a few hundred steps:
+
+| Setting | Default |
+| --- | --- |
+| Starting resources per agent | 3 |
+| Resource nodes | 8 |
+| Regeneration amount | 1 |
+| Habitat regeneration rate (non-productivity families) | 0.16 |
+| Minimum viable census (`--mvp-floor`) | 5 |
+| Allee census (`--allee-census`) | 5 |
+| Steps | 200 |
+
+Productivity 0.0 under this ecology collapses a 30-agent founding
+population toward a handful of survivors, while 0.16 keeps a larger
+census. Below `--allee-census`, reproduction is blocked, so a founding
+population under that census cannot replace itself. Raise resources,
+lower `--mvp-floor`, or set `--allee-census 0` if you want a gentler
+regime.
+
 ## Mapping notes
 
 - **Productivity** stands in for climate or habitat quality: lower
@@ -106,19 +131,39 @@ python scripts/run_intrinsic_threshold_experiment.py \
 - **Fragmentation** relocates resource nodes into tighter, more numerous
   patches, leaving unused gaps between islands.
 - **MVP** changes only the founding census, split across System,
-  Independent, and Control agents.
+  Independent, and Control agents. An Allee gate blocks reproduction
+  while fewer than `--allee-census` agents are alive.
 - **Community mix** holds total founding size fixed and varies the Control
   fraction, with the remainder split between System and Independent agents.
 
+## Observed default run
+
+A development-environment matrix of 200 steps and seeds 42 and 7
+(52 cells) crossed two persistence thresholds:
+
+| Family | Crossing | Evidence |
+| --- | --- | --- |
+| `ecological_productivity` | Persistence fell from 1.0 at regeneration 0.16 to 0.0 at 0.08 and below | Mean final census 8.5 at 0.16; extinction at 0.0 and 0.02 |
+| `population_mvp` | Persistence fell from 1.0 at founding size 6 to 0.0 at founding size 3 | Founding 3 stayed at 3 under the Allee gate; founding 6 ended near 14 |
+| Productivity hysteresis | Restoring regeneration after a zero-regeneration interval did not recover the healthy census | Healthy 8.5, degraded 0.0, restored 1.5; irreversible under the 50% rule |
+
+Fragmentation and community mix kept persistence at 1.0 in that matrix.
+Full fragmentation lowered mean final census from 8.5 to 6.5, and a
+Control-only community dropped type diversity to 0. Those are weaker
+responses than the productivity and MVP crossings.
+
 ## Caveats
 
-- A single seed can cross or miss a threshold by chance. Use several seeds
-  before treating a driver value as a threshold.
+- A `--smoke` run only checks that the matrix and analyzer complete. It is
+  too short to cross a threshold. Use the default stress ecology and
+  several seeds before treating a driver value as a threshold.
 - Development runs cap population (`max_population`), which can hide a
   high-productivity boom. Raise the cap when studying the upper end of the
   productivity ladder.
 - Fragmentation is a spatial isolation treatment on resource nodes. It does
   not add movement barriers; isolation acts through travel distance to food.
+  With the default eight resource nodes, the isolation index can stay nearly
+  flat even when the layout changes.
 - Intrinsic evolution confounds genotype with location and timing. Compare
   distributions across seeds, not one dramatic lineage.
 

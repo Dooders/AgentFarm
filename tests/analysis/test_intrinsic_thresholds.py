@@ -78,8 +78,10 @@ def test_aggregate_family_sweep_computes_persistence_probability():
             "driver_value": 0.1,
             "persisted": True,
             "extinct": False,
+            "collapsed": False,
             "final_population": 12,
             "type_diversity": 0.8,
+            "isolation_index": 0.2,
             "early_warning": {"variance": 1.0},
             "final_gene_statistics": {"learning_rate": {"mean": 0.01}},
         },
@@ -87,8 +89,10 @@ def test_aggregate_family_sweep_computes_persistence_probability():
             "driver_value": 0.1,
             "persisted": False,
             "extinct": True,
+            "collapsed": True,
             "final_population": 0,
             "type_diversity": 0.0,
+            "isolation_index": 0.4,
             "early_warning": {"variance": 4.0},
             "final_gene_statistics": {},
         },
@@ -96,15 +100,21 @@ def test_aggregate_family_sweep_computes_persistence_probability():
             "driver_value": 0.2,
             "persisted": True,
             "extinct": False,
+            "collapsed": True,
             "final_population": 20,
             "type_diversity": 1.0,
+            "isolation_index": 0.6,
             "early_warning": {"variance": 0.5},
             "final_gene_statistics": {"learning_rate": {"mean": 0.02}},
         },
     ]
     summary = aggregate_family_sweep("ecological_productivity", rows)
     assert summary.levels[0]["persistence_probability"] == pytest.approx(0.5)
+    assert summary.levels[0]["collapse_probability"] == pytest.approx(0.5)
+    assert summary.levels[1]["collapse_probability"] == pytest.approx(1.0)
     assert summary.levels[1]["mean_final_population"] == pytest.approx(20.0)
+    assert summary.levels[0]["mean_isolation_index"] == pytest.approx(0.3)
+    assert summary.levels[1]["mean_isolation_index"] == pytest.approx(0.6)
     assert summary.threshold is not None
 
 
@@ -127,3 +137,18 @@ def test_summarize_hysteresis_full_recovery_when_regimes_match():
     )
     assert result["recovery_fraction"] == pytest.approx(1.0)
     assert result["irreversible"] is False
+
+
+def test_summarize_hysteresis_scores_near_match_when_controls_agree():
+    result = summarize_hysteresis(
+        degraded_final=[10],
+        restored_final=[9],
+        healthy_final=[10],
+    )
+    assert result["recovery_fraction"] == pytest.approx(0.9)
+    zero = summarize_hysteresis(
+        degraded_final=[0],
+        restored_final=[0],
+        healthy_final=[0],
+    )
+    assert zero["recovery_fraction"] == pytest.approx(1.0)

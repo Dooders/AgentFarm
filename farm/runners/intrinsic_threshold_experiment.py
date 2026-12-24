@@ -30,7 +30,7 @@ import math
 import os
 import random
 from collections import Counter
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from typing import Any, Dict, List, Literal, Mapping, Optional, Sequence, Tuple
 
 from farm.analysis.intrinsic_thresholds import (
@@ -75,9 +75,9 @@ HYSTERESIS_FAMILIES: Tuple[DriverFamily, ...] = (
 )
 
 DEFAULT_DRIVER_LEVELS: Dict[str, Tuple[float, ...]] = {
-    "ecological_productivity": (0.02, 0.05, 0.08, 0.12, 0.16),
+    "ecological_productivity": (0.0, 0.02, 0.04, 0.08, 0.16),
     "habitat_fragmentation": (0.0, 0.25, 0.5, 0.75, 1.0),
-    "population_mvp": (6.0, 12.0, 18.0, 24.0, 30.0),
+    "population_mvp": (3.0, 6.0, 12.0, 18.0, 30.0),
     "community_mix": (0.0, 0.25, 0.5, 0.75, 1.0),
 }
 
@@ -86,9 +86,12 @@ DEFAULT_HEALTHY_DRIVERS: Dict[str, float] = {
     "habitat_fragmentation": 0.0,
 }
 DEFAULT_DEGRADED_DRIVERS: Dict[str, float] = {
-    "ecological_productivity": 0.02,
+    "ecological_productivity": 0.0,
     "habitat_fragmentation": 1.0,
 }
+# Regeneration for families that do not sweep productivity. High enough that a
+# founding census above the Allee gate can persist on the scarce node layout.
+DEFAULT_HABITAT_REGEN_RATE: float = 0.16
 
 ARTICLE_URL = "https://www.numberanalytics.com/blog/ultimate-guide-thresholds-wildlife-ecology"
 
@@ -107,6 +110,38 @@ def split_population(total: int) -> Tuple[int, int, int]:
     independent = base + (1 if remainder > 1 else 0)
     control = base
     return system, independent, control
+
+
+def apply_allee_gate(environment: Any, allee_census: int) -> None:
+    """Block reproduction while the living census is below *allee_census*.
+
+    Wildlife MVP thresholds often include an Allee effect: once a population
+    is too small, it cannot replace itself. A census of 0 disables the gate.
+    """
+    if allee_census <= 0:
+        return
+    alive = list(getattr(environment, "alive_agent_objects", []) or [])
+    blocked = len(alive) < int(allee_census)
+    behavior = getattr(getattr(environment, "config", None), "agent_behavior", None)
+    open_chance = float(
+        getattr(behavior, "reproduction_chance", 0.5) if behavior is not None else 0.5
+    )
+    target = 0.0 if blocked else open_chance
+    for agent in alive:
+        config = getattr(agent, "config", None)
+        reproduction = getattr(config, "reproduction", None)
+        if config is None or reproduction is None:
+            continue
+        if float(getattr(reproduction, "reproduction_chance", open_chance)) == target:
+            continue
+        updated = replace(reproduction, reproduction_chance=target)
+        config.reproduction = updated
+        component = None
+        getter = getattr(agent, "get_component", None)
+        if callable(getter):
+            component = getter("reproduction")
+        if component is not None and getattr(component, "config", None) is not None:
+            component.config = updated
 
 
 def community_mix_counts(total: int, control_fraction: float) -> Tuple[int, int, int]:
@@ -231,7 +266,6 @@ class IntrinsicThresholdExperimentConfig:
     """Configuration for :class:`IntrinsicThresholdExperiment`."""
 
     num_steps: int = 200
-    seed: int = 42
     seeds: Tuple[int, ...] = (42,)
     output_dir: str = "experiments/intrinsic_thresholds"
     families: Tuple[str, ...] = DRIVER_FAMILIES
@@ -239,16 +273,18 @@ class IntrinsicThresholdExperimentConfig:
     driver_levels: Dict[str, Tuple[float, ...]] = field(
         default_factory=lambda: dict(DEFAULT_DRIVER_LEVELS)
     )
-    community_total: int = 30
+    community_total: int = 18
     early_warning_window: int = 20
-    mvp_floor: int = 1
+    mvp_floor: int = 5
+    allee_census: int = 5
+    habitat_regen_rate: float = DEFAULT_HABITAT_REGEN_RATE
     mutation_rate: float = 0.15
     mutation_scale: float = 0.1
     mutation_mode: MutationMode = MutationMode.GAUSSIAN
     boundary_mode: BoundaryMode = BoundaryMode.REFLECT
-    initial_agent_resource_level: float = 12.0
-    initial_resource_count: int = 30
-    resource_regen_amount: int = 3
+    initial_agent_resource_level: float = 3.0
+    initial_resource_count: int = 8
+    resource_regen_amount: int = 1
     healthy_drivers: Dict[str, float] = field(
         default_factory=lambda: dict(DEFAULT_HEALTHY_DRIVERS)
     )
@@ -273,6 +309,10 @@ class IntrinsicThresholdExperimentConfig:
             raise ValueError("early_warning_window must be at least 2.")
         if self.mvp_floor < 1:
             raise ValueError("mvp_floor must be at least 1.")
+        if self.allee_census < 0:
+            raise ValueError("allee_census must be non-negative.")
+        if not 0.0 <= float(self.habitat_regen_rate) <= 1.0:
+            raise ValueError("habitat_regen_rate must be in [0, 1].")
         if self.initial_resource_count < 0:
             raise ValueError("initial_resource_count must be non-negative.")
         if self.resource_regen_amount < 0:
@@ -303,6 +343,7 @@ class ThresholdRunMetrics:
     initial_population: int
     extinct: bool
     persisted: bool
+    collapsed: bool
     type_counts: Dict[str, int]
     type_diversity: float
     isolation_index: float
@@ -557,9 +598,11 @@ class IntrinsicThresholdExperiment:
                     height=float(environment.height),
                 )
             initial_population = len(list(environment.alive_agent_objects))
+            apply_allee_gate(environment, self.config.allee_census)
             _record(environment)
 
         def _on_step_end(environment: Any, step: int) -> None:
+            apply_allee_gate(environment, self.config.allee_census)
             if schedule == "degrade_then_restore":
                 current_phase = hysteresis_phase(step + 1, self.config.num_steps)
                 if current_phase == "healthy":
@@ -598,6 +641,9 @@ class IntrinsicThresholdExperiment:
         min_population = min(population_series)
         extinct = final_population <= 0
         persisted = final_population >= self.config.mvp_floor
+        collapsed = (not persisted) or (
+            initial_population > 0 and final_population < 0.5 * initial_population
+        )
         metrics = ThresholdRunMetrics(
             family=family,
             protocol=protocol,
@@ -609,6 +655,7 @@ class IntrinsicThresholdExperiment:
             initial_population=initial_population,
             extinct=extinct,
             persisted=persisted,
+            collapsed=collapsed,
             type_counts=latest_type_counts,
             type_diversity=shannon_diversity(latest_type_counts),
             isolation_index=isolation_index,
@@ -638,9 +685,7 @@ class IntrinsicThresholdExperiment:
         )
         run_config.resources.initial_resources = int(self.config.initial_resource_count)
         run_config.resources.resource_regen_amount = int(self.config.resource_regen_amount)
-        run_config.resources.resource_regen_rate = float(
-            self.config.healthy_drivers["ecological_productivity"]
-        )
+        run_config.resources.resource_regen_rate = float(self.config.habitat_regen_rate)
 
     def _apply_driver(
         self,

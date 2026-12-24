@@ -111,12 +111,18 @@ def _write_markdown(summary: Dict[str, Any], analysis: Dict[str, Any], path: Pat
                 f"Estimated threshold at driver `{driver}` via `{rule}`. {notes}"
             )
         lines.append("")
-        lines.append("| driver | persistence | mean final population | extinction |")
-        lines.append("| ---: | ---: | ---: | ---: |")
+        lines.append(
+            "| driver | persistence | collapse | mean final population | extinction | diversity | isolation |"
+        )
+        lines.append("| ---: | ---: | ---: | ---: | ---: | ---: | ---: |")
         for row in family_summary.get("levels") or []:
+            collapse = float(row.get("collapse_probability") or 0.0)
+            diversity = float(row.get("mean_type_diversity") or 0.0)
+            isolation = float(row.get("mean_isolation_index") or 0.0)
             lines.append(
                 f"| {row['driver_value']} | {row['persistence_probability']:.2f} | "
-                f"{row['mean_final_population']:.2f} | {row['extinction_probability']:.2f} |"
+                f"{collapse:.2f} | {row['mean_final_population']:.2f} | "
+                f"{row['extinction_probability']:.2f} | {diversity:.2f} | {isolation:.2f} |"
             )
         lines.append("")
 

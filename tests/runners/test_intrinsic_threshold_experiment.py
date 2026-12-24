@@ -13,10 +13,12 @@ import pytest
 
 from farm.analysis.intrinsic_thresholds import mean_nearest_neighbor_distance
 from farm.config import SimulationConfig
+from farm.core.agent.config.component_configs import ReproductionConfig
 from farm.runners.intrinsic_threshold_experiment import (
     DRIVER_FAMILIES,
     IntrinsicThresholdExperiment,
     IntrinsicThresholdExperimentConfig,
+    apply_allee_gate,
     apply_habitat_fragmentation,
     community_mix_counts,
     hysteresis_phase,
@@ -50,6 +52,40 @@ def test_hysteresis_phase_thirds():
 def test_config_rejects_unknown_family():
     with pytest.raises(ValueError):
         IntrinsicThresholdExperimentConfig(families=("not_a_family",))
+
+
+def test_config_rejects_negative_allee_census():
+    with pytest.raises(ValueError):
+        IntrinsicThresholdExperimentConfig(allee_census=-1)
+
+
+def test_allee_gate_blocks_reproduction_below_census():
+    agents = [
+        SimpleNamespace(
+            config=SimpleNamespace(reproduction=ReproductionConfig(reproduction_chance=0.5)),
+            get_component=None,
+        )
+        for _ in range(2)
+    ]
+    env = SimpleNamespace(
+        alive_agent_objects=agents,
+        config=SimpleNamespace(agent_behavior=SimpleNamespace(reproduction_chance=0.5)),
+    )
+    apply_allee_gate(env, 5)
+    assert all(agent.config.reproduction.reproduction_chance == 0.0 for agent in agents)
+
+    env.alive_agent_objects = agents + [
+        SimpleNamespace(
+            config=SimpleNamespace(reproduction=ReproductionConfig(reproduction_chance=0.0)),
+            get_component=None,
+        )
+        for _ in range(3)
+    ]
+    apply_allee_gate(env, 5)
+    assert all(
+        agent.config.reproduction.reproduction_chance == 0.5
+        for agent in env.alive_agent_objects
+    )
 
 
 def test_apply_habitat_fragmentation_increases_isolation():
@@ -198,6 +234,7 @@ def test_runner_marks_extinction_when_population_crashes():
         result = experiment.run()
     assert result.runs[0].extinct is True
     assert result.runs[0].persisted is False
+    assert result.runs[0].collapsed is True
     assert result.runs[0].final_population == 0
 
 

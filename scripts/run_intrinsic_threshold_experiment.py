@@ -99,8 +99,10 @@ def _build_parser() -> argparse.ArgumentParser:
         default=DEFAULT_DRIVER_LEVELS["community_mix"],
         help="Comma-separated Control-agent fractions in [0, 1].",
     )
-    parser.add_argument("--community-total", type=int, default=30)
-    parser.add_argument("--mvp-floor", type=int, default=1)
+    parser.add_argument("--community-total", type=int, default=18)
+    parser.add_argument("--mvp-floor", type=int, default=5)
+    parser.add_argument("--allee-census", type=int, default=5)
+    parser.add_argument("--habitat-regen-rate", type=float, default=0.16)
     parser.add_argument("--mutation-rate", type=float, default=0.15)
     parser.add_argument("--mutation-scale", type=float, default=0.1)
     parser.add_argument(
@@ -115,9 +117,9 @@ def _build_parser() -> argparse.ArgumentParser:
         default=BoundaryMode.REFLECT.value,
         choices=[mode.value for mode in BoundaryMode],
     )
-    parser.add_argument("--initial-agent-resource-level", type=float, default=12.0)
-    parser.add_argument("--initial-resource-count", type=int, default=30)
-    parser.add_argument("--resource-regen-amount", type=int, default=3)
+    parser.add_argument("--initial-agent-resource-level", type=float, default=3.0)
+    parser.add_argument("--initial-resource-count", type=int, default=8)
+    parser.add_argument("--resource-regen-amount", type=int, default=1)
     parser.add_argument(
         "--smoke",
         action="store_true",
@@ -159,7 +161,6 @@ def _config_from_args(args: argparse.Namespace) -> IntrinsicThresholdExperimentC
         community_total = 9
     return IntrinsicThresholdExperimentConfig(
         num_steps=num_steps,
-        seed=seeds[0],
         seeds=seeds,
         output_dir=args.output_dir,
         families=families,
@@ -167,6 +168,8 @@ def _config_from_args(args: argparse.Namespace) -> IntrinsicThresholdExperimentC
         driver_levels=driver_levels,
         community_total=community_total,
         mvp_floor=int(args.mvp_floor),
+        allee_census=int(args.allee_census),
+        habitat_regen_rate=float(args.habitat_regen_rate),
         mutation_rate=float(args.mutation_rate),
         mutation_scale=float(args.mutation_scale),
         mutation_mode=MutationMode(args.mutation_mode),
