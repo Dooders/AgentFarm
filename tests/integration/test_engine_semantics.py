@@ -1,9 +1,9 @@
 """Engine-level regression tests for movement, perception, and remaining review findings.
 
 The passing tests cover findings that are already fixed on ``dev``: movement,
-the RESOURCES channel, and terminal transitions. The two ``xfail(strict=True)``
-tests encode findings that are still open: YAML ``gathering_range`` is ignored
-(#1058) and each agent-step writes two ``agent_actions`` rows (#1060).
+the RESOURCES channel, terminal transitions, and YAML action parameters
+(#1058). The remaining ``xfail(strict=True)`` test encodes double action
+logging (#1060): each agent-step writes two ``agent_actions`` rows.
 
 ``pytest.ini`` sets ``xfail_strict = true``: when a fix lands the corresponding
 test starts passing, the strict xfail fails the suite, and the marker must be
@@ -288,10 +288,6 @@ def _force_action(agent, name: str) -> None:
     agent.behavior.decision_module.decide_action = decide
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason=f"M0-C: gather_action uses getattr(agent.config, 'gathering_range', 30); YAML value never reaches the action ({REVIEW} s2.5)",
-)
 def test_gathering_range_from_config_is_respected():
     cfg = _small_config()
     cfg.agent_behavior.gathering_range = 1

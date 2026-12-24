@@ -12,6 +12,7 @@ from farm.core.action import (
     reproduce_action,
     validate_action_result,
 )
+from farm.core.agent.config.component_configs import ActionConfig, AgentComponentConfig
 
 
 class TestActionExtended(unittest.TestCase):
@@ -75,9 +76,9 @@ class TestActionExtended(unittest.TestCase):
         agent.resource_level = 1.0
         agent.total_reward = 0.0
         agent.environment = environment
-        agent.config = Mock()
-        agent.config.gathering_range = 30
-        agent.config.max_gather_amount = 5.0
+        agent.config = AgentComponentConfig(
+            action=ActionConfig(gathering_range=30, max_gather_amount=5.0),
+        )
         agent.spatial_service.get_nearby.return_value = {"resources": [resource]}
 
         result = gather_action(agent)

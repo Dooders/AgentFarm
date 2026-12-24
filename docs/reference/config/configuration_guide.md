@@ -122,6 +122,9 @@ base_consumption_rate: 0.15         # Resources consumed per step
 max_movement: 8                     # Maximum cells per movement
 gathering_range: 30                 # Maximum distance for gathering
 max_gather_amount: 3                # Maximum resources gathered per action
+share_range: 30.0                   # Maximum distance for sharing
+share_amount: 2                     # Resources transferred by share
+min_keep_resources: 5               # Resources the sharer must retain
 territory_range: 30                 # Territorial range for behavior decisions
 
 # Action probability modifiers
@@ -143,6 +146,9 @@ starting_health: 100.0              # Initial agent health
 attack_range: 20.0                  # Maximum attack distance
 attack_base_damage: 10.0            # Base damage per attack
 attack_kill_reward: 5.0             # Reward for killing another agent
+defense_duration: 3                 # Turns a defend action lasts
+defense_healing: 1                  # Health restored by defend
+defense_cost: 0                     # Resource cost to defend
 ```
 
 ### Agent-Specific Parameters
