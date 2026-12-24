@@ -325,62 +325,19 @@ class PrioritizedReplayBuffer(ExperienceReplayBuffer):
             value = value.detach().to(device="cpu").numpy()
         return np.array(value, dtype=np.float32, copy=True, order="C")
 
-    def _successor_index(self, index: int) -> Optional[int]:
-        """Return the ring index of the chronologically next stored transition."""
-        n = len(self.buffer)
-        if n < 2:
-            return None
-        if n < self.max_size:
-            successor = index + 1
-            return successor if successor < n else None
-        successor = (index + 1) % self.max_size
-        newest = (self.position - 1) % self.max_size
-        if index == newest:
-            return None
-        return successor
-
-    def _refresh_observation_views(self) -> None:
-        """Point experience dicts at the current ring / fallback storage."""
-        if self._states is None:
-            return
-        for index, experience in enumerate(self.buffer):
-            experience["state"] = self._states[index]
-            if self._next_aliased[index]:
-                successor = self._successor_index(index)
-                if successor is None:
-                    fallback = self._next_fallback[index]
-                    if fallback is None:
-                        fallback = np.array(experience["next_state"], dtype=np.float32, copy=True)
-                        self._next_fallback[index] = fallback
-                    self._next_aliased[index] = False
-                    experience["next_state"] = fallback
-                else:
-                    experience["next_state"] = self._states[successor]
-            else:
-                fallback = self._next_fallback[index]
-                if fallback is not None:
-                    experience["next_state"] = fallback
-
     def _ensure_state_storage(self, observation: np.ndarray, min_count: int) -> None:
-        """Grow the contiguous state ring so ``min_count`` slots are writable."""
+        """Allocate the contiguous state ring so ``min_count`` slots are writable."""
         shape = tuple(int(dim) for dim in observation.shape)
         if self._states is None:
-            capacity = min(self.max_size, max(1, min_count))
-            self._states = np.empty((capacity, *shape), dtype=np.float32)
+            self._states = np.empty((self.max_size, *shape), dtype=np.float32)
             self._obs_shape = shape
             return
         if shape != self._obs_shape:
             raise ValueError(
                 f"observation shape {shape} does not match replay buffer shape {self._obs_shape}"
             )
-        capacity = int(self._states.shape[0])
-        if min_count <= capacity:
-            return
-        new_capacity = min(self.max_size, max(min_count, capacity * 2))
-        grown = np.empty((new_capacity, *shape), dtype=np.float32)
-        grown[:capacity] = self._states
-        self._states = grown
-        self._refresh_observation_views()
+        if min_count > int(self._states.shape[0]):
+            raise ValueError("replay ring capacity is smaller than the write index")
 
     def _materialize_next_state(self, index: int) -> None:
         """Replace an aliased ``next_state`` with an owned fallback copy."""
