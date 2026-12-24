@@ -10,8 +10,42 @@ from copy import deepcopy
 from dataclasses import dataclass, field
 from typing import Any
 
+from farm.config.config import LearningConfig
 from farm.core.decision.config import DecisionConfig
 from farm.core.observations import resolve_observation_config
+from farm.utils.logging import get_logger
+
+logger = get_logger(__name__)
+
+_DQN_DEFAULT_FIELDS = (
+    ("gamma", "gamma"),
+    ("memory_size", "memory_size"),
+    ("memory_size", "rl_buffer_size"),
+    ("dqn_hidden_size", "dqn_hidden_size"),
+)
+
+
+def dqn_config_conflicts(learning: Any, decision: Any) -> list[str]:
+    """Return DQN fields that disagree between a learning config and a decision config."""
+    conflicts: list[str] = []
+    for learning_field, decision_field in _DQN_DEFAULT_FIELDS:
+        if not hasattr(learning, learning_field) or not hasattr(decision, decision_field):
+            continue
+        learning_value = getattr(learning, learning_field)
+        decision_value = getattr(decision, decision_field)
+        if learning_value != decision_value:
+            conflicts.append(
+                f"{learning_field}/{decision_field}: learning={learning_value} decision={decision_value}"
+            )
+    return conflicts
+
+
+def warn_if_dqn_defaults_disagree() -> list[str]:
+    """Warn when ``LearningConfig`` and ``DecisionConfig`` class defaults diverge."""
+    conflicts = dqn_config_conflicts(LearningConfig(), DecisionConfig())
+    if conflicts:
+        logger.warning("dqn_default_sets_disagree", conflicts=conflicts)
+    return conflicts
 
 
 @dataclass(frozen=True)
@@ -439,6 +473,7 @@ class AgentComponentConfig:
             base_attack_strength = 10.0
             base_defense_strength = 5.0
         
+        warn_if_dqn_defaults_disagree()
         decision_kwargs = {}
         if learning:
             # Each YAML ``learning.*`` knob can flow into one or more

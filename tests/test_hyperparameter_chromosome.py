@@ -353,7 +353,7 @@ class TestAdditionalContinuousGenes(unittest.TestCase):
 
     def test_default_chromosome_contains_gamma(self):
         chromosome = default_hyperparameter_chromosome()
-        self.assertAlmostEqual(chromosome.get_value("gamma"), 0.99)
+        self.assertAlmostEqual(chromosome.get_value("gamma"), 0.95)
 
     def test_gamma_gene_bounds_valid(self):
         chromosome = chromosome_from_values({"gamma": 0.0})
@@ -639,7 +639,7 @@ class TestHyperparameterCrossover(unittest.TestCase):
         # With include_fixed=True and deterministic RNG, suffix should come from parent_b.
         self.assertIn(child.get_value("learning_rate"), (0.01, 0.5))
         self.assertIn(child.get_value("epsilon_decay"), (0.8, 0.9))
-        self.assertIn(child.get_value("memory_size"), (10000.0,))
+        self.assertIn(child.get_value("memory_size"), (2000.0,))
 
     def test_uniform_crossover_uses_probability_for_parent_b(self):
         parent_a = chromosome_from_values({"learning_rate": 0.01})
@@ -1319,7 +1319,7 @@ class TestMemorySizeGeneBound(unittest.TestCase):
     def test_learning_config_defaults_clamp_to_r_scaled_cap(self):
         decision_cap = float(compute_max_memory_size(observation_radius=9))
         decision_chromosome = chromosome_from_learning_config(
-            DecisionConfig(),
+            DecisionConfig(memory_size=10000),
             observation_radius=9,
         )
         self.assertEqual(decision_chromosome.get_value("memory_size"), decision_cap)
@@ -1392,7 +1392,7 @@ class TestMemorySizeGeneBound(unittest.TestCase):
             )
 
     def test_learning_config_clamps_defaults_when_radius_shrinks_cap(self):
-        decision = DecisionConfig()
+        decision = DecisionConfig(memory_size=10000)
         self.assertEqual(decision.memory_size, 10000)
         cap = compute_max_memory_size(observation_radius=9)
         self.assertLess(cap, decision.memory_size)

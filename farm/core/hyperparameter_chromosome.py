@@ -431,7 +431,7 @@ _EPSILON_DECAY_GENE_MIN = math.ldexp(1.0, -1074)
 # Matches ObservationConfig.R default and float32 state/next_state storage.
 DEFAULT_OBSERVATION_RADIUS = 6
 MEMORY_SIZE_GENE_MIN = 1.0
-MEMORY_SIZE_GENE_DEFAULT = 10000.0
+MEMORY_SIZE_GENE_DEFAULT = 2000.0
 MEMORY_SIZE_GENE_MAX_CAP = 20_000
 _FLOAT32_BYTES = 4
 _TRANSITION_STATE_COPIES = 2  # state + next_state
@@ -569,10 +569,10 @@ DEFAULT_HYPERPARAMETER_GENES: Tuple[HyperparameterGene, ...] = (
     HyperparameterGene(
         name="gamma",
         value_type=GeneValueType.REAL,
-        value=0.99,
+        value=0.95,
         min_value=0.0,
         max_value=1.0,
-        default=0.99,
+        default=0.95,
         evolvable=True,
     ),
     HyperparameterGene(
@@ -641,10 +641,10 @@ DEFAULT_HYPERPARAMETER_GENES: Tuple[HyperparameterGene, ...] = (
     HyperparameterGene(
         name="dqn_hidden_size",
         value_type=GeneValueType.REAL,
-        value=64.0,
+        value=24.0,
         min_value=8.0,
         max_value=512.0,
-        default=64.0,
+        default=24.0,
         evolvable=True,
     ),
     HyperparameterGene(

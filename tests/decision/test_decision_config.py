@@ -30,13 +30,13 @@ class TestBaseDQNConfig(unittest.TestCase):
         config = BaseDQNConfig()
 
         self.assertEqual(config.target_update_freq, 100)
-        self.assertEqual(config.memory_size, 10000)
+        self.assertEqual(config.memory_size, 2000)
         self.assertEqual(config.learning_rate, 0.001)
-        self.assertEqual(config.gamma, 0.99)
+        self.assertEqual(config.gamma, 0.95)
         self.assertEqual(config.epsilon_start, 1.0)
         self.assertEqual(config.epsilon_min, 0.01)
         self.assertEqual(config.epsilon_decay, 0.995)
-        self.assertEqual(config.dqn_hidden_size, 64)
+        self.assertEqual(config.dqn_hidden_size, 24)
         self.assertEqual(config.batch_size, 32)
         self.assertEqual(config.tau, 0.005)
         self.assertIsNone(config.seed)
@@ -147,7 +147,7 @@ class TestBaseDQNConfig(unittest.TestCase):
         self.assertIsInstance(config_dict, dict)
         self.assertEqual(config_dict["learning_rate"], 0.002)
         self.assertEqual(config_dict["seed"], 123)
-        self.assertEqual(config_dict["gamma"], 0.99)  # Default value
+        self.assertEqual(config_dict["gamma"], 0.95)  # Default value
 
 
 class TestDecisionConfig(unittest.TestCase):
@@ -168,7 +168,7 @@ class TestDecisionConfig(unittest.TestCase):
         self.assertEqual(config.algorithm_type, "dqn")
         self.assertEqual(config.algorithm_params, {})
         self.assertEqual(config.rl_state_dim, 8)
-        self.assertEqual(config.rl_buffer_size, 10000)
+        self.assertEqual(config.rl_buffer_size, 2000)
         self.assertEqual(config.rl_batch_size, 32)
         self.assertEqual(config.rl_train_freq, 4)
 
@@ -425,7 +425,7 @@ class TestDefaultConfigurations(unittest.TestCase):
         """Test DEFAULT_DQN_CONFIG."""
         self.assertIsInstance(DEFAULT_DQN_CONFIG, BaseDQNConfig)
         self.assertEqual(DEFAULT_DQN_CONFIG.learning_rate, 0.001)
-        self.assertEqual(DEFAULT_DQN_CONFIG.gamma, 0.99)
+        self.assertEqual(DEFAULT_DQN_CONFIG.gamma, 0.95)
 
     def test_default_configs_are_frozen(self):
         """Test that default configs have expected default values."""
