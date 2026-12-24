@@ -400,11 +400,11 @@ class PrioritizedReplayBuffer(ExperienceReplayBuffer):
             if self._next_aliased[previous]:
                 self._materialize_next_state(previous)
 
-        self._ensure_state_storage(state_copy, index + 1)
         if next_copy.shape != state_copy.shape:
             raise ValueError(
                 f"next_state shape {tuple(next_copy.shape)} does not match state shape {tuple(state_copy.shape)}"
             )
+        self._ensure_state_storage(state_copy, index + 1)
 
         self._states[index] = state_copy
         self._next_fallback[index] = next_copy
