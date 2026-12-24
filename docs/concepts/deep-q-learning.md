@@ -54,6 +54,8 @@ In the active Tianshou DQN path:
 
 The active wrappers use `PrioritizedReplayBuffer` (`farm/core/decision/algorithms/rl_base.py`), which supports:
 
+- **Copy-on-store** of `state` and `next_state` so live `dense_cache` updates cannot rewrite historical observations.
+- **Contiguous float32 ring storage** with consecutive `next_state` deduplication: a non-terminal `next_state` that matches the following stored `state` is kept by reference.
 - **Uniform replay** and **prioritized replay** behind one API.
 - New transitions inserted with current max priority (or `1.0` initially).
 - Sample output that always includes:
