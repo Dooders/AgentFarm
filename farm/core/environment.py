@@ -1445,9 +1445,16 @@ class Environment(AECEnv):
                     # the checker loop on the first False, so the same absent ID
                     # is never queried twice within a single add_agent call.
                     return result
-                except Exception:
-                    # If database query fails, assume it doesn't exist
-                    return False
+                except Exception as exc:
+                    # Fail closed: a query error is not evidence that the ID is free.
+                    logger.error(
+                        "genome_id_existence_check_failed",
+                        simulation_id=self.simulation_id,
+                        genome_id=genome_id,
+                        error_type=type(exc).__name__,
+                        error_message=str(exc),
+                    )
+                    raise
 
             genome_id = self.identity.genome_id(
                 parent_ids=parent_ids,

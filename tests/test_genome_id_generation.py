@@ -370,6 +370,92 @@ class TestGenomeIdGeneration(unittest.TestCase):
             self.assertIsNotNone(agent_obj)
             self.assertIn(agent_obj.genome_id, self.env._genome_id_cache)
 
+    def _persisted_agent_genomes(self):
+        """Return persisted (agent_id, genome_id) rows for this simulation."""
+        self.env.db.logger.flush_all_buffers()
+        conn = sqlite3.connect(self.db_path)
+        try:
+            cursor = conn.cursor()
+            cursor.execute(
+                "SELECT agent_id, genome_id FROM agents WHERE simulation_id = ? ORDER BY agent_id",
+                (self.env.simulation_id,),
+            )
+            return cursor.fetchall()
+        finally:
+            conn.close()
+
+    def _force_genome_id_slow_path(self):
+        """Model a restarted process whose genome cache preload failed."""
+        self.env._genome_id_cache_loaded = False
+        self.env._genome_id_cache.clear()
+        self.env.identity._genome_id_registry.clear()
+
+    def test_preload_success_assigns_sequential_genome_ids(self):
+        """Control: successful preload still assigns ::1 then ::2."""
+        self.assertTrue(self.env._genome_id_cache_loaded)
+        first = self.create_test_agent("ctrl_preload_1", "system", generation=0)
+        second = self.create_test_agent("ctrl_preload_2", "system", generation=0)
+
+        self.env.add_agent(first)
+        self.env.add_agent(second)
+
+        self.assertEqual(first.genome_id, "::1")
+        self.assertEqual(second.genome_id, "::2")
+
+    def test_preload_failed_working_db_assigns_sequential_genome_ids(self):
+        """Control: preload-failed slow path with a working DB still assigns ::1 then ::2."""
+        first = self.create_test_agent("ctrl_slow_1", "system", generation=0)
+        self.env.add_agent(first, flush_immediately=True)
+        self.assertEqual(first.genome_id, "::1")
+
+        self._force_genome_id_slow_path()
+
+        second = self.create_test_agent("ctrl_slow_2", "system", generation=0)
+        self.env.add_agent(second, flush_immediately=True)
+
+        self.assertEqual(second.genome_id, "::2")
+        self.assertEqual(
+            self._persisted_agent_genomes(),
+            [("ctrl_slow_1", "::1"), ("ctrl_slow_2", "::2")],
+        )
+
+    def test_genome_id_existence_check_failure_fails_closed(self):
+        """A DB existence-query failure must not allocate or persist a duplicate genome ID."""
+        first = self.create_test_agent("agent_000", "system", generation=0)
+        self.env.add_agent(first, flush_immediately=True)
+        self.assertEqual(first.genome_id, "::1")
+
+        self._force_genome_id_slow_path()
+        second = self.create_test_agent("agent_001", "system", generation=0)
+
+        with (
+            patch.object(
+                self.env.db,
+                "_execute_in_transaction",
+                side_effect=RuntimeError("genome db boom"),
+            ),
+            patch("farm.core.environment.logger") as mock_logger,
+            self.assertRaises(RuntimeError) as raised,
+        ):
+            self.env.add_agent(second)
+
+        self.assertEqual(str(raised.exception), "genome db boom")
+        mock_logger.error.assert_called()
+        matching_calls = [
+            call
+            for call in mock_logger.error.call_args_list
+            if call.args and call.args[0] == "genome_id_existence_check_failed"
+        ]
+        self.assertEqual(len(matching_calls), 1)
+        log_kwargs = matching_calls[0].kwargs
+        self.assertEqual(log_kwargs["simulation_id"], self.env.simulation_id)
+        self.assertEqual(log_kwargs["genome_id"], "::1")
+        self.assertEqual(log_kwargs["error_type"], "RuntimeError")
+        self.assertEqual(log_kwargs["error_message"], "genome db boom")
+
+        self.assertNotIn("agent_001", self.env._agent_objects)
+        self.assertEqual(self._persisted_agent_genomes(), [("agent_000", "::1")])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -58,16 +58,17 @@ class TestDatabasePerformance(unittest.TestCase):
 
     def _generate_random_agent_data(self) -> Dict:
         """Generate random agent data for testing."""
+        agent_id = self._generate_unique_agent_id()
         return {
             "simulation_id": "test_simulation",
-            "agent_id": self._generate_unique_agent_id(),
+            "agent_id": agent_id,
             "birth_time": random.randint(0, 100),
             "agent_type": random.choice(["BaseAgent"]),
             "position": (random.uniform(0, 100), random.uniform(0, 100)),
             "initial_resources": random.uniform(0, 100),
             "starting_health": random.uniform(50, 100),
             "starvation_counter": random.randint(10, 50),
-            "genome_id": f"genome_{random.randint(1, 1000)}",
+            "genome_id": f"genome_{agent_id}",
             "generation": random.randint(0, 10),
         }
 
