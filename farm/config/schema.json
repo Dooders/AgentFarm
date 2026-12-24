@@ -192,6 +192,18 @@
           "type": "number",
           "default": 5.0
         },
+        "defense_duration": {
+          "type": "integer",
+          "default": 3
+        },
+        "defense_healing": {
+          "type": "number",
+          "default": 1.0
+        },
+        "defense_cost": {
+          "type": "number",
+          "default": 0.0
+        },
         "agent_parameters": {
           "type": "object",
           "default": {
@@ -380,6 +392,14 @@
         "share_range": {
           "type": "number",
           "default": 30.0
+        },
+        "share_amount": {
+          "type": "integer",
+          "default": 2
+        },
+        "min_keep_resources": {
+          "type": "integer",
+          "default": 5
         },
         "share_target_update_freq": {
           "type": "integer",

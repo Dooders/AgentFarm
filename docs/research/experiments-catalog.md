@@ -175,12 +175,12 @@ The [2026-11 engine review](reviews/2026-11-engine-review/README.md)
 found that, at commit `952c6b14`, agents never move, the RESOURCES
 observation channel is effectively blind, action parameters in YAML are
 ignored, and terminal transitions are never stored. Movement, the
-RESOURCES channel, terminal transitions, and combat and share metrics
-have since been fixed on `dev`. YAML action settings
-([#1058](https://github.com/Dooders/AgentFarm/issues/1058)) and double
-action logging
-([#1060](https://github.com/Dooders/AgentFarm/issues/1060)) remain open
-and are encoded as strict-xfail tests in
+RESOURCES channel, YAML action settings
+([#1058](https://github.com/Dooders/AgentFarm/issues/1058)), terminal
+transitions, and combat and share metrics have since been fixed on
+`dev`. Double action logging
+([#1060](https://github.com/Dooders/AgentFarm/issues/1060)) remains open
+and is encoded as a strict-xfail test in
 [`tests/integration/test_engine_semantics.py`](../../tests/integration/test_engine_semantics.py).
 Every experiment above that depends on foraging, spatial dynamics,
 resource perception or death-as-terminal-state is being audited and,

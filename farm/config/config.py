@@ -382,6 +382,9 @@ class CombatConfig:
     attack_range: float = 20.0
     attack_base_damage: float = 10.0
     attack_kill_reward: float = 5.0
+    defense_duration: int = 3
+    defense_healing: float = 1.0
+    defense_cost: float = 0.0
 
 
 @dataclass
@@ -590,6 +593,8 @@ class ModuleConfig:
 
     # Sharing Module Parameters
     share_range: float = 30.0
+    share_amount: int = 2
+    min_keep_resources: int = 5
     share_target_update_freq: int = 100
     share_memory_size: int = 10000
     share_learning_rate: float = 0.001
@@ -1204,6 +1209,8 @@ class SimulationConfig:
             "gather_efficiency_bonus",
             # Sharing module
             "share_range",
+            "share_amount",
+            "min_keep_resources",
             "share_target_update_freq",
             "share_memory_size",
             "share_learning_rate",
@@ -1338,6 +1345,9 @@ class SimulationConfig:
                     "attack_range",
                     "attack_base_damage",
                     "attack_kill_reward",
+                    "defense_duration",
+                    "defense_healing",
+                    "defense_cost",
                 ],
             ),
             "agent_behavior": (
