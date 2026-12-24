@@ -1,6 +1,7 @@
 ---
 layout: page
 title: "Is the DQN actually learning? A diagnostic, four bugs, and a sobering answer"
+plain_version: 2026-05-16-is-the-dqn-actually-learning.plain.md
 ---
 
 I had a suspicion that the DQN decision module wasn't actually  

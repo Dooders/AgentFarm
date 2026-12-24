@@ -1,6 +1,7 @@
 ---
 layout: page
 title: "Gene flow and the buffer: when crossover compresses (and when it doesn't)"
+plain_version: 2026-05-18-gene-flow-and-the-buffer.plain.md
 ---
 
 The [05-12 seed sweep](2026-05-12-seed-sweep-reality-check.md) gave a clean baseline:

@@ -1,6 +1,7 @@
 ---
 layout: page
 title: "Evolving Hyperparameter Genomes in Foraging and Learning Agents"
+plain_version: 2026-04-23-evolving-hyperparameter-genomes-foraging-learning-agents.plain.md
 ---
 
 A recurring question in evolutionary computation and agent-based modeling is

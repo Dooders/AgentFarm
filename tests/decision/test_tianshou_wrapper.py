@@ -344,6 +344,24 @@ class TestTianshouWrapperExperienceReplay(unittest.TestCase):
         # Check that experience was stored
         self.assertGreater(len(self.wrapper.replay_buffer), 0)
 
+    def test_stored_observations_do_not_alias_mutable_source(self):
+        state = np.ones(self.observation_shape, dtype=np.float32)
+        next_state = np.full(self.observation_shape, 2, dtype=np.float32)
+        self.wrapper.store_experience(state, 1, 0.5, next_state, False)
+        first_entry = self.wrapper.replay_buffer.buffer[-1]
+
+        state.fill(3)
+        next_state.fill(4)
+        self.wrapper.store_experience(state, 2, 1.0, next_state, False)
+        second_entry = self.wrapper.replay_buffer.buffer[-1]
+
+        np.testing.assert_array_equal(first_entry["state"], 1)
+        np.testing.assert_array_equal(first_entry["next_state"], 2)
+        np.testing.assert_array_equal(second_entry["state"], 3)
+        np.testing.assert_array_equal(second_entry["next_state"], 4)
+        self.assertFalse(np.shares_memory(first_entry["state"], state))
+        self.assertFalse(np.shares_memory(first_entry["next_state"], next_state))
+
     def test_float64_observations_are_stored_as_float32(self):
         state = torch.ones(self.observation_shape, dtype=torch.float64)
         next_state = np.full(self.observation_shape, 2, dtype=np.float64)

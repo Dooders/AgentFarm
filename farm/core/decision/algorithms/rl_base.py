@@ -7,7 +7,7 @@ reinforcement learning algorithms with the AgentFarm action system.
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
-from typing import Any, Dict, List, Literal, Union, cast
+from typing import Any, Dict, List, Literal, Optional, Union, cast
 
 import numpy as np
 import torch
@@ -306,6 +306,10 @@ class PrioritizedReplayBuffer(ExperienceReplayBuffer):
         self.priorities: np.ndarray = np.zeros(max_size, dtype=np.float64)
         self.position = 0
         self._beta_step_count = 0
+        self._states: Optional[np.ndarray] = None
+        self._obs_shape: Optional[tuple] = None
+        self._next_fallback: List[Optional[np.ndarray]] = [None] * max_size
+        self._next_aliased: np.ndarray = np.zeros(max_size, dtype=bool)
 
     # ------------------------------------------------------------------
     # ExperienceReplayBuffer interface
@@ -313,6 +317,74 @@ class PrioritizedReplayBuffer(ExperienceReplayBuffer):
 
     def __len__(self) -> int:
         return len(self.buffer)
+
+    @staticmethod
+    def _copy_observation(value: Union[np.ndarray, torch.Tensor, Any]) -> np.ndarray:
+        """Return an owned contiguous float32 snapshot of an observation."""
+        if torch.is_tensor(value):
+            value = value.detach().to(device="cpu", dtype=torch.float32).numpy()
+        return np.array(value, dtype=np.float32, copy=True, order="C")
+
+    def _ensure_state_storage(self, observation: np.ndarray, min_count: int) -> None:
+        """Grow contiguous state storage so ``min_count`` slots are writable."""
+        shape = tuple(int(dim) for dim in observation.shape)
+        if self._states is None:
+            capacity = min(self.max_size, max(1, min_count))
+            self._states = np.empty((capacity, *shape), dtype=np.float32)
+            self._obs_shape = shape
+            return
+        if shape != self._obs_shape:
+            raise ValueError(
+                f"observation shape {shape} does not match replay buffer shape {self._obs_shape}"
+            )
+        if min_count <= int(self._states.shape[0]):
+            return
+
+        capacity = min(self.max_size, max(min_count, 2 * int(self._states.shape[0])))
+        if capacity < min_count:
+            raise ValueError("replay ring capacity is smaller than the write index")
+        states = np.empty((capacity, *shape), dtype=np.float32)
+        count = len(self.buffer)
+        states[:count] = self._states[:count]
+        self._states = states
+
+        # Existing transitions must reference the new allocation, including
+        # next states shared with the following transition's state row.
+        for index, experience in enumerate(self.buffer):
+            experience["state"] = states[index]
+            if self._next_aliased[index]:
+                experience["next_state"] = states[(index + 1) % self.max_size]
+
+    def _materialize_next_state(self, index: int) -> None:
+        """Replace an aliased ``next_state`` with an owned fallback copy."""
+        if not self._next_aliased[index]:
+            return
+        source = self.buffer[index]["next_state"]
+        fallback = np.array(source, dtype=np.float32, copy=True)
+        self._next_fallback[index] = fallback
+        self._next_aliased[index] = False
+        self.buffer[index]["next_state"] = fallback
+
+    def _maybe_alias_previous_next_state(self, index: int, state: np.ndarray) -> None:
+        """Share ``state`` as the previous transition's ``next_state`` when consecutive."""
+        n = len(self.buffer)
+        if n < 2 or self.max_size < 2:
+            return
+        if n < self.max_size:
+            previous = index - 1
+            if previous < 0:
+                return
+        else:
+            previous = (index - 1) % self.max_size
+        previous_experience = self.buffer[previous]
+        if previous_experience["done"]:
+            return
+        previous_next = previous_experience["next_state"]
+        if previous_next.shape != state.shape or not np.array_equal(previous_next, state):
+            return
+        self._next_aliased[previous] = True
+        self._next_fallback[previous] = None
+        previous_experience["next_state"] = self._states[index]
 
     def append(
         self,
@@ -325,27 +397,52 @@ class PrioritizedReplayBuffer(ExperienceReplayBuffer):
     ) -> None:
         """Add an experience to the buffer.
 
+        Observations are copied into contiguous float32 ring storage so later
+        caller mutations cannot rewrite historical transitions. When a
+        non-terminal ``next_state`` is bit-identical to the following stored
+        ``state``, the buffer keeps a single copy and aliases ``next_state``.
+
         New transitions are assigned the current maximum priority (or 1.0 if
         the buffer is empty) so that they are sampled at least once.
         """
+        state_copy = self._copy_observation(state)
+        next_copy = self._copy_observation(next_state)
+        filled = len(self.buffer)
+        wrapping = filled == self.max_size
+        index = self.position if wrapping else filled
+
+        if wrapping:
+            previous = (index - 1) % self.max_size
+            if self._next_aliased[previous]:
+                self._materialize_next_state(previous)
+
+        if next_copy.shape != state_copy.shape:
+            raise ValueError(
+                f"next_state shape {tuple(next_copy.shape)} does not match state shape {tuple(state_copy.shape)}"
+            )
+        self._ensure_state_storage(state_copy, index + 1)
+
+        self._states[index] = state_copy
+        self._next_fallback[index] = next_copy
+        self._next_aliased[index] = False
         experience = {
-            "state": state,
+            "state": self._states[index],
             "action": action,
             "reward": reward,
-            "next_state": next_state,
+            "next_state": next_copy,
             "done": done,
             **kwargs,
         }
 
-        max_priority = float(self.priorities[: len(self.buffer)].max()) if self.buffer else 1.0
-
-        if len(self.buffer) < self.max_size:
-            self.buffer.append(experience)
+        max_priority = float(self.priorities[:filled].max()) if filled else 1.0
+        if wrapping:
+            self.buffer[index] = experience
         else:
-            self.buffer[self.position] = experience
+            self.buffer.append(experience)
 
-        self.priorities[self.position] = max_priority
-        self.position = (self.position + 1) % self.max_size
+        self._maybe_alias_previous_next_state(index, self._states[index])
+        self.priorities[index] = max_priority
+        self.position = (index + 1) % self.max_size
 
     def sample(self, batch_size: int) -> Dict[str, Any]:
         """Sample a batch of experiences.
@@ -423,6 +520,10 @@ class PrioritizedReplayBuffer(ExperienceReplayBuffer):
         self.position = 0
         self._beta_step_count = 0
         self.beta = self.beta_start
+        self._states = None
+        self._obs_shape = None
+        self._next_fallback = [None] * self.max_size
+        self._next_aliased[:] = False
 
     # ------------------------------------------------------------------
     # PER-specific API
@@ -670,11 +771,17 @@ class PrioritizedReplayBuffer(ExperienceReplayBuffer):
                 child_strategy=self.replay_strategy,
             )
 
-        # Load experiences and priorities
+        # Load experiences through append() so copies land in ring storage.
+        core_keys = {"state", "action", "reward", "next_state", "done"}
         for exp, priority in zip(experiences, priorities):
-            if len(self.buffer) < self.max_size:
-                self.buffer.append(exp)
-            else:
-                self.buffer[self.position] = exp
-            self.priorities[self.position] = float(priority)
-            self.position = (self.position + 1) % self.max_size
+            extra = {key: value for key, value in exp.items() if key not in core_keys}
+            self.append(
+                exp["state"],
+                exp["action"],
+                exp["reward"],
+                exp["next_state"],
+                exp["done"],
+                **extra,
+            )
+            loaded_index = (self.position - 1) % self.max_size
+            self.priorities[loaded_index] = float(priority)

@@ -1,6 +1,7 @@
 ---
 layout: page
 title: "Does selection pressure purge maladaptive goals?"
+plain_version: 2026-07-29-selection-pressure-and-intrinsic-goals.plain.md
 ---
 
 When every agent optimizes an independently sampled reward function, the
