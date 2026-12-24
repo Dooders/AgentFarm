@@ -13,6 +13,7 @@ from pathlib import Path
 from unittest.mock import Mock, patch
 
 from farm.config import SimulationConfig
+from farm.core.observations import ObservationConfig
 from farm.runners.experiment_runner import ExperimentRunner
 
 
@@ -80,6 +81,39 @@ class TestExperimentRunnerCreateIterationConfig(unittest.TestCase):
         cfg = self.runner._create_iteration_config(0, variations=variations)
         self.assertEqual(cfg.population.system_agents, 9)
         self.assertFalse(hasattr(cfg, "population.system_agents"))
+
+    def test_nested_variation_preserves_unflattened_parents(self):
+        self.config.visualization.padding = 7
+        self.config.redis.db = 4
+        self.config.observation = ObservationConfig(R=6)
+        cfg = self.runner._create_iteration_config(
+            0,
+            variations=[
+                {
+                    "visualization.padding": 11,
+                    "redis.db": 8,
+                    "observation.R": 9,
+                    "initial_diversity.mutation_rate": 0.75,
+                }
+            ],
+        )
+        self.assertEqual(cfg.visualization.padding, 11)
+        self.assertEqual(cfg.redis.db, 8)
+        self.assertEqual(cfg.observation.R, 9)
+        self.assertEqual(cfg.initial_diversity.mutation_rate, 0.75)
+        self.assertEqual(
+            cfg.initial_diversity.mutation_scale,
+            self.config.initial_diversity.mutation_scale,
+        )
+
+    def test_analysis_nested_variation_preserves_siblings(self):
+        self.config.spatial_analysis.gathering_range = 99.0
+        cfg = self.runner._create_iteration_config(
+            0,
+            variations=[{"spatial_analysis.resource_clustering_threshold": 21.0}],
+        )
+        self.assertEqual(cfg.spatial_analysis.resource_clustering_threshold, 21.0)
+        self.assertEqual(cfg.spatial_analysis.gathering_range, 99.0)
 
     def test_iteration_seed_increments_from_base(self):
         first = self.runner._create_iteration_config(0, variations=None)
@@ -183,6 +217,22 @@ class TestExperimentRunnerRunIterations(unittest.TestCase):
             )
         passed_config = mock_run.call_args.kwargs["config"]
         self.assertEqual(passed_config.population.system_agents, 9)
+
+    def test_resolve_db_path_ignores_unrelated_simulation_files(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            iteration_path = Path(tmpdir)
+            (iteration_path / "simulation_old.db").write_text("stale", encoding="utf-8")
+            env = Mock()
+            env.db = Mock()
+            env.db.db_path = ":memory:"
+            env.simulation_id = "current"
+            resolved = self.runner._resolve_iteration_db_path(env, iteration_path)
+            self.assertIsNone(resolved)
+
+            current = iteration_path / "simulation_current.db"
+            current.write_text("current", encoding="utf-8")
+            resolved = self.runner._resolve_iteration_db_path(env, iteration_path)
+            self.assertEqual(resolved, current)
 
 
 def _disk_testing_config() -> SimulationConfig:

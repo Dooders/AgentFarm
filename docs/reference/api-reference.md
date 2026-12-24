@@ -731,7 +731,7 @@ run_iterations(
 ) -> None
 ```
 
-**Important:** iteration `i` uses seed `base_seed + i`. `config_variations` accepts nested keys such as `population.system_agents` and applies them through `SimulationConfig.from_dict`. After each iteration the runner analyses `simulation_{id}.db` and writes `iteration_N/analysis/significant_events.json`.
+**Important:** iteration `i` uses seed `base_seed + i`. `config_variations` accepts nested keys such as `population.system_agents` and applies them on the copied config objects. After each iteration the runner analyses `simulation_{id}.db` and writes `iteration_N/analysis/significant_events.json`.
 
 **Single simulation runs** use `farm.core.simulation.run_simulation` (returns `Environment`).
 

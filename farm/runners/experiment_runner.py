@@ -8,12 +8,14 @@ This module provides functionality to:
 - Generate summary reports
 """
 
+import dataclasses
 import os
 from datetime import datetime
 from pathlib import Path
-from typing import Dict, List, Optional
+from typing import Any, Dict, List, Optional
 
 import pandas as pd
+from pydantic import BaseModel
 from tqdm import tqdm
 
 from farm.analysis.common.context import AnalysisContext
@@ -25,6 +27,51 @@ from farm.database.database import SimulationDatabase
 from farm.utils.logging import get_logger, log_experiment
 
 DEFAULT_NUM_STEPS = 1000
+
+
+def _get_config_child(obj: Any, name: str) -> Any:
+    """Return a nested config object, dict entry, or attribute."""
+    if isinstance(obj, dict):
+        if name not in obj:
+            raise KeyError(name)
+        return obj[name]
+    if not hasattr(obj, name):
+        raise AttributeError(f"{type(obj).__name__} has no attribute {name!r}")
+    return getattr(obj, name)
+
+
+def _set_config_child(obj: Any, name: str, value: Any) -> Any:
+    """Assign a nested config value, replacing frozen or pydantic parents."""
+    if isinstance(obj, dict):
+        obj[name] = value
+        return obj
+    if dataclasses.is_dataclass(obj) and obj.__dataclass_params__.frozen:
+        return dataclasses.replace(obj, **{name: value})
+    if isinstance(obj, BaseModel):
+        return obj.model_copy(update={name: value})
+    setattr(obj, name, value)
+    return obj
+
+
+def apply_config_variation(config: Any, path: str, value: Any) -> Any:
+    """Apply one config variation, including dotted nested keys."""
+    if "." not in path:
+        child = getattr(config, path, None) if hasattr(config, path) else None
+        if isinstance(value, dict) and child is not None and not isinstance(child, dict):
+            updated = child
+            for child_key, child_value in value.items():
+                updated = apply_config_variation(updated, child_key, child_value)
+            return _set_config_child(config, path, updated)
+        if not hasattr(config, path) and not isinstance(config, dict):
+            raise AttributeError(f"{type(config).__name__} has no attribute {path!r}")
+        return _set_config_child(config, path, value)
+
+    head, rest = path.split(".", 1)
+    child = _get_config_child(config, head)
+    if child is None:
+        raise AttributeError(f"Cannot apply {path!r}: {head!r} is None")
+    updated_child = apply_config_variation(child, rest, value)
+    return _set_config_child(config, head, updated_child)
 
 
 class ExperimentRunner:
@@ -194,14 +241,13 @@ class ExperimentRunner:
         """Create configuration for specific iteration.
 
         Iteration ``i`` uses ``base_seed + i``. Nested keys such as
-        ``population.system_agents`` are applied through ``SimulationConfig.from_dict``.
+        ``population.system_agents`` are applied on the copied config objects.
         """
         config = self.base_config.copy()
 
         if variations and iteration < len(variations):
-            data = config.to_dict()
-            data.update(variations[iteration])
-            config = SimulationConfig.from_dict(data)
+            for key, value in variations[iteration].items():
+                config = apply_config_variation(config, key, value)
 
         base_seed = 0 if self.base_config.seed is None else int(self.base_config.seed)
         config.seed = base_seed + iteration
@@ -267,10 +313,6 @@ class ExperimentRunner:
             candidate = iteration_path / f"simulation_{simulation_id}.db"
             if candidate.exists():
                 return candidate
-
-        matches = sorted(iteration_path.glob("simulation_*.db"))
-        if matches:
-            return matches[0]
         return None
 
     def _run_significant_events_analysis(
