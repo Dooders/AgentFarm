@@ -141,7 +141,7 @@
     updateActiveLink();
   };
 
-  if (tocPanel && !panelReady) {
+  if (tocPanel && !tocPanel.dataset.tocPanelReady) {
     const desktopQuery = window.matchMedia("(min-width: 1040px)");
     let panelTouchedByUser = false;
 
@@ -160,7 +160,7 @@
       });
     }
     desktopQuery.addEventListener("change", applyDefaultPanelState);
-    panelReady = true;
+    tocPanel.dataset.tocPanelReady = "true";
   }
 
   rebuildToc();
