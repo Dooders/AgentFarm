@@ -26,6 +26,26 @@ def _data_ptr(array: np.ndarray) -> int:
 
 
 class TestReplayCopyOnStore:
+    def test_wrapper_normalizes_without_copying_before_replay_owns_observations(self):
+        pytest.importorskip("tianshou")
+        from farm.core.decision.algorithms.tianshou import DQNWrapper
+
+        wrapper = DQNWrapper(num_actions=4, state_dim=4, observation_shape=(2, 2), buffer_size=8)
+        state = _obs(1.0)
+        next_state = torch.full((2, 2), 2.0, requires_grad=True)
+        assert np.shares_memory(wrapper._replay_observation(state), state)
+        assert np.shares_memory(wrapper._replay_observation(next_state), next_state.detach().numpy())
+        normalized = wrapper._replay_observation(torch.ones(2, 2, dtype=torch.bfloat16))
+        assert normalized.dtype == np.float32
+
+        wrapper.store_experience(state, 0, 1.0, next_state, False)
+        state.fill(9.0)
+        with torch.no_grad():
+            next_state.fill_(8.0)
+        stored = wrapper.replay_buffer.buffer[0]
+        np.testing.assert_array_equal(stored["state"], _obs(1.0))
+        np.testing.assert_array_equal(stored["next_state"], _obs(2.0))
+
     def test_mutation_after_append_does_not_rewrite_history(self):
         buffer = PrioritizedReplayBuffer(max_size=8)
         state = _obs(1.0)

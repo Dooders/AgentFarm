@@ -271,6 +271,28 @@ def test_in_action_death_keeps_pre_action_observation(learning_world):
     assert torch_equal(terminal["state"], observed["pre"])
 
 
+def test_live_action_keeps_pre_action_observation(learning_world):
+    _, agent, _, _ = learning_world
+    observed = {}
+
+    def damage_pass(target):
+        observed["pre"] = target._clone_observation(target._create_observation())
+        target.take_damage(10.0)
+        return {"success": True, "error": None, "details": {}}
+
+    agent.behavior.decide_action = lambda *_args, **_kwargs: Action("pass", 0.05, damage_pass)
+    agent.step()
+
+    transitions = _transitions(agent)
+    assert agent.alive
+    assert len(transitions) == 1
+    transition = transitions[0]
+    post = agent._create_observation()
+    assert not torch_equal(observed["pre"], post)
+    assert torch_equal(transition["state"], observed["pre"])
+    assert torch_equal(transition["next_state"], post)
+
+
 def test_terminal_training_respects_disable_switch(learning_world):
     environment, agent, _, _ = learning_world
     environment.defer_learning_training = True

@@ -288,6 +288,28 @@ class TestReplayBufferTransferBasics:
         assert child_buffer.priorities[5] == 5.5
         assert child_buffer.priorities[8] == 8.8
 
+    def test_load_transfer_slice_does_not_scan_priorities(self):
+        class NoMaxArray(np.ndarray):
+            def max(self, *args, **kwargs):
+                raise AssertionError("restoring replay must not scan priorities")
+
+        parent = PrioritizedReplayBuffer(max_size=6)
+        for i in range(6):
+            parent.append(np.array([i]), i, float(i), np.array([i + 1]), False, priority=i)
+        parent.priorities[:] = np.arange(1, 7)
+        child = PrioritizedReplayBuffer(max_size=4)
+        child.priorities = child.priorities.view(NoMaxArray)
+
+        child.load_transfer_slice(parent.get_transfer_slice(max_size=6))
+
+        assert [entry["action"] for entry in child.buffer] == [4, 5, 2, 3]
+        assert [entry["priority"] for entry in child.buffer] == [4, 5, 2, 3]
+        np.testing.assert_array_equal(child.priorities, [5, 6, 3, 4])
+        assert child.position == 2
+        child.priorities = np.asarray(child.priorities)
+        child.append(np.array([6]), 6, 6.0, np.array([7]), False)
+        assert child.priorities[2] == 6
+
     def test_load_transfer_slice_warns_on_metadata_mismatch(self):
         """load_transfer_slice warns when metadata doesn't match child buffer settings."""
         parent_buffer = PrioritizedReplayBuffer(max_size=100, alpha=0.7, epsilon=1e-5)
