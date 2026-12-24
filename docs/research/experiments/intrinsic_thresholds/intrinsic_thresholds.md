@@ -100,6 +100,9 @@ python scripts/run_intrinsic_threshold_experiment.py \
 | `<family>/.../threshold_run_metrics.json` | Full metrics for that cell |
 | `threshold_persistence.png` | Persistence vs driver (from the analyzer) |
 | `threshold_population.png` | Mean final population vs driver |
+| `threshold_trajectories.png` | Mean population through time for each sweep level |
+| `threshold_hysteresis.png` | Healthy, degraded, and restore trajectories |
+| `threshold_early_warning.png` | Rolling variance and lag-1 autocorrelation |
 | `threshold_analysis.md` | Human-readable threshold and hysteresis report |
 
 ## Default ecology
@@ -136,21 +139,23 @@ regime.
 - **Community mix** holds total founding size fixed and varies the Control
   fraction, with the remainder split between System and Independent agents.
 
-## Observed default run
+## Observed dynamics run
 
-A development-environment matrix of 200 steps and seeds 42 and 7
-(52 cells) crossed two persistence thresholds:
+A development-environment matrix of 400 steps and seeds 42, 7, 19, 3, and
+11 (140 cells) is the longer look at the same ecology. The shorter
+200-step, two-seed matrix stopped while several populations were still
+falling.
 
-| Family | Crossing | Evidence |
-| --- | --- | --- |
-| `ecological_productivity` | Persistence fell from 1.0 at regeneration 0.16 to 0.0 at 0.08 and below | Mean final census 8.5 at 0.16; extinction at 0.0 and 0.02 |
-| `population_mvp` | Persistence fell from 1.0 at founding size 6 to 0.0 at founding size 3 | Founding 3 stayed at 3 under the Allee gate; founding 6 ended near 14 |
-| Productivity hysteresis | Restoring regeneration after a zero-regeneration interval did not recover the healthy census | Healthy 8.5, degraded 0.0, restored 1.5; irreversible under the 50% rule |
+| Family | What the 400-step matrix showed |
+| --- | --- |
+| `ecological_productivity` | Persistence rose gradually: 0/5 at 0.08, 1/5 at 0.10, 2/5 at 0.12, 3/5 at 0.14, 5/5 at 0.16. Regeneration 0.0 went extinct in every seed. |
+| `population_mvp` | Founding size 3 stayed near 3 and failed in every seed. Founding size 6 persisted in 4/5 seeds and ended near the floor. |
+| `community_mix` | A System/Independent founding mix with no Control agents persisted in only 2/5 seeds. A Control-only community persisted, with type diversity 0. |
+| Productivity hysteresis | Healthy mean census 7.6, degraded mean 0.0, restored mean 0.2. Restore failed in every seed. |
+| `habitat_fragmentation` | Persistence stayed at 1.0 at every level. |
 
-Fragmentation and community mix kept persistence at 1.0 in that matrix.
-Full fragmentation lowered mean final census from 8.5 to 6.5, and a
-Control-only community dropped type diversity to 0. Those are weaker
-responses than the productivity and MVP crossings.
+Across families, populations peaked near step 50 and fell hard between
+steps 60 and 120. Rolling variance peaked during that drop.
 
 ## Caveats
 

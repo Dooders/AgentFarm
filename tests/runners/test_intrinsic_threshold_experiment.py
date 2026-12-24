@@ -212,6 +212,90 @@ def test_runner_writes_summary_with_mocked_simulation():
             payload = json.load(handle)
         assert payload["n_runs"] == 2
         assert "ecological_productivity" in payload["family_summaries"]
+        trajectory = os.path.join(
+            tmp,
+            "ecological_productivity",
+            "sweep",
+            "constant",
+            "driver_0p05",
+            "seed_42",
+            "threshold_trajectory.jsonl",
+        )
+        with open(trajectory, encoding="utf-8") as handle:
+            first = json.loads(handle.readline())
+        assert "total_resources" in first
+
+
+def test_runner_raises_max_steps_to_requested_horizon():
+    seen = {}
+
+    def _capture(num_steps, config, **kwargs):
+        seen["max_steps"] = config.max_steps
+        seen["num_steps"] = num_steps
+        env = SimulationConfig.from_centralized_config(environment="testing")
+        return _stub_run_simulation(num_agents=6, num_steps=num_steps)(
+            num_steps=num_steps, config=config, **kwargs
+        )
+
+    config = IntrinsicThresholdExperimentConfig(
+        num_steps=250,
+        seeds=(42,),
+        output_dir=None,
+        families=("ecological_productivity",),
+        protocols=("sweep",),
+        driver_levels={"ecological_productivity": (0.16,)},
+    )
+    base = SimulationConfig.from_centralized_config(environment="development")
+    assert base.max_steps < 250
+    experiment = IntrinsicThresholdExperiment(base, config)
+    with patch(
+        "farm.runners.intrinsic_threshold_experiment.run_simulation",
+        side_effect=_capture,
+    ):
+        experiment.run()
+    assert seen["num_steps"] == 250
+    assert seen["max_steps"] >= 250
+
+
+def test_runner_resume_reuses_completed_cell_metrics():
+    with tempfile.TemporaryDirectory() as tmp:
+        config = IntrinsicThresholdExperimentConfig(
+            num_steps=4,
+            seeds=(42,),
+            output_dir=tmp,
+            families=("ecological_productivity",),
+            protocols=("sweep",),
+            driver_levels={"ecological_productivity": (0.16,)},
+        )
+        experiment = IntrinsicThresholdExperiment(
+            SimulationConfig.from_centralized_config(environment="testing"),
+            config,
+        )
+        with patch(
+            "farm.runners.intrinsic_threshold_experiment.run_simulation",
+            side_effect=_stub_run_simulation(num_agents=6, num_steps=4),
+        ):
+            first = experiment.run()
+
+        resumed = IntrinsicThresholdExperiment(
+            SimulationConfig.from_centralized_config(environment="testing"),
+            IntrinsicThresholdExperimentConfig(
+                num_steps=4,
+                seeds=(42,),
+                output_dir=tmp,
+                families=("ecological_productivity",),
+                protocols=("sweep",),
+                driver_levels={"ecological_productivity": (0.16,)},
+                resume=True,
+            ),
+        )
+        with patch(
+            "farm.runners.intrinsic_threshold_experiment.run_simulation",
+            side_effect=AssertionError("resume should not rerun a completed cell"),
+        ):
+            second = resumed.run()
+        assert second.runs[0].final_population == first.runs[0].final_population
+        assert second.runs[0].resource_series == first.runs[0].resource_series
 
 
 def test_runner_marks_extinction_when_population_crashes():

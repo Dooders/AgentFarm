@@ -406,3 +406,50 @@ def summarize_hysteresis(
 def collect_run_metrics(rows: Iterable[Mapping[str, Any]]) -> List[Dict[str, Any]]:
     """Return a list of plain dicts from run-metric mappings."""
     return [dict(row) for row in rows]
+
+
+def pad_series(series: Sequence[float], length: int) -> List[float]:
+    """Extend *series* to *length* by repeating its last value.
+
+    Extinct runs stop early. Holding the terminal census keeps later means
+    from dropping those runs out of the average.
+    """
+    values = [float(v) for v in series]
+    if length <= 0:
+        return []
+    if not values:
+        return [0.0] * length
+    if len(values) >= length:
+        return values[:length]
+    return values + [values[-1]] * (length - len(values))
+
+
+def mean_trajectory(series_list: Sequence[Sequence[float]]) -> List[float]:
+    """Return the step-wise mean of population or resource trajectories."""
+    usable = [list(series) for series in series_list if series]
+    if not usable:
+        return []
+    length = max(len(series) for series in usable)
+    padded = [pad_series(series, length) for series in usable]
+    return [
+        float(statistics.fmean(step_values))
+        for step_values in zip(*padded)
+    ]
+
+
+def rolling_early_warning(
+    populations: Sequence[int],
+    *,
+    window: int = 20,
+) -> Dict[str, List[float]]:
+    """Return trailing-window variance and lag-1 autocorrelation at each step."""
+    if window < 2:
+        raise ValueError("window must be at least 2.")
+    variance: List[float] = []
+    lag1: List[float] = []
+    for end in range(1, len(populations) + 1):
+        start = max(0, end - window)
+        indicators = early_warning_indicators(populations[start:end], window=window)
+        variance.append(float(indicators["variance"]))
+        lag1.append(float(indicators["lag1_autocorrelation"]))
+    return {"variance": variance, "lag1_autocorrelation": lag1}

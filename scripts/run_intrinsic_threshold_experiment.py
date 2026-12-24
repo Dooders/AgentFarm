@@ -130,6 +130,11 @@ def _build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Print the planned cell matrix and exit without simulating.",
     )
+    parser.add_argument(
+        "--resume",
+        action="store_true",
+        help="Reuse cells that already wrote threshold_run_metrics.json.",
+    )
     return parser
 
 
@@ -177,6 +182,7 @@ def _config_from_args(args: argparse.Namespace) -> IntrinsicThresholdExperimentC
         initial_agent_resource_level=float(args.initial_agent_resource_level),
         initial_resource_count=int(args.initial_resource_count),
         resource_regen_amount=int(args.resource_regen_amount),
+        resume=bool(args.resume),
     )
 
 

@@ -12,6 +12,9 @@ from farm.analysis.intrinsic_thresholds import (
     early_warning_indicators,
     habitat_isolation_index,
     lag1_autocorrelation,
+    mean_trajectory,
+    pad_series,
+    rolling_early_warning,
     shannon_diversity,
     summarize_hysteresis,
 )
@@ -152,3 +155,16 @@ def test_summarize_hysteresis_scores_near_match_when_controls_agree():
         healthy_final=[0],
     )
     assert zero["recovery_fraction"] == pytest.approx(1.0)
+
+
+def test_mean_trajectory_holds_extinct_runs_at_terminal_census():
+    assert pad_series([4, 2, 0], 5) == [4.0, 2.0, 0.0, 0.0, 0.0]
+    mean = mean_trajectory([[10, 8, 6], [4, 0]])
+    assert mean == pytest.approx([7.0, 4.0, 3.0])
+
+
+def test_rolling_early_warning_rises_when_population_starts_swinging():
+    stable = rolling_early_warning([10] * 12, window=4)
+    swinging = rolling_early_warning([10, 10, 10, 10, 4, 12, 3, 11, 2, 13, 1, 14], window=4)
+    assert stable["variance"][-1] == pytest.approx(0.0)
+    assert swinging["variance"][-1] > stable["variance"][-1]

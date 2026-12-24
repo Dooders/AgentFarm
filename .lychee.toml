@@ -28,7 +28,7 @@ exclude = [
   '^file://',
   # The site returns 403 to the link checker; the citation is still the
   # source of the intrinsic-threshold experiment.
-  '^https://www\\.numberanalytics\\.com/',
+  '^https://www\.numberanalytics\.com/',
 ]
 
 max_redirects = 5

@@ -25,12 +25,13 @@ restores the original driver, and asks whether the population recovers.
 from __future__ import annotations
 
 import copy
+import gc
 import json
 import math
 import os
 import random
 from collections import Counter
-from dataclasses import asdict, dataclass, field, replace
+from dataclasses import asdict, dataclass, field, fields, replace
 from typing import Any, Dict, List, Literal, Mapping, Optional, Sequence, Tuple
 
 from farm.analysis.intrinsic_thresholds import (
@@ -285,6 +286,7 @@ class IntrinsicThresholdExperimentConfig:
     initial_agent_resource_level: float = 3.0
     initial_resource_count: int = 8
     resource_regen_amount: int = 1
+    resume: bool = False
     healthy_drivers: Dict[str, float] = field(
         default_factory=lambda: dict(DEFAULT_HEALTHY_DRIVERS)
     )
@@ -351,6 +353,7 @@ class ThresholdRunMetrics:
     early_warning: Dict[str, float]
     final_gene_statistics: Dict[str, Dict[str, float]]
     population_series: List[int]
+    resource_series: List[float] = field(default_factory=list)
     output_dir: Optional[str] = None
 
     def to_dict(self) -> Dict[str, Any]:
@@ -447,8 +450,13 @@ class IntrinsicThresholdExperiment:
 
         runs: List[ThresholdRunMetrics] = []
         for cell in self.planned_cells():
-            metrics = self._run_cell(cell)
+            metrics = None
+            if self.config.resume:
+                metrics = self._load_completed_cell(cell)
+            if metrics is None:
+                metrics = self._run_cell(cell)
             runs.append(metrics)
+            gc.collect()
 
         family_summaries: Dict[str, Any] = {}
         for family in self.config.families:
@@ -495,6 +503,31 @@ class IntrinsicThresholdExperiment:
         )
         return result
 
+    def _cell_dir(self, cell: Mapping[str, Any]) -> Optional[str]:
+        if not self.config.output_dir:
+            return None
+        driver_token = f"{float(cell['driver_value']):.4g}".replace(".", "p")
+        return os.path.join(
+            self.config.output_dir,
+            str(cell["family"]),
+            str(cell["protocol"]),
+            str(cell["phase"]),
+            f"driver_{driver_token}",
+            f"seed_{int(cell['seed'])}",
+        )
+
+    def _load_completed_cell(self, cell: Mapping[str, Any]) -> Optional[ThresholdRunMetrics]:
+        cell_dir = self._cell_dir(cell)
+        if not cell_dir:
+            return None
+        metrics_path = os.path.join(cell_dir, "threshold_run_metrics.json")
+        if not os.path.exists(metrics_path):
+            return None
+        with open(metrics_path, encoding="utf-8") as handle:
+            payload = json.load(handle)
+        allowed = {item.name for item in fields(ThresholdRunMetrics)}
+        return ThresholdRunMetrics(**{key: payload[key] for key in allowed if key in payload})
+
     def _run_cell(self, cell: Mapping[str, Any]) -> ThresholdRunMetrics:
         family = str(cell["family"])
         protocol = str(cell["protocol"])
@@ -505,20 +538,15 @@ class IntrinsicThresholdExperiment:
         degraded_driver = cell.get("degraded_driver")
 
         run_config = self.base_config.copy()
+        # Development profiles cap the horizon below a dynamics run. Keep the
+        # requested step count reachable instead of truncating mid-trajectory.
+        if int(getattr(run_config, "max_steps", 0) or 0) < int(self.config.num_steps):
+            run_config.max_steps = int(self.config.num_steps)
         self._apply_baseline_ecology(run_config)
         self._apply_driver(run_config, family, driver_value)
 
-        cell_dir = None
-        if self.config.output_dir:
-            driver_token = f"{driver_value:.4g}".replace(".", "p")
-            cell_dir = os.path.join(
-                self.config.output_dir,
-                family,
-                protocol,
-                phase,
-                f"driver_{driver_token}",
-                f"seed_{seed}",
-            )
+        cell_dir = self._cell_dir(cell)
+        if cell_dir:
             os.makedirs(cell_dir, exist_ok=True)
 
         policy = IntrinsicEvolutionPolicy(
@@ -543,6 +571,7 @@ class IntrinsicThresholdExperiment:
             )
 
         population_series: List[int] = []
+        resource_series: List[float] = []
         isolation_index = 0.0
         latest_gene_statistics: Dict[str, Dict[str, float]] = {}
         latest_type_counts: Dict[str, int] = {}
@@ -566,6 +595,7 @@ class IntrinsicThresholdExperiment:
             )
             resources = list(getattr(environment, "resources", []) or [])
             latest_total_resources = float(sum(getattr(r, "amount", 0.0) for r in resources))
+            resource_series.append(latest_total_resources)
 
         def _apply_runtime_driver(environment: Any, value: float) -> None:
             nonlocal isolation_index
@@ -665,14 +695,25 @@ class IntrinsicThresholdExperiment:
             ),
             final_gene_statistics=latest_gene_statistics,
             population_series=population_series,
+            resource_series=resource_series,
             output_dir=cell_dir,
         )
         if cell_dir:
             trajectory_path = os.path.join(cell_dir, "threshold_trajectory.jsonl")
             with open(trajectory_path, "w", encoding="utf-8") as handle:
                 for index, population in enumerate(population_series):
+                    resources = (
+                        resource_series[index] if index < len(resource_series) else None
+                    )
                     handle.write(
-                        json.dumps({"step": index, "n_alive": population}) + "\n"
+                        json.dumps(
+                            {
+                                "step": index,
+                                "n_alive": population,
+                                "total_resources": resources,
+                            }
+                        )
+                        + "\n"
                     )
             metrics_path = os.path.join(cell_dir, "threshold_run_metrics.json")
             with open(metrics_path, "w", encoding="utf-8") as handle:
