@@ -1143,6 +1143,20 @@ class TianshouWrapper(RLAlgorithm):
             logger.error(f"Failed to initialize {self.algorithm_name} policy: {e}")
             raise
 
+    def _policy_compute_device(self) -> torch.device:
+        """Return the device that currently holds the policy weights.
+
+        Prioritized-replay TD errors have to run on this device. Using the
+        configured name alone is not enough if the live module was moved.
+        """
+        model = getattr(self.policy, "model", None) if self.policy is not None else None
+        if model is not None:
+            try:
+                return next(model.parameters()).device
+            except StopIteration:
+                pass
+        return torch.device(self.algorithm_config.get("device", "cpu"))
+
     def _state_to_batched_tensor(self, state: Union[np.ndarray, Any]):
         """Convert an observation to a batched float tensor on the policy device."""
         state_np = batch_observation(state, self.observation_shape)
@@ -1401,14 +1415,13 @@ class TianshouWrapper(RLAlgorithm):
 
         if self.algorithm_name == "DQN" and self.policy is not None:
             try:
-                import torch
-
+                device = self._policy_compute_device()
                 with torch.no_grad():
-                    states_tensor = torch.as_tensor(states, dtype=torch.float32)
-                    next_states_tensor = torch.as_tensor(next_states, dtype=torch.float32)
-                    actions_tensor = torch.as_tensor(actions, dtype=torch.long).reshape(-1)
-                    rewards_tensor = torch.as_tensor(rewards, dtype=torch.float32).reshape(-1)
-                    dones_tensor = torch.as_tensor(dones, dtype=torch.float32).reshape(-1)
+                    states_tensor = torch.as_tensor(states, dtype=torch.float32, device=device)
+                    next_states_tensor = torch.as_tensor(next_states, dtype=torch.float32, device=device)
+                    actions_tensor = torch.as_tensor(actions, dtype=torch.long, device=device).reshape(-1)
+                    rewards_tensor = torch.as_tensor(rewards, dtype=torch.float32, device=device).reshape(-1)
+                    dones_tensor = torch.as_tensor(dones, dtype=torch.float32, device=device).reshape(-1)
 
                     q_values = self.policy.model(states_tensor)
                     if isinstance(q_values, tuple):
