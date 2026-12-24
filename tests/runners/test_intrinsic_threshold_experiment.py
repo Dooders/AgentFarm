@@ -249,7 +249,6 @@ def test_runner_raises_max_steps_to_requested_horizon():
     def _capture(num_steps, config, **kwargs):
         seen["max_steps"] = config.max_steps
         seen["num_steps"] = num_steps
-        env = SimulationConfig.from_centralized_config(environment="testing")
         return _stub_run_simulation(num_agents=6, num_steps=num_steps)(
             num_steps=num_steps, config=config, **kwargs
         )
