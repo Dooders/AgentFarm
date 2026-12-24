@@ -731,7 +731,7 @@ run_iterations(
 ) -> None
 ```
 
-**Important:** when `config_variations` is used, each dict’s keys are applied with `setattr` on the **top-level** `SimulationConfig` only (see `_create_iteration_config`). Nested fields (`population`, `resources`, …) are not traversed automatically.
+**Important:** iteration `i` uses seed `base_seed + i`. `config_variations` accepts nested keys such as `population.system_agents` and applies them through `SimulationConfig.from_dict`. After each iteration the runner analyses `simulation_{id}.db` and writes `iteration_N/analysis/significant_events.json`.
 
 **Single simulation runs** use `farm.core.simulation.run_simulation` (returns `Environment`).
 
