@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import numpy as np
 from sqlalchemy import select
 
 from farm.config import SimulationConfig
 from farm.core.action import ActionType, registry_action_index
 from farm.core.agent import AgentComponentConfig, AgentFactory, AgentServices
+from farm.core.decision.training.collector import ExperienceCollector
 from farm.core.environment import Environment
 from farm.core.simulation import init_random_seeds
 from farm.database.models import ActionModel
@@ -94,5 +96,35 @@ def test_environment_step_uses_registry_order_for_move(monkeypatch):
         start = agent.position
         environment.step(move_index)
         assert agent.position != start
+    finally:
+        environment.cleanup()
+
+
+def test_collector_uses_compacted_environment_index_for_move():
+    environment, agent = _learning_world()
+    try:
+        environment.update_action_space(["move", "gather"])
+        assert list(environment._action_mapping.values()) == ["move", "gather"]
+        assert environment.enabled_action_index("move") == 0
+        assert registry_action_index("move", agent.actions) == 1
+
+        move = next(action for action in agent.actions if action.name == "move")
+        agent.decide_action = lambda *_args, **_kwargs: move
+        collector = ExperienceCollector()
+        collector.feature_engineer.extract_features = lambda *_args, **_kwargs: np.zeros(9)
+
+        data = collector.collect_episode(agent, environment, max_steps=1)
+
+        assert data[0][1] == 0
+        environment.db.logger.flush_all_buffers()
+        session = environment.db.Session()
+        try:
+            rows = session.execute(
+                select(ActionModel.action_type).where(ActionModel.agent_id == agent.agent_id)
+            ).all()
+        finally:
+            session.close()
+        assert rows, "expected the compacted step to execute and log an action"
+        assert rows[-1].action_type == "move"
     finally:
         environment.cleanup()

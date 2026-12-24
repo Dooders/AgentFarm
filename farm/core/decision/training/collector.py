@@ -6,10 +6,10 @@ import numpy as np
 
 from farm.core.action import registry_action_index
 from farm.core.decision.feature_engineering import FeatureEngineer
+from farm.core.environment import Environment
 
 if TYPE_CHECKING:
     from farm.core.agent import AgentCore
-    from farm.core.environment import Environment
 
 
 class ExperienceCollector:
@@ -38,10 +38,15 @@ class ExperienceCollector:
             # Agent selects an action based on the current state
             selected_action = agent.decide_action()
 
-            # Map action name to the live policy / registry index used by Environment.step
-            raw_actions = getattr(agent, "actions", None)
-            actions = raw_actions if isinstance(raw_actions, (list, tuple)) else None
-            action_index = registry_action_index(selected_action.name, actions)
+            # Environment.step uses the current enabled mapping, which compact
+            # when enabled_actions restricts the space. Fall back to the live
+            # registry index for mock environments that have no mapping.
+            if isinstance(environment, Environment):
+                action_index = environment.enabled_action_index(selected_action.name)
+            else:
+                raw_actions = getattr(agent, "actions", None)
+                actions = raw_actions if isinstance(raw_actions, (list, tuple)) else None
+                action_index = registry_action_index(selected_action.name, actions)
 
             # Apply the action to the environment and get reward
             next_state, reward, terminated, truncated, info = environment.step(

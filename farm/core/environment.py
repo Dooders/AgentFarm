@@ -1723,6 +1723,19 @@ class Environment(AECEnv):
         """
         return self._action_space
 
+    def enabled_action_index(self, action_name: str) -> int:
+        """Return the current ``step`` index for ``action_name``.
+
+        Indices follow the enabled mapping and compact when
+        ``enabled_actions`` or ``update_action_space`` restricts the space.
+        """
+        for index, mapped_name in enumerate(self._action_mapping.values()):
+            if mapped_name == action_name:
+                return index
+        raise ValueError(
+            f"Action {action_name!r} is not enabled in the current action space"
+        )
+
     def observation_space(self, agent: Optional[str] = None) -> spaces.Box:
         """Get the observation space for an agent (PettingZoo API).
 
