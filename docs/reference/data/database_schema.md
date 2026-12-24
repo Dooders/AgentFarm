@@ -206,7 +206,7 @@ Tracks the state of each agent at each simulation step.
 | resource_level | FLOAT                   | Current resource amount                  |
 | current_health | FLOAT                   | Current health points                    |
 | is_defending   | BOOLEAN                 | Whether agent is in defensive stance     |
-| total_reward   | FLOAT                   | Accumulated reward                       |
+| total_reward   | FLOAT                   | Cumulative training reward               |
 | age            | INTEGER                 | Agent's current age in steps             |
 
 ### ResourceStates Table

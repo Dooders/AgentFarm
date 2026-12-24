@@ -26,12 +26,12 @@ Reward signals (two distinct channels)
 --------------------------------------
 This script touches two unrelated reward columns; do not conflate them.
 
-- ``agent_states.total_reward`` is the **cumulative RL reward at that step**
-  (sum of per-step ``resource_delta + 0.5*health_delta + survival_bonus``;
-  see ``farm/core/agent/components/reward.py``). It is reported here as
+- ``agent_states.total_reward`` is the **cumulative training reward at that step**
+  (sum of the scalars passed to ``behavior.update``, computed by
+  ``AgentCore._calculate_reward``). It is reported here as
   ``rl_reward_at_age`` and as the reward-vs-age curve.
-- ``agent_actions.reward`` is a separate **per-action module reward** (nearly
-  constant at ~0.135 for most actions). It only feeds ``decision_success_rate``
+- ``agent_actions.reward`` is the **per-step training reward** for the executed
+  action. It only feeds ``decision_success_rate``
   (the fraction of early actions that returned a positive value), which is a
   coarse "how often did an action avoid a negative outcome" readout.
 

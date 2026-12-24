@@ -132,84 +132,59 @@ class TestRewardComponentAsDefaultSystem:
         agent.alive = True
         agent.age = 5
         
-        # Test step start
+        # Lifecycle hooks do not invent a second reward formula.
         reward_component.on_step_start()
-        assert reward_component.pre_action_state is not None
-        assert "resource_level" in reward_component.pre_action_state
-        
-        # Test step end
         reward_component.on_step_end()
+        assert reward_component.reward_history == []
+        assert reward_component.cumulative_reward == 0.0
+        assert reward_component.step_reward == 0.0
+
+        reward_component.record_training_reward(1.135)
         assert len(reward_component.reward_history) == 1
-        assert reward_component.cumulative_reward != 0.0
-        assert reward_component.step_reward != 0.0
+        assert reward_component.cumulative_reward == 1.135
+        assert reward_component.step_reward == 1.135
     
-    def test_reward_component_calculates_rewards_correctly(self):
-        """Test that reward component calculates rewards correctly."""
+    def test_reward_component_records_training_rewards(self):
+        """Test that reward component records the training reward it is given."""
         agent = self.factory.create_default_agent(
             agent_id="calculation_agent",
             position=(0.0, 0.0),
         )
         
-        # Get reward component using public API
         reward_component = agent.get_component("reward")
         assert reward_component is not None
         
-        # Set up agent state through components
         agent.resource_level = 50.0
-        # Health is managed by combat component, so we'll work with the reward component directly
         agent.alive = True
         agent.age = 5
         
-        # Test delta-based reward calculation
-        reward_component.on_step_start()
+        reward_component.record_training_reward(0.4)
+        reward_component.record_training_reward(0.7)
         
-        # Change state through components
-        agent.resource_level += 10.0  # Resource gain
-        # Health is managed by combat component, so we'll work with the reward component directly
-        
-        reward_component.on_step_end()
-        
-        # Should have positive reward for improvements
-        assert reward_component.step_reward > 0.0
-        assert reward_component.cumulative_reward > 0.0
-        
-        # Test state-based reward calculation (fallback)
-        reward_component.pre_action_state = None
-        reward_component.on_step_start()
-        reward_component.on_step_end()
-        
-        # Should still calculate reward
-        assert reward_component.step_reward != 0.0
+        assert reward_component.step_reward == 0.7
+        assert reward_component.cumulative_reward == 1.1
+        assert reward_component.reward_history == [0.4, 0.7]
     
     def test_reward_component_handles_death_correctly(self):
-        """Test that reward component handles agent death correctly."""
+        """Test that reward component does not apply a second death penalty."""
         agent = self.factory.create_default_agent(
             agent_id="death_agent",
             position=(0.0, 0.0),
         )
         
-        # Get reward component using public API
         reward_component = agent.get_component("reward")
         assert reward_component is not None
         
-        # Set up agent state through components
         agent.resource_level = 50.0
-        # Health is managed by combat component, so we'll work with the reward component directly
         agent.alive = True
         
-        # Simulate step
-        reward_component.on_step_start()
-        reward_component.on_step_end()
-        
+        reward_component.record_training_reward(0.2)
         initial_reward = reward_component.cumulative_reward
         
-        # Simulate death
         agent.alive = False
         reward_component.on_terminate()
         
-        # Should apply death penalty
-        assert reward_component.cumulative_reward < initial_reward
-        assert reward_component.cumulative_reward == initial_reward + reward_component.config.death_penalty
+        assert reward_component.cumulative_reward == initial_reward
     
     def test_reward_component_provides_statistics(self):
         """Test that reward component provides useful statistics."""
@@ -261,4 +236,4 @@ class TestRewardComponentAsDefaultSystem:
         assert reward_component.step_reward == 0.0
         assert reward_component.reward_history == []
         assert reward_component.last_action_reward == 0.0
-        assert reward_component.pre_action_state is None
+        assert reward_component.reward_history == []
