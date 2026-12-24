@@ -315,8 +315,17 @@ def test_one_action_row_per_agent_step():
     cfg = _small_config()
     steps = 40
     counts: dict[str, int] = {}
+    population = {"alive": 0}
+
+    def remember_population(env: Environment) -> None:
+        population["alive"] = len(env.alive_agent_objects)
 
     def count_rows_on_last_step(env: Environment, step: int) -> None:
+        # Count the agents that were alive at the start of the step: those are the
+        # agent-steps that should each have written one action row. Agents that die
+        # during the step still acted.
+        counts["agent_steps"] = counts.get("agent_steps", 0) + population["alive"]
+        population["alive"] = len(env.alive_agent_objects)
         # run_simulation closes the in-memory DB on exit, so the rows must be counted in-run.
         if step != steps - 1:
             return
@@ -332,9 +341,12 @@ def test_one_action_row_per_agent_step():
         finally:
             session.close()
 
-    _run(cfg, steps=steps, on_step_end=count_rows_on_last_step)
+    _run(cfg, steps=steps, on_environment_ready=remember_population, on_step_end=count_rows_on_last_step)
 
     assert counts.get("total", 0) > 0, "no actions were logged"
+    assert counts["distinct"] == counts["agent_steps"], (
+        f"{counts['distinct']} distinct (step, agent) pairs for {counts['agent_steps']} agent-steps"
+    )
     assert counts["total"] == counts["distinct"], (
         f"{counts['total']} agent_actions rows for {counts['distinct']} distinct (step, agent) pairs"
     )

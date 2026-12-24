@@ -41,9 +41,7 @@ except ImportError:  # Windows has no resource module
     resource = None  # type: ignore[assignment]
 
 from farm.config import SimulationConfig
-from farm.core.agent.core import AgentCore
 from farm.core.observations import ObservationConfig
-from farm.core.services.implementations import EnvironmentValidationService
 from farm.core.simulation import run_simulation
 from farm.utils.logging import configure_logging
 
@@ -67,6 +65,8 @@ SUITES: dict[str, list[dict[str, Any]]] = {
         {"label": "R3_nolearn", "agents": 10, "max_population": 30, "steps": 200, "obs_R": 3, "learning": False},
         {"label": "R10_nolearn", "agents": 10, "max_population": 30, "steps": 200, "obs_R": 10, "learning": False},
         {"label": "pop_30_diskdb", "agents": 10, "max_population": 30, "steps": 200, "disk_db": True},
+        # Kept so --compare still matches the committed review baseline labels.
+        # Movement now works natively, so these are the same arm as the matching nolearn rows.
         {"label": "pop_30_fixmove_nolearn", "agents": 10, "max_population": 30, "steps": 200, "learning": False, "fix_move": True},
         {"label": "pop_120_fixmove_nolearn", "agents": 40, "max_population": 120, "steps": 200, "learning": False, "fix_move": True},
         {"label": "pop_300_fixmove_nolearn", "agents": 100, "max_population": 300, "steps": 100, "learning": False, "fix_move": True, "width": 100, "height": 100},
@@ -112,8 +112,6 @@ def run_one(opts: dict[str, Any], work_dir: Path) -> dict[str, Any]:
     clock = {"last": 0.0}
 
     def ready(env) -> None:
-        if opts.get("fix_move", False):
-            _patch_movement(env)
         original_rebuild = env.spatial_index._rebuild_kdtrees
 
         def counting_rebuild(*args, **kwargs):
@@ -141,8 +139,7 @@ def run_one(opts: dict[str, Any], work_dir: Path) -> dict[str, Any]:
         on_step_end=step_end,
     )
     wall = time.perf_counter() - started
-    # Linux reports ru_maxrss in kilobytes. Windows has no resource module.
-    peak_rss_mb = None if resource is None else resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024
+    peak_rss_mb = _peak_rss_mb()
     agent_steps = max(sum(populations), 1)
     return {
         "label": opts.get("label", ""),
@@ -160,19 +157,24 @@ def run_one(opts: dict[str, Any], work_dir: Path) -> dict[str, Any]:
     }
 
 
-def _patch_movement(env) -> None:
-    """Give agents the attributes ``move_action`` looks for so movement actually happens.
+def _peak_rss_mb() -> float | None:
+    """Return peak RSS in MiB, or None when the platform cannot report it.
 
-    Only used by the ``fix_move`` configurations to measure the spatial-index cost of a moving
-    population while review finding M0-A is unresolved. Remove once movement works natively.
+    Linux reports ``ru_maxrss`` in kilobytes. macOS reports it in bytes. Windows has no
+    ``resource`` module.
     """
-    validation_service = EnvironmentValidationService(env)
-    AgentCore.validation_service = property(lambda self: validation_service)
+    if resource is None:
+        return None
+    rss = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+    if sys.platform == "darwin":
+        return rss / (1024 * 1024)
+    return rss / 1024
 
-    def update_position(self, position):
-        self.position = position
 
-    AgentCore.update_position = update_position
+def _format_rss(peak_rss_mb: float | None) -> str:
+    if peak_rss_mb is None:
+        return "     n/a"
+    return f"{peak_rss_mb:8.1f}MB"
 
 
 # --------------------------------------------------------------------------- parent process
@@ -207,7 +209,7 @@ def run_suite(configs: list[dict[str, Any]], work_dir: Path) -> tuple[list[dict[
         print(
             f"{result['label']:<28} wall={result['wall_s']:>7.2f}s  "
             f"ms/agent-step={result['ms_per_agent_step']:>6.2f}  "
-            f"peak_rss={result['peak_rss_mb']:>8.1f}MB  kd_rebuilds={result['kdtree_rebuilds']}",
+            f"peak_rss={_format_rss(result['peak_rss_mb'])}  kd_rebuilds={result['kdtree_rebuilds']}",
             flush=True,
         )
     return results, failures
@@ -289,8 +291,17 @@ def main() -> int:
         return 0
 
     configs = SUITES[args.suite]
-    if args.only:
-        configs = [c for c in configs if c["label"] in set(args.only)]
+    if args.only is not None:
+        wanted = set(args.only)
+        configs = [c for c in configs if c["label"] in wanted]
+        missing = sorted(wanted - {c["label"] for c in configs})
+        if missing or not configs:
+            sys.stderr.write(
+                "no matching suite labels"
+                + (f": {', '.join(missing)}" if missing else "")
+                + "\n"
+            )
+            return 1
     results, failures = run_suite(configs, args.work_dir)
     report = {"suite": args.suite, "context": hardware_context(), "results": results}
 

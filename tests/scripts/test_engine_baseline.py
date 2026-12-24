@@ -110,6 +110,43 @@ def test_run_suite_keeps_successful_result(tmp_path: Path, monkeypatch) -> None:
     assert results == [row]
 
 
+def test_run_suite_prints_unavailable_rss(tmp_path: Path, monkeypatch, capsys) -> None:
+    row = _row("pop_15", 200)
+    row["peak_rss_mb"] = None
+
+    def fake_run(cmd, **kwargs):
+        return subprocess.CompletedProcess(
+            cmd, returncode=0, stdout="RESULT " + json.dumps(row) + "\n", stderr=""
+        )
+
+    monkeypatch.setattr(harness.subprocess, "run", fake_run)
+    results, failures = harness.run_suite([{"label": "pop_15"}], tmp_path)
+    assert failures == []
+    assert results == [row]
+    assert "peak_rss=     n/a" in capsys.readouterr().out
+
+
+def test_peak_rss_uses_platform_units(monkeypatch) -> None:
+    class Usage:
+        ru_maxrss = 2048
+
+    monkeypatch.setattr(harness.resource, "getrusage", lambda _who: Usage())
+    monkeypatch.setattr(harness.sys, "platform", "linux")
+    assert harness._peak_rss_mb() == 2.0
+    monkeypatch.setattr(harness.sys, "platform", "darwin")
+    Usage.ru_maxrss = 2 * 1024 * 1024
+    assert harness._peak_rss_mb() == 2.0
+
+
+def test_main_unknown_only_label_exits_nonzero(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        ["engine_baseline.py", "--suite", "smoke", "--only", "not_a_label", "--work-dir", str(tmp_path)],
+    )
+    assert harness.main() == 1
+
+
 def test_main_failed_child_exits_nonzero_without_compare(tmp_path: Path, monkeypatch) -> None:
     monkeypatch.setattr(harness, "run_suite", lambda configs, work_dir: ([], ["smoke_pop_15"]))
     monkeypatch.setattr(

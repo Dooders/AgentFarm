@@ -3,7 +3,8 @@
 
 Reads ``docs/research/reviews/2026-11-engine-review/issues.yaml`` and drives the ``gh`` CLI.
 Idempotent: a state file maps issue ids to issue numbers so re-running only creates what is
-missing and refreshes cross references.
+missing. Bodies of issues already recorded in the state file are left unchanged, so later
+manual edits and checked epic tasks are preserved.
 
 Usage (from the repository root, with ``gh auth status`` showing write access to the repo):
 
@@ -167,7 +168,13 @@ def final_body(issue: dict[str, Any], spec: dict[str, Any], state: dict[str, int
     return "\n".join(sections) + "\n"
 
 
-def create_issues(gh: Gh, spec: dict[str, Any], state: dict[str, int]) -> None:
+def create_issues(gh: Gh, spec: dict[str, Any], state: dict[str, int], state_path: Path) -> list[str]:
+    """Create missing issues and persist each new number immediately.
+
+    Returns the ids created in this run. Saving after every create means a later failure
+    cannot forget issues that already exist, which would duplicate them on the next run.
+    """
+    created: list[str] = []
     for issue in spec["issues"]:
         if issue["id"] in state:
             continue
@@ -187,10 +194,20 @@ def create_issues(gh: Gh, spec: dict[str, Any], state: dict[str, int]) -> None:
         if not match:
             raise SystemExit(f"could not parse issue number from: {url!r}")
         state[issue["id"]] = int(match.group(1))
+        created.append(issue["id"])
+        save_state(state_path, state, gh.dry_run)
+    return created
 
 
-def update_bodies(gh: Gh, spec: dict[str, Any], state: dict[str, int]) -> None:
+def update_bodies(
+    gh: Gh,
+    spec: dict[str, Any],
+    state: dict[str, int],
+    only_ids: set[str] | None = None,
+) -> None:
     for issue in spec["issues"]:
+        if only_ids is not None and issue["id"] not in only_ids:
+            continue
         number = state.get(issue["id"])
         if number is None and not gh.dry_run:
             continue
@@ -282,9 +299,10 @@ def main() -> int:
 
     ensure_labels(gh, spec["labels"])
     ensure_milestones(gh, spec["milestones"])
-    create_issues(gh, spec, state)
+    created = create_issues(gh, spec, state, args.state)
     save_state(args.state, state, args.dry_run)
-    update_bodies(gh, spec, state)
+    # Dry-run has no created ids; show the body updates that a first run would make.
+    update_bodies(gh, spec, state, only_ids=None if args.dry_run and not state else set(created))
     if not args.skip_project:
         setup_project(gh, spec, state)
 
