@@ -449,7 +449,7 @@ class TestGeneticsModule:
                         agent_id="b1",
                         agent_type="B",
                         birth_time=0,
-                        genome_id="::1",
+                        genome_id="::2",
                         generation=0,
                         action_weights={"gather": 1.0},
                     ),

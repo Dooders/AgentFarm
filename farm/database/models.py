@@ -37,6 +37,7 @@ from sqlalchemy import (
     Integer,
     PrimaryKeyConstraint,
     String,
+    UniqueConstraint,
     func,
     text,
 )
@@ -96,6 +97,11 @@ class AgentModel(Base):
 
     __tablename__ = "agents"
     __table_args__ = (
+        UniqueConstraint(
+            "simulation_id",
+            "genome_id",
+            name="uq_agents_simulation_id_genome_id",
+        ),
         Index("idx_agents_agent_type", "agent_type"),
         Index("idx_agents_birth_time", "birth_time"),
         Index("idx_agents_death_time", "death_time"),
