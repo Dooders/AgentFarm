@@ -26,6 +26,9 @@ exclude = [
   # Relative links to source files outside docs/ resolve outside the scanning
   # root and produce false-positive errors when checked as file:// URIs.
   '^file://',
+  # The site returns 403 to the link checker; the citation is still the
+  # source of the intrinsic-threshold experiment.
+  '^https://www\.numberanalytics\.com/',
 ]
 
 max_redirects = 5
