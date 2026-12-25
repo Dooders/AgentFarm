@@ -8,6 +8,8 @@
 > `tests/integration/test_engine_semantics.py` cover those findings.
 > Merges that change whether two runs are comparable are listed in
 > [Engine changes](../../engine-changes.md).
+> The M1-A classification of every post-refactor finding is in
+> [the audit matrix](audit-matrix.md).
 
 Repository: `AgentFarm`, branch `dev`, commit `952c6b14`
 Review environment: 4 x Intel Xeon vCPU, 15 GB RAM, no GPU, Linux 6.12, Python 3.12.3, torch 2.15.0 (CPU), tianshou (as pinned in `requirements-lock.txt`)
@@ -369,3 +371,4 @@ The devlog itself corroborates this. The 2026-05-16 entry "Is the DQN learning?"
 | Three reward paths | `farm/core/agent/core.py` `_calculate_reward`; `farm/core/agent/components/reward.py`; `pass_action`/`defend_action` in `action.py` |
 | Synchronous per-step persistence | `farm/database/data_logging.py` `log_step` calls `_execute_in_transaction` directly; `_step_buffer` size check after it is unreachable for that data |
 | Devlog corroboration | `docs/research/devlog/` entries 2026-05-12 (seed sweep), 2026-05-16 (is the DQN learning), 2026-06-04 and 2026-07-08/09 (inheritance ladder) |
+| M1-A audit matrix | [audit-matrix.md](audit-matrix.md) classifies every post-refactor devlog and catalog finding |
