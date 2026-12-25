@@ -143,3 +143,23 @@ class TestCollectRuntimeProvenance:
         assert first == second
         first["git_revision"] = "mutated"
         assert collect_runtime_provenance()["git_revision"] != "mutated"
+
+    def test_git_decode_error_falls_back_without_raising(self):
+        with patch(
+            "farm.provenance.runtime.subprocess.run",
+            side_effect=UnicodeDecodeError("utf-8", b"\xff", 0, 1, "invalid"),
+        ):
+            provenance = collect_runtime_provenance()
+        assert provenance["git_revision"] == UNKNOWN_REVISION
+        assert provenance["git_dirty"] is None
+        assert provenance["python_version"]
+
+    def test_collection_failure_returns_fallback(self):
+        with patch(
+            "farm.provenance.runtime._cached_runtime_provenance",
+            side_effect=RuntimeError("boom"),
+        ):
+            provenance = collect_runtime_provenance()
+        assert provenance["git_revision"] == UNKNOWN_REVISION
+        assert provenance["git_dirty"] is None
+        assert set(provenance["package_versions"]) == set(CORE_PACKAGE_NAMES)

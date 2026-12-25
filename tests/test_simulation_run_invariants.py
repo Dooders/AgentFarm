@@ -13,6 +13,7 @@ from farm.config.config import (
     ResourceConfig,
 )
 from farm.core.simulation import run_simulation
+from farm.provenance.runtime import clear_runtime_provenance_cache, collect_runtime_provenance
 from farm.utils.identity import Identity
 
 
@@ -119,3 +120,52 @@ def test_run_simulation_persisted_db_invariants(tmp_path):
         con.close()
 
     env.cleanup()
+
+
+@pytest.mark.unit
+@pytest.mark.db
+def test_run_simulation_snapshots_provenance_before_writing_artifacts(tmp_path, monkeypatch):
+    """git_dirty must be sampled before the run creates its database or config.json."""
+    clear_runtime_provenance_cache()
+    events: list[str] = []
+    real_collect = collect_runtime_provenance
+
+    def _tracking_collect():
+        events.append("provenance")
+        return real_collect()
+
+    monkeypatch.setattr("farm.core.simulation.collect_runtime_provenance", _tracking_collect)
+
+    original_open = open
+
+    def _tracking_open(file, *args, **kwargs):
+        if str(file).endswith("config.json"):
+            events.append("config.json")
+        return original_open(file, *args, **kwargs)
+
+    monkeypatch.setattr("builtins.open", _tracking_open)
+
+    config = SimulationConfig(
+        environment=EnvironmentConfig(width=20, height=20),
+        resources=ResourceConfig(initial_resources=10),
+        population=PopulationConfig(system_agents=1, independent_agents=1, control_agents=0),
+        database=DatabaseConfig(use_in_memory_db=False),
+    )
+    out_dir = tmp_path / "prov_order"
+    out_dir.mkdir()
+    env = run_simulation(
+        num_steps=1,
+        config=config,
+        path=str(out_dir),
+        simulation_id="prov-order",
+        seed=1,
+    )
+    try:
+        assert events[0] == "provenance"
+        assert "config.json" in events
+        assert events.index("provenance") < events.index("config.json")
+        db_file = next(out_dir.glob("simulation_*.db"))
+        assert db_file.is_file()
+    finally:
+        env.cleanup()
+        clear_runtime_provenance_cache()

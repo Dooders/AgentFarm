@@ -38,9 +38,15 @@ def collect_runtime_provenance() -> dict[str, Any]:
     """Return VCS, interpreter, host, and package-version metadata.
 
     Results are cached for the process so repeated configuration saves do not
-    re-run git or re-query installed distributions.
+    re-run git or re-query installed distributions. Call this before a run
+    writes databases or ``config.json`` so ``git_dirty`` reflects the source
+    tree rather than the run's own artifacts. Collection never raises:
+    unexpected git or metadata failures fall back to unknown values.
     """
-    return dict(_cached_runtime_provenance())
+    try:
+        return dict(_cached_runtime_provenance())
+    except Exception:
+        return _fallback_provenance()
 
 
 def clear_runtime_provenance_cache() -> None:
@@ -56,6 +62,19 @@ def _cached_runtime_provenance() -> dict[str, Any]:
         "git_dirty": git_dirty,
         "python_version": platform.python_version(),
         "package_versions": _package_versions(),
+        "platform": platform.platform(),
+        "processor": platform.processor() or platform.machine() or UNKNOWN_PROCESSOR,
+        "cpu_count": os.cpu_count(),
+        "pythonhashseed": os.environ.get("PYTHONHASHSEED"),
+    }
+
+
+def _fallback_provenance() -> dict[str, Any]:
+    return {
+        "git_revision": UNKNOWN_REVISION,
+        "git_dirty": None,
+        "python_version": platform.python_version(),
+        "package_versions": {name: None for name in CORE_PACKAGE_NAMES},
         "platform": platform.platform(),
         "processor": platform.processor() or platform.machine() or UNKNOWN_PROCESSOR,
         "cpu_count": os.cpu_count(),
@@ -99,12 +118,12 @@ def _git_output(repo_root: Path, args: list[str]) -> str | None:
             ["git", *args],
             cwd=repo_root,
             capture_output=True,
-            text=True,
             timeout=_GIT_TIMEOUT_SECONDS,
             check=False,
         )
-    except (OSError, subprocess.TimeoutExpired):
+        stdout = completed.stdout.decode("utf-8", errors="replace")
+    except (OSError, subprocess.TimeoutExpired, UnicodeDecodeError):
         return None
     if completed.returncode != 0:
         return None
-    return completed.stdout.strip()
+    return stdout.strip()

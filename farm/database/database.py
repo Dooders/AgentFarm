@@ -1146,7 +1146,11 @@ class SimulationDatabase(DatabaseProtocol):
         ``config`` is stored unchanged as JSON in ``config_data``. Provenance is
         collected separately so the config dict and simulation RNGs stay intact.
         """
-        provenance = collect_runtime_provenance()
+        try:
+            provenance = collect_runtime_provenance()
+        except Exception:
+            logger.warning("provenance_collection_failed", exc_info=True)
+            provenance = {}
 
         def _insert(session):
             config_obj = SimulationConfig(
