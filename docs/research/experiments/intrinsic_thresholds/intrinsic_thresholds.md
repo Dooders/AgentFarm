@@ -184,6 +184,12 @@ fragmentation 1.0 the mean census was already about 9 by step 50.
 - Intrinsic evolution confounds genotype with location and timing. Compare
   distributions across seeds, not one dramatic lineage.
 
+## Devlog
+
+The 400-step dynamics, including the fragmentation remeasure, are written
+up in
+[Scarce ecology crosses a persistence floor](../../devlog/2026-12-24-intrinsic-thresholds-under-scarce-ecology.md).
+
 ## Related runners
 
 - [Intrinsic evolution](../intrinsic_evolution/intrinsic_evolution.md) —
