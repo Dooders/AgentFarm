@@ -1109,7 +1109,11 @@ class SimulationDatabase(DatabaseProtocol):
         """
 
         def _query(session):
-            config = session.query(SimulationConfig).order_by(SimulationConfig.timestamp.desc()).first()
+            config = (
+                session.query(SimulationConfig)
+                .order_by(SimulationConfig.timestamp.desc(), SimulationConfig.config_id.desc())
+                .first()
+            )
 
             if config and config.config_data:
                 return safe_json_loads(config.config_data) or {}
@@ -1121,7 +1125,11 @@ class SimulationDatabase(DatabaseProtocol):
         """Retrieve provenance recorded with the latest saved configuration."""
 
         def _query(session):
-            config = session.query(SimulationConfig).order_by(SimulationConfig.timestamp.desc()).first()
+            config = (
+                session.query(SimulationConfig)
+                .order_by(SimulationConfig.timestamp.desc(), SimulationConfig.config_id.desc())
+                .first()
+            )
             if config is None:
                 return {}
             package_versions = config.package_versions

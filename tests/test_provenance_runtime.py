@@ -16,6 +16,7 @@ import pytest
 from farm.provenance.runtime import (
     CORE_PACKAGE_NAMES,
     UNKNOWN_REVISION,
+    begin_run_provenance,
     clear_runtime_provenance_cache,
     collect_runtime_provenance,
 )
@@ -142,7 +143,21 @@ class TestCollectRuntimeProvenance:
         second = collect_runtime_provenance()
         assert first == second
         first["git_revision"] = "mutated"
-        assert collect_runtime_provenance()["git_revision"] != "mutated"
+        first["package_versions"]["numpy"] = "mutated"
+        cached = collect_runtime_provenance()
+        assert cached["git_revision"] != "mutated"
+        assert cached["package_versions"]["numpy"] != "mutated"
+
+    def test_begin_run_provenance_resamples_git_state(self):
+        with patch("farm.provenance.runtime._git_state", return_value=("aaa", False)):
+            first = begin_run_provenance()
+        with patch("farm.provenance.runtime._git_state", return_value=("bbb", True)):
+            cached = collect_runtime_provenance()
+            second = begin_run_provenance()
+        assert first["git_revision"] == "aaa"
+        assert cached["git_revision"] == "aaa"
+        assert second["git_revision"] == "bbb"
+        assert second["git_dirty"] is True
 
     def test_git_decode_error_falls_back_without_raising(self):
         with patch(

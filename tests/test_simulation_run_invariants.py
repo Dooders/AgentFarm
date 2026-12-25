@@ -13,7 +13,7 @@ from farm.config.config import (
     ResourceConfig,
 )
 from farm.core.simulation import run_simulation
-from farm.provenance.runtime import clear_runtime_provenance_cache, collect_runtime_provenance
+from farm.provenance.runtime import begin_run_provenance, clear_runtime_provenance_cache
 from farm.utils.identity import Identity
 
 
@@ -128,13 +128,13 @@ def test_run_simulation_snapshots_provenance_before_writing_artifacts(tmp_path, 
     """git_dirty must be sampled before the run creates its database or config.json."""
     clear_runtime_provenance_cache()
     events: list[str] = []
-    real_collect = collect_runtime_provenance
+    real_begin = begin_run_provenance
 
-    def _tracking_collect():
+    def _tracking_begin():
         events.append("provenance")
-        return real_collect()
+        return real_begin()
 
-    monkeypatch.setattr("farm.core.simulation.collect_runtime_provenance", _tracking_collect)
+    monkeypatch.setattr("farm.core.simulation.begin_run_provenance", _tracking_begin)
 
     original_open = open
 

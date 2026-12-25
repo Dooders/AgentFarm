@@ -114,6 +114,23 @@ class TestSaveAndLoadProvenance:
         assert row[1] == provenance["git_revision"]
         assert json.loads(row[4])["numpy"]
 
+    def test_latest_readers_break_timestamp_ties_with_config_id(self, tmp_path):
+        db_path = tmp_path / "ties.db"
+        db = SimulationDatabase(str(db_path), simulation_id="sim-tie")
+        db.add_simulation_record(
+            simulation_id="sim-tie",
+            start_time=datetime.now(timezone.utc),
+            status="running",
+            parameters={"seed": 1},
+        )
+        db.save_configuration({"seed": 1})
+        db.save_configuration({"seed": 2})
+        try:
+            assert db.get_configuration()["seed"] == 2
+            assert db.get_provenance()["git_revision"]
+        finally:
+            db.close()
+
     def test_get_configuration_still_returns_empty_dict_when_missing(self, tmp_path):
         db = SimulationDatabase(str(tmp_path / "empty.db"), simulation_id="sim-empty")
         try:

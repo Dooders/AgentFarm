@@ -53,7 +53,7 @@ from farm.core.initial_diversity import (
     emit_initial_diversity_event,
     persist_initial_diversity_metrics,
 )
-from farm.provenance.runtime import collect_runtime_provenance
+from farm.provenance.runtime import begin_run_provenance
 from farm.utils.identity import Identity
 from farm.utils.logging import configure_logging, get_logger, log_simulation, log_step
 
@@ -411,8 +411,8 @@ def run_simulation(
         configure_logging(disable_console=True)
 
     # Snapshot VCS/environment provenance before this run writes a database or
-    # config.json. save_configuration reuses the cached snapshot.
-    collect_runtime_provenance()
+    # config.json. save_configuration reuses the cached snapshot until the next run.
+    begin_run_provenance()
 
     # Log simulation start
     logger.info(
