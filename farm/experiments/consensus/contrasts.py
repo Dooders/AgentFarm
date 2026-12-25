@@ -29,13 +29,13 @@ is exploratory and is reported unadjusted.
 
 from __future__ import annotations
 
-from typing import Iterable, Sequence
+from typing import Iterable
 
 import numpy as np
 import pandas as pd
-from scipy import stats
 
 from farm.experiments.consensus.paradigms import SELECTION_PARADIGMS
+from farm.stats import cohens_dz, holm_adjust, one_sample_ttest, wilcoxon_signed_rank
 
 BASELINE = "party"
 PRIMARY_ENDPOINTS_DEFAULT = ("minority_welfare", "total_welfare")
@@ -54,24 +54,12 @@ EXPLORATORY_ENDPOINTS = (
 CONTRAST_RULES = tuple(p for p in SELECTION_PARADIGMS if p != BASELINE)
 
 
-def holm_adjust(p_values: Sequence[float]) -> list[float]:
-    """Holm step-down adjusted p-values, in the original order."""
-    n = len(p_values)
-    order = np.argsort(p_values)
-    adjusted = [1.0] * n
-    running = 0.0
-    for rank, idx in enumerate(order):
-        raw = p_values[idx] * (n - rank)
-        running = max(running, min(1.0, raw))
-        adjusted[idx] = running
-    return adjusted
-
-
 def _paired_stats(treatment: np.ndarray, baseline: np.ndarray) -> dict[str, float]:
-    delta = np.asarray(treatment, dtype=float) - np.asarray(baseline, dtype=float)
-    finite = np.isfinite(delta)
-    delta = delta[finite]
-    n = int(delta.size)
+    treat = np.asarray(treatment, dtype=float)
+    base = np.asarray(baseline, dtype=float)
+    finite = np.isfinite(treat) & np.isfinite(base)
+    treat, base = treat[finite], base[finite]
+    n = int(treat.size)
     if n == 0:
         return {
             "n_pairs": 0,
@@ -83,30 +71,26 @@ def _paired_stats(treatment: np.ndarray, baseline: np.ndarray) -> dict[str, floa
             "effect_size": float("nan"),
             "wilcoxon_stat": float("nan"),
         }
+    delta = treat - base
     mean = float(delta.mean())
     sd = float(delta.std(ddof=1)) if n > 1 else 0.0
-    if n > 1 and sd > 0:
-        se = sd / np.sqrt(n)
-        tcrit = float(stats.t.ppf(0.975, n - 1))
-        ci_low, ci_high = mean - tcrit * se, mean + tcrit * se
-        effect = mean / sd
+    if n > 1:
+        interval = one_sample_ttest(delta)
+        ci_low, ci_high = interval.ci_low, interval.ci_high
+        effect = cohens_dz(delta, zero_var="zero")
     else:
         ci_low = ci_high = mean
         effect = 0.0 if sd == 0.0 else float("nan")
-    if n < 2 or np.allclose(delta, 0.0):
-        pvalue, stat = 1.0, 0.0
-    else:
-        stat, pvalue = stats.wilcoxon(delta, zero_method="wilcox", alternative="two-sided")
-        stat, pvalue = float(stat), float(pvalue)
+    wilcoxon = wilcoxon_signed_rank(treat, base)
     return {
         "n_pairs": n,
         "delta_mean": mean,
         "delta_sd": sd,
         "ci_low": float(ci_low),
         "ci_high": float(ci_high),
-        "pvalue": pvalue,
+        "pvalue": float(wilcoxon.pvalue),
         "effect_size": float(effect),
-        "wilcoxon_stat": stat,
+        "wilcoxon_stat": float(wilcoxon.statistic),
     }
 
 

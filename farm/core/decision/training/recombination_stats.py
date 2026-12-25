@@ -1,16 +1,15 @@
-"""Statistics helpers for aggregating repeated-run recombination experiments.
+"""Aggregation helpers for repeated-run recombination experiments.
 
 This module provides a thin, numpy-first analysis layer on top of the JSON
 artefacts produced by :func:`~farm.core.decision.training.crossover_search.run_crossover_search`.
-It covers three main use-cases:
+It covers two main use-cases:
 
 1. **Loading** – read one or many ``manifest.json`` files (one per seed run)
    into a flat list of metric dictionaries.
 2. **Summary stats** – compute per-condition *mean ± std* and *count* for any
-   numeric metric column (uses only numpy; SciPy is optional).
-3. **Significance tests** – compare two conditions with a paired t-test or a
-   Welch t-test (both require **SciPy**), or a bootstrap confidence interval
-   (numpy only).  Assumptions are documented in each docstring.
+   numeric metric column.
+
+Significance tests and bootstrap confidence intervals live in :mod:`farm.stats`.
 
 Typical workflow
 ----------------
@@ -19,9 +18,8 @@ Typical workflow
     from farm.core.decision.training.recombination_stats import (
         load_manifest_entries,
         aggregate_conditions,
-        welch_ttest,
-        bootstrap_ci,
     )
+    from farm.stats import bootstrap_ci, welch_ttest
 
     # Load two seed-run directories into a combined table.
     rows = load_manifest_entries(["run_seed0/manifest.json",
@@ -48,9 +46,6 @@ Public API
 - :func:`load_manifest_entries` – parse manifest.json file(s) → list of dicts
 - :func:`compute_condition_summary` – mean/std/min/max/count for a metric list
 - :func:`aggregate_conditions` – group rows and return per-key summaries
-- :func:`paired_ttest`         – paired (dependent-samples) t-test
-- :func:`welch_ttest`          – Welch (independent, unequal-variance) t-test
-- :func:`bootstrap_ci`         – bootstrap confidence interval for mean or median
 """
 
 from __future__ import annotations
@@ -61,19 +56,6 @@ from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional, Sequence, Tuple, Union
 
 import numpy as np
-
-# SciPy is required for t-tests; bootstrap and summaries use numpy only.
-try:
-    from scipy import stats as _scipy_stats  # type: ignore[import]
-except ImportError:  # pragma: no cover
-    _scipy_stats = None  # type: ignore[assignment]
-
-
-def _require_scipy_stats() -> None:
-    if _scipy_stats is None:
-        raise ImportError(
-            "paired_ttest and welch_ttest require SciPy. Install with: pip install 'scipy>=1.7'"
-        )
 
 # ---------------------------------------------------------------------------
 # Numeric metric keys present in every ManifestEntry / manifest row.
@@ -167,83 +149,6 @@ class ConditionSummary:
                 **self.extra,
             }
         )
-
-
-@dataclass
-class TTestResult:
-    """Result of a two-sample t-test.
-
-    Attributes
-    ----------
-    statistic:
-        The t-statistic.
-    pvalue:
-        Two-sided p-value.
-    dof:
-        Degrees of freedom used.
-    mean_a, mean_b:
-        Sample means.
-    mean_diff:
-        ``mean_a - mean_b``.
-    method:
-        Either ``"paired"`` or ``"welch"``.
-    scipy_used:
-        Always ``True``; SciPy is required for t-tests.
-    """
-
-    statistic: float
-    pvalue: float
-    dof: float
-    mean_a: float
-    mean_b: float
-    mean_diff: float
-    method: str
-    scipy_used: bool
-
-    def to_dict(self) -> Dict[str, Any]:
-        return {
-            "statistic": self.statistic,
-            "pvalue": self.pvalue,
-            "dof": self.dof,
-            "mean_a": self.mean_a,
-            "mean_b": self.mean_b,
-            "mean_diff": self.mean_diff,
-            "method": self.method,
-            "scipy_used": self.scipy_used,
-        }
-
-
-@dataclass
-class BootstrapCIResult:
-    """Result of a bootstrap confidence interval computation.
-
-    Attributes
-    ----------
-    point_estimate:
-        Observed statistic on the original sample (mean or median, per
-        ``bootstrap_ci(..., statistic=...)``).
-    ci_low, ci_high:
-        Lower and upper confidence-interval bounds.
-    confidence_level:
-        Requested coverage (e.g. 0.95).
-    n_bootstrap:
-        Number of bootstrap resamples used.
-    """
-
-    point_estimate: float
-    ci_low: float
-    ci_high: float
-    confidence_level: float
-    n_bootstrap: int
-
-    def to_dict(self) -> Dict[str, Any]:
-        return {
-            "point_estimate": self.point_estimate,
-            "ci_low": self.ci_low,
-            "ci_high": self.ci_high,
-            "confidence_level": self.confidence_level,
-            "n_bootstrap": self.n_bootstrap,
-        }
 
 
 # ---------------------------------------------------------------------------
@@ -443,216 +348,3 @@ def aggregate_conditions(
         )
 
     return summaries
-
-
-# ---------------------------------------------------------------------------
-# Statistical tests
-# ---------------------------------------------------------------------------
-
-
-def paired_ttest(
-    a: Sequence[float],
-    b: Sequence[float],
-) -> TTestResult:
-    """Paired (dependent-samples) t-test comparing two equal-length conditions.
-
-    **Assumptions**
-
-    * Each element ``a[i]`` and ``b[i]`` is a paired observation from the
-      *same* experimental unit (e.g. the same random seed run under two
-      different crossover strategies).
-    * Differences ``a[i] - b[i]`` are approximately normally distributed.
-      Violated by very small samples (N < 5) or heavily skewed differences.
-    * Observations are independent across pairs.
-
-    Delegates to :func:`scipy.stats.ttest_rel` (SciPy is required).
-
-    Parameters
-    ----------
-    a, b:
-        Equal-length sequences of numeric values (floats).
-
-    Returns
-    -------
-    TTestResult
-
-    Raises
-    ------
-    ImportError
-        If SciPy is not installed.
-    ValueError
-        If ``a`` and ``b`` have different lengths or fewer than 2 pairs.
-    """
-    _require_scipy_stats()
-    a_arr = np.asarray(a, dtype=float)
-    b_arr = np.asarray(b, dtype=float)
-    if a_arr.shape != b_arr.shape:
-        raise ValueError(
-            f"paired_ttest requires equal-length inputs; got {len(a_arr)} vs {len(b_arr)}."
-        )
-    n = len(a_arr)
-    if n < 2:
-        raise ValueError("paired_ttest requires at least 2 paired observations.")
-
-    res = _scipy_stats.ttest_rel(a_arr, b_arr)
-    t_stat = float(res.statistic)
-    pval = float(res.pvalue)
-    dof = float(n - 1)
-
-    return TTestResult(
-        statistic=t_stat,
-        pvalue=pval,
-        dof=dof,
-        mean_a=float(np.mean(a_arr)),
-        mean_b=float(np.mean(b_arr)),
-        mean_diff=float(np.mean(a_arr - b_arr)),
-        method="paired",
-        scipy_used=True,
-    )
-
-
-def welch_ttest(
-    a: Sequence[float],
-    b: Sequence[float],
-) -> TTestResult:
-    """Welch's t-test for two independent samples with potentially unequal variance.
-
-    **Assumptions**
-
-    * Samples ``a`` and ``b`` are drawn **independently** (not paired).
-    * Each sample is approximately normally distributed.  Robust to moderate
-      non-normality for N ≥ 10 per group by the Central Limit Theorem.
-    * Unlike Student's t-test, Welch's test does *not* assume equal variances
-      (heteroscedastic-safe).
-
-    Delegates to :func:`scipy.stats.ttest_ind` with ``equal_var=False`` (Welch).
-    SciPy is required.
-
-    Parameters
-    ----------
-    a, b:
-        Independent samples of numeric values.  May have different lengths.
-
-    Returns
-    -------
-    TTestResult
-
-    Raises
-    ------
-    ImportError
-        If SciPy is not installed.
-    ValueError
-        If either sample has fewer than 2 observations.
-    """
-    _require_scipy_stats()
-    a_arr = np.asarray(a, dtype=float)
-    b_arr = np.asarray(b, dtype=float)
-    if len(a_arr) < 2:
-        raise ValueError("welch_ttest: sample 'a' must have at least 2 observations.")
-    if len(b_arr) < 2:
-        raise ValueError("welch_ttest: sample 'b' must have at least 2 observations.")
-
-    res = _scipy_stats.ttest_ind(a_arr, b_arr, equal_var=False)
-    t_stat = float(res.statistic)
-    pval = float(res.pvalue)
-    df_attr = getattr(res, "df", None)
-    if df_attr is not None:
-        dof = float(df_attr)
-    else:
-        n_a, n_b = len(a_arr), len(b_arr)
-        var_a = float(np.var(a_arr, ddof=1))
-        var_b = float(np.var(b_arr, ddof=1))
-        num = (var_a / n_a + var_b / n_b) ** 2
-        den = (var_a / n_a) ** 2 / (n_a - 1) + (var_b / n_b) ** 2 / (n_b - 1)
-        dof = num / den if den > 0 else float("nan")
-
-    return TTestResult(
-        statistic=t_stat,
-        pvalue=pval,
-        dof=dof,
-        mean_a=float(np.mean(a_arr)),
-        mean_b=float(np.mean(b_arr)),
-        mean_diff=float(np.mean(a_arr)) - float(np.mean(b_arr)),
-        method="welch",
-        scipy_used=True,
-    )
-
-
-def bootstrap_ci(
-    values: Sequence[float],
-    *,
-    confidence_level: float = 0.95,
-    n_bootstrap: int = 2000,
-    rng: Optional[Union[int, np.random.Generator]] = None,
-    statistic: str = "mean",
-) -> BootstrapCIResult:
-    """Non-parametric bootstrap confidence interval for a sample statistic.
-
-    **Assumptions**
-
-    * Observations are i.i.d. (independent and identically distributed).
-    * The bootstrap distribution is a good approximation of the true sampling
-      distribution.  Accuracy improves with larger ``n_bootstrap`` and larger
-      sample sizes.  Use at least 1 000 resamples for publication-quality CIs.
-    * The percentile method is used (``lower = alpha/2``, ``upper = 1 - alpha/2``
-      quantiles of the bootstrap distribution).  For strongly skewed
-      distributions, consider bias-corrected and accelerated (BCa) CIs
-      (not implemented here; SciPy's :func:`scipy.stats.bootstrap` provides BCa).
-
-    Parameters
-    ----------
-    values:
-        Sample observations.  Must have at least 2 elements.
-    confidence_level:
-        Target coverage, e.g. ``0.95`` for a 95 % CI.  Must be in (0, 1).
-    n_bootstrap:
-        Number of bootstrap resamples.
-    rng:
-        An integer seed or a :class:`numpy.random.Generator` for
-        reproducibility.  If ``None``, uses the default global RNG.
-    statistic:
-        ``"mean"`` (default) or ``"median"``.
-
-    Returns
-    -------
-    BootstrapCIResult
-
-    Raises
-    ------
-    ValueError
-        If ``values`` has fewer than 2 elements, or ``confidence_level`` is
-        outside (0, 1), or ``statistic`` is not recognised.
-    """
-    arr = np.asarray(values, dtype=float)
-    if len(arr) < 2:
-        raise ValueError("bootstrap_ci requires at least 2 observations.")
-    if not 0 < confidence_level < 1:
-        raise ValueError(f"confidence_level must be in (0, 1); got {confidence_level}.")
-    if statistic not in ("mean", "median"):
-        raise ValueError(f"statistic must be 'mean' or 'median'; got {statistic!r}.")
-
-    if rng is None:
-        gen = np.random.default_rng()
-    elif isinstance(rng, int):
-        gen = np.random.default_rng(rng)
-    else:
-        gen = rng
-
-    stat_fn = np.mean if statistic == "mean" else np.median
-    observed = float(stat_fn(arr))
-
-    # Draw bootstrap resamples.
-    indices = gen.integers(0, len(arr), size=(n_bootstrap, len(arr)))
-    boot_stats = np.array([stat_fn(arr[idx]) for idx in indices])
-
-    alpha = 1.0 - confidence_level
-    ci_low = float(np.percentile(boot_stats, 100 * alpha / 2))
-    ci_high = float(np.percentile(boot_stats, 100 * (1 - alpha / 2)))
-
-    return BootstrapCIResult(
-        point_estimate=observed,
-        ci_low=ci_low,
-        ci_high=ci_high,
-        confidence_level=confidence_level,
-        n_bootstrap=n_bootstrap,
-    )

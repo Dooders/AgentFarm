@@ -10,18 +10,38 @@ from typing import Any, Dict, cast
 
 import numpy as np
 import pandas as pd
-from scipy import stats
 
 from farm.analysis.advantage.compute import (
     compute_advantage_dominance_correlation,
     compute_advantages,
 )
+from farm.analysis.analysis_config import setup_and_process_simulations
 from farm.analysis.core import BaseAnalysisModule
 from farm.analysis.dominance import get_orchestrator
+from farm.stats import cohens_d, one_sample_ttest, student_ttest
 from farm.utils.logging import get_logger
-from farm.analysis.analysis_config import setup_and_process_simulations
 
 logger = get_logger(__name__)
+
+
+def _predictor_effect_size(dominant_vals: np.ndarray, non_dominant_vals: np.ndarray) -> float:
+    """Cohen's d for dominance predictors, preserving infinite separation.
+
+    Constant groups with unequal means have zero pooled SD, so the previous
+    NumPy division produced a signed infinity. ``farm.stats.cohens_d`` returns
+    NaN/zero for that case; map it back to infinity so ranking still prefers
+    perfectly separating predictors.
+    """
+    effect_size = cohens_d(dominant_vals, non_dominant_vals, drop_nan=True, zero_var="nan")
+    if np.isfinite(effect_size):
+        return float(effect_size)
+    if dominant_vals.size >= 2 and non_dominant_vals.size >= 2:
+        diff = float(np.mean(dominant_vals) - np.mean(non_dominant_vals))
+        dominant_const = float(np.var(dominant_vals, ddof=1)) == 0.0
+        non_dominant_const = float(np.var(non_dominant_vals, ddof=1)) == 0.0
+        if diff != 0.0 and dominant_const and non_dominant_const:
+            return float(np.copysign(np.inf, diff))
+    return 0.0
 
 
 def process_single_simulation(session, iteration, config, **kwargs):
@@ -208,19 +228,9 @@ def analyze_advantage_patterns(df: pd.DataFrame) -> Dict[str, Any]:
     for col in advantage_cols:
         # Test if the advantage is significantly different from zero
         try:
-            t_stat, p_value = stats.ttest_1samp(df[col].dropna(), 0)
-            # Handle tuple return from scipy.stats and ensure float type
-            if isinstance(p_value, tuple):
-                p_value = p_value[0] if len(p_value) > 0 else 1.0
-            elif p_value is None:
-                p_value = 1.0
-            else:
-                try:
-                    p_value = (
-                        float(cast(float, p_value)) if p_value is not None else 1.0
-                    )
-                except (ValueError, TypeError):
-                    p_value = 1.0
+            test = one_sample_ttest(df[col].dropna().to_numpy(), 0.0, drop_nan=True)
+            t_stat = float(test.statistic)
+            p_value = float(test.pvalue) if np.isfinite(test.pvalue) else 1.0
             significance = p_value < 0.05
 
             results["advantage_significance"][col] = {
@@ -425,67 +435,19 @@ def analyze_advantage_patterns(df: pd.DataFrame) -> Dict[str, Any]:
                         non_dominant_avg = df[df["dominant_type"] != agent_type][col].mean()
 
                         # Calculate significance of the difference
-                        if (
-                            len(agent_dominant[col].dropna()) > 5
-                            and len(df[df["dominant_type"] != agent_type][col].dropna()) > 5
-                        ):
-                            t_stat, p_value = stats.ttest_ind(
-                                agent_dominant[col].dropna(),
-                                df[df["dominant_type"] != agent_type][col].dropna(),
-                            )
+                        dominant_vals = agent_dominant[col].dropna().to_numpy()
+                        non_dominant_vals = df[df["dominant_type"] != agent_type][col].dropna().to_numpy()
+                        if len(dominant_vals) > 5 and len(non_dominant_vals) > 5:
+                            test = student_ttest(dominant_vals, non_dominant_vals, drop_nan=True)
+                            t_stat = float(test.statistic)
+                            p_value = float(test.pvalue) if np.isfinite(test.pvalue) else 1.0
                         else:
                             t_stat, p_value = 0, 1.0
 
-                        # Determine if this advantage significantly predicts dominance
-                        # Handle tuple return from scipy.stats
-                        if isinstance(p_value, tuple):
-                            p_value = p_value[0] if len(p_value) > 0 else 1.0
-                        elif p_value is None:
-                            p_value = 1.0
-                        else:
-                            try:
-                                p_value = (
-                                    float(cast(float, p_value))
-                                    if p_value is not None
-                                    else 1.0
-                                )
-                            except (ValueError, TypeError):
-                                p_value = 1.0
                         is_significant = p_value < 0.05
 
                         # Calculate effect size (Cohen's d)
-                        try:
-                            pooled_std = np.sqrt(
-                                (
-                                    (len(agent_dominant[col].dropna()) - 1)
-                                    * agent_dominant[col].std() ** 2
-                                    + (
-                                        len(
-                                            df[df["dominant_type"] != agent_type][
-                                                col
-                                            ].dropna()
-                                        )
-                                        - 1
-                                    )
-                                    * df[df["dominant_type"] != agent_type][col].std() ** 2
-                                )
-                                / (
-                                    len(agent_dominant[col].dropna())
-                                    + len(
-                                        df[df["dominant_type"] != agent_type][col].dropna()
-                                    )
-                                    - 2
-                                )
-                            )
-                            effect_size = (dominant_avg - non_dominant_avg) / pooled_std
-                        except Exception as e:
-                            logger.debug(
-                                "effect_size_calculation_failed",
-                                column=col,
-                                error_type=type(e).__name__,
-                                error_message=str(e),
-                            )
-                            effect_size = 0
+                        effect_size = _predictor_effect_size(dominant_vals, non_dominant_vals)
 
                         # Store results
                         advantage_predictors[col] = {

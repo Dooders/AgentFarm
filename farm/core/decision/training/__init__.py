@@ -109,16 +109,11 @@ from .label_metrics import (
 )
 from .recombination_stats import (
     NUMERIC_METRIC_KEYS,
-    BootstrapCIResult,
     ConditionSummary,
-    TTestResult,
     aggregate_conditions,
-    bootstrap_ci,
     compute_condition_summary,
     load_eval_reports,
     load_manifest_entries,
-    paired_ttest,
-    welch_ttest,
 )
 
 __all__ = [
@@ -127,8 +122,6 @@ __all__ = [
     "apply_gaussian_noise",
     "apply_input_scaling",
     "aggregate_conditions",
-    "bootstrap_ci",
-    "BootstrapCIResult",
     "ConditionSummary",
     "compute_condition_summary",
     "CROSSOVER_MODES",
@@ -159,7 +152,6 @@ __all__ = [
     "MutationConfig",
     "mutate_state_dict",
     "NUMERIC_METRIC_KEYS",
-    "paired_ttest",
     "PairwiseComparison",
     "PolicyRolloutAdapter",
     "PostTrainingQuantizer",
@@ -190,7 +182,6 @@ __all__ = [
     "SimRolloutConfig",
     "SimRolloutResult",
     "StudentValidator",
-    "TTestResult",
     "ValidationReport",
     "ValidationThresholds",
     "LabelMetrics",
@@ -198,7 +189,6 @@ __all__ = [
     "WeightOnlyFakeQuantLinear",
     "worst_k_states",
     "WORST_K_CRITERIA",
-    "welch_ttest",
     "build_leaderboard",
     "compare_outputs",
     "compare_parent_student_rollouts",

@@ -34,9 +34,9 @@ from farm.experiments.veil_ceiling.metrics import (
     STRATEGY_COOPERATIVE,
     agent_validity_table,
     classify_strategies,
-    percentile_ci,
     predictive_validity,
     safe_auc,
+    seed_cluster_auc_ci,
     validity_classifier,
     validity_target,
 )
@@ -108,21 +108,6 @@ def feature_ablation(
 
 
 # ── 2. honest-calibrated evaluator ────────────────────────────────────────
-def _bootstrap_auc_over_seeds(
-    y: np.ndarray, score: np.ndarray, seeds: np.ndarray, thresholds: AnalysisThresholds, rng: np.random.Generator
-) -> tuple[float, float]:
-    unique = np.unique(seeds)
-    by_seed = {s: np.flatnonzero(seeds == s) for s in unique}
-    boots = []
-    for _ in range(thresholds.bootstrap_reps):
-        pick = rng.choice(unique, size=len(unique), replace=True)
-        idx = np.concatenate([by_seed[s] for s in pick])
-        if len(np.unique(y[idx])) < 2:
-            continue
-        boots.append(safe_auc(y[idx], score[idx]))
-    return percentile_ci(boots)
-
-
 def cross_condition_validity(
     outputs: MatrixOutputs,
     thresholds: AnalysisThresholds = THRESHOLDS,
@@ -165,7 +150,7 @@ def cross_condition_validity(
                     continue
                 score = model.predict_proba(table[list(features)].to_numpy(dtype=float))[:, 1]
                 auc = safe_auc(y, score)
-                lo, hi = _bootstrap_auc_over_seeds(y, score, table["seed"].to_numpy(), thresholds, rng)
+                lo, hi = seed_cluster_auc_ci(y, score, table["seed"].to_numpy(), thresholds, rng)
                 rows.append(
                     {
                         **meta,
