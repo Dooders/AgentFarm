@@ -318,7 +318,11 @@ class CohortRunner:
 
             logger.info("cohort_seed_start", seed=seed, output_dir=seed_output_dir)
             seed_start = time.time()
-            result = EvolutionExperiment(self.base_config, seed_config).run()
+            result = EvolutionExperiment(self.base_config, seed_config).run(
+                primary_endpoint=self.primary_endpoint,
+                planned_analysis=self.planned_analysis,
+                correction_method=self.correction_method,
+            )
             elapsed = time.time() - seed_start
 
             occupancy = _lower_bound_occupancy(

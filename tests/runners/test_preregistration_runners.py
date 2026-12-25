@@ -11,7 +11,11 @@ from unittest.mock import Mock, patch
 import pytest
 
 from farm.config import SimulationConfig
-from farm.experiments.consensus.experiment import ExperimentConfig, record_consensus_preregistration
+from farm.experiments.consensus.experiment import (
+    ExperimentConfig,
+    SweepConfig,
+    record_consensus_preregistration,
+)
 from farm.experiments.veil_ceiling.experiment import MatrixConfig, run_matrix
 from farm.provenance.preregistration import PREREGISTRATION_FILENAME, PreregistrationMismatchError
 from farm.runners.batch_runner import BatchRunner
@@ -22,6 +26,7 @@ from farm.runners.experiment_runner import ExperimentRunner
 from farm.runners.intrinsic_evolution_experiment import (
     IntrinsicEvolutionExperiment,
     IntrinsicEvolutionExperimentConfig,
+    IntrinsicEvolutionPolicy,
 )
 from farm.runners.intrinsic_goals_experiment import IntrinsicGoalsExperiment, IntrinsicGoalsExperimentConfig
 from farm.runners.intrinsic_threshold_experiment import (
@@ -90,6 +95,14 @@ def test_parallel_experiment_runner_writes_manifest_before_simulation():
         assert manifest["seeds"] == [11]
         assert manifest["primary_endpoint"] is None
 
+        with tempfile.TemporaryDirectory() as fallback_dir:
+            with patch("farm.runners.parallel_experiment_runner.Parallel") as mock_parallel:
+                mock_parallel.return_value = Mock(return_value=[_success_result()])
+                with patch("farm.runners.parallel_experiment_runner.delayed", side_effect=lambda fn: fn):
+                    runner.run_iterations(num_iterations=1, num_steps=1, output_dir=fallback_dir)
+            fallback = _load_manifest(fallback_dir)
+            assert fallback["seeds"] == [SimulationConfig().seed]
+
 
 def _success_result():
     return {"success": True, "final_system_agents": 1}
@@ -119,6 +132,7 @@ def test_batch_runner_writes_manifest_before_simulation():
             manifest = _load_manifest(batch_dir)
             assert manifest["runner"] == "BatchRunner"
             assert manifest["arms"] == [{"max_steps": 3}, {"max_steps": 4}]
+            assert manifest["seeds"] == [SimulationConfig().seed, SimulationConfig().seed]
         finally:
             os.chdir(previous)
 
@@ -151,6 +165,7 @@ def test_cohort_runner_writes_manifest_before_seed_runs():
         seen = {}
 
         def fake_run(self, fitness_evaluator=None, **kwargs):
+            seen["kwargs"] = kwargs
             seen["exists"] = (Path(output_dir) / PREREGISTRATION_FILENAME).is_file()
             result = Mock()
             result.best_candidate.fitness = 1.0
@@ -171,13 +186,19 @@ def test_cohort_runner_writes_manifest_before_seed_runs():
                 template,
                 seeds=[4, 5],
                 output_dir=output_dir,
+                primary_endpoint="best_fitness",
+                planned_analysis="paired_ttest",
+                correction_method="holm_adjust",
             ).run()
 
         assert seen["exists"] is True
+        assert seen["kwargs"]["primary_endpoint"] == "best_fitness"
+        assert seen["kwargs"]["planned_analysis"] == "paired_ttest"
+        assert seen["kwargs"]["correction_method"] == "holm_adjust"
         manifest = _load_manifest(output_dir)
         assert manifest["runner"] == "CohortRunner"
         assert manifest["seeds"] == [4, 5]
-        assert manifest["primary_endpoint"] == "final_population"
+        assert manifest["primary_endpoint"] == "best_fitness"
 
 
 def test_intrinsic_evolution_writes_manifest_before_simulation():
@@ -208,6 +229,33 @@ def test_intrinsic_evolution_writes_manifest_before_simulation():
         assert manifest["runner"] == "IntrinsicEvolutionExperiment"
         assert manifest["primary_endpoint"] == "final_population"
         assert manifest["seeds"] == [8]
+        assert manifest["parameters"]["simulation_seed"] == 8
+        assert manifest["parameters"]["policy_seed"] == 8
+
+
+def test_intrinsic_evolution_records_policy_seed_separately():
+    with tempfile.TemporaryDirectory() as output_dir:
+        def _run_simulation(**kwargs):
+            raise RuntimeError("stop after preregistration")
+
+        cfg = IntrinsicEvolutionExperimentConfig(
+            num_steps=1,
+            snapshot_interval=1,
+            output_dir=output_dir,
+            seed=8,
+            policy=IntrinsicEvolutionPolicy(seed=99),
+        )
+        with patch(
+            "farm.runners.intrinsic_evolution_experiment.run_simulation",
+            side_effect=_run_simulation,
+        ):
+            with pytest.raises(RuntimeError, match="stop after preregistration"):
+                IntrinsicEvolutionExperiment(SimulationConfig(), cfg).run()
+
+        manifest = _load_manifest(output_dir)
+        assert manifest["seeds"] == [8]
+        assert manifest["parameters"]["simulation_seed"] == 8
+        assert manifest["parameters"]["policy_seed"] == 99
 
 
 def test_intrinsic_goals_writes_manifest_before_simulation():
@@ -286,6 +334,27 @@ def test_consensus_cli_helper_records_lambda_endpoints(tmp_path):
     record_consensus_preregistration(tmp_path, runner="consensus_experiment", config=config)
     manifest = _load_manifest(tmp_path)
     assert manifest["primary_endpoint"] == ["minority_welfare", "total_welfare", "lambda_winner"]
+    assert manifest["parameters"]["voting"] == "sincere"
+    assert manifest["parameters"]["lambda_cap"] == 0.25
+
+
+def test_consensus_sweep_hashes_voting_and_lambda_cap(tmp_path):
+    sweep = SweepConfig(
+        base=ExperimentConfig(
+            trials=2,
+            voters=20,
+            candidates=4,
+            seed=0,
+            voting="abandon_trailing",
+            lambda_cap=0.1,
+        ),
+        populations=["two_cluster"],
+        candidate_counts=(4,),
+    )
+    record_consensus_preregistration(tmp_path, runner="consensus_sweep", sweep=sweep)
+    manifest = _load_manifest(tmp_path)
+    assert manifest["parameters"]["voting"] == "abandon_trailing"
+    assert manifest["parameters"]["lambda_cap"] == 0.1
 
 
 def test_veil_matrix_writes_manifest_before_simulation(tmp_path):
@@ -314,6 +383,9 @@ def test_veil_matrix_writes_manifest_before_simulation(tmp_path):
     assert manifest["primary_endpoint"] == "delta_true"
     assert manifest["planned_analysis"] == "bootstrap_ci"
     assert manifest["seeds"] == [1]
+    assert "world" in manifest["parameters"]
+    assert "learner" in manifest["parameters"]
+    assert "conditions" in manifest["parameters"]
 
 
 def test_runner_resume_mismatch_is_refused(tmp_path):

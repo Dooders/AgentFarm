@@ -705,13 +705,15 @@ class IntrinsicEvolutionExperiment:
             self.config.output_dir,
             runner="IntrinsicEvolutionExperiment",
             arms=["intrinsic_evolution"],
-            seeds=[seed],
+            seeds=[self.config.seed],
             primary_endpoint=primary_endpoint or "final_population",
             planned_analysis=planned_analysis,
             correction_method=correction_method,
             parameters={
                 "num_steps": self.config.num_steps,
                 "snapshot_interval": self.config.snapshot_interval,
+                "policy_seed": seed,
+                "simulation_seed": self.config.seed,
             },
         )
         rng = random.Random(seed)

@@ -372,24 +372,6 @@ class ParallelExperimentRunner:
             output_dir = Path(output_dir)
 
         os.makedirs(output_dir, exist_ok=True)
-        recorded_seeds = [
-            seeds[i] if seeds and i < len(seeds) else None
-            for i in range(num_iterations)
-        ]
-        record_preregistration(
-            output_dir,
-            runner="ParallelExperimentRunner",
-            arms=variations if variations else ["default"],
-            seeds=recorded_seeds,
-            primary_endpoint=primary_endpoint,
-            planned_analysis=planned_analysis,
-            correction_method=correction_method,
-            parameters={
-                "experiment_name": self.experiment_name,
-                "num_iterations": num_iterations,
-                "num_steps": num_steps,
-            },
-        )
         self.logger.info(f"Running {num_iterations} iterations in parallel")
 
         # Log initial resource usage
@@ -397,6 +379,7 @@ class ParallelExperimentRunner:
 
         # Prepare configurations
         configs = []
+        recorded_seeds = []
         for i in range(num_iterations):
             # Create a copy of the base config
             config = (
@@ -412,11 +395,27 @@ class ParallelExperimentRunner:
 
             # Get seed if provided
             seed = seeds[i] if seeds and i < len(seeds) else None
+            recorded_seeds.append(seed if seed is not None else getattr(config, "seed", None))
 
             # Create output path for this iteration
             iter_path = output_dir / f"iteration_{i}"
 
             configs.append((config, num_steps, iter_path, seed))
+
+        record_preregistration(
+            output_dir,
+            runner="ParallelExperimentRunner",
+            arms=variations if variations else ["default"],
+            seeds=recorded_seeds,
+            primary_endpoint=primary_endpoint,
+            planned_analysis=planned_analysis,
+            correction_method=correction_method,
+            parameters={
+                "experiment_name": self.experiment_name,
+                "num_iterations": num_iterations,
+                "num_steps": num_steps,
+            },
+        )
 
         try:
             # Configure process pool

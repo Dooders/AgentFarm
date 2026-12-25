@@ -152,6 +152,24 @@ def test_resume_mismatch_refuses_to_continue(tmp_path):
         _record(tmp_path, seeds=[9, 9, 9])
 
 
+def test_replace_existing_overwrites_mismatched_manifest(tmp_path):
+    _record(tmp_path)
+    replaced = record_preregistration(
+        tmp_path,
+        runner="UnitTestRunner",
+        arms=["control", "treatment"],
+        seeds=[9],
+        primary_endpoint="final_population",
+        planned_analysis="paired_ttest",
+        correction_method="holm_adjust",
+        parameters={"num_steps": 10},
+        replace_existing=True,
+    )
+    assert replaced is not None
+    loaded = json.loads((tmp_path / PREREGISTRATION_FILENAME).read_text(encoding="utf-8"))
+    assert loaded["seeds"] == [9]
+
+
 def test_corrupt_manifest_is_rejected(tmp_path):
     path = tmp_path / PREREGISTRATION_FILENAME
     path.write_text("{not-json", encoding="utf-8")

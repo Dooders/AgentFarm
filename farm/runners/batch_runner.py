@@ -90,12 +90,15 @@ class BatchRunner:
         param_values = list(self.parameter_variations.values())
         combinations = list(itertools.product(*param_values))
         arms = [dict(zip(param_names, combo)) for combo in combinations] or ["default"]
-        seed = getattr(self.base_config, "seed", None)
+        recorded_seeds = [
+            self._wrapper_config(dict(zip(param_names, combo))).seed
+            for combo in combinations
+        ] or [SimulationConfig().seed]
         record_preregistration(
             batch_dir,
             runner="BatchRunner",
             arms=arms,
-            seeds=[seed] * max(len(combinations), 1),
+            seeds=recorded_seeds,
             primary_endpoint=primary_endpoint,
             planned_analysis=planned_analysis,
             correction_method=correction_method,
@@ -165,6 +168,24 @@ class BatchRunner:
                 config = SimulationConfig.from_yaml(self.config_file_path)
         else:
             config = self.base_config.copy()
+        for param, value in params.items():
+            setattr(config, param, value)
+        return config
+
+    def _wrapper_config(self, params: Dict[str, Any]) -> SimulationConfig:
+        """Build the same config ``run_simulation_wrapper`` will execute."""
+        if self.config_file_path:
+            if self.config_file_path.startswith("centralized:"):
+                parts = self.config_file_path.split(":")
+                environment = parts[1] if len(parts) > 1 and parts[1] else "development"
+                profile = parts[2] if len(parts) > 2 and parts[2] else None
+                config = SimulationConfig.from_centralized_config(
+                    environment=environment, profile=profile
+                )
+            else:
+                config = SimulationConfig.from_yaml(self.config_file_path)
+        else:
+            config = SimulationConfig()
         for param, value in params.items():
             setattr(config, param, value)
         return config

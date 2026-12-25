@@ -40,6 +40,8 @@ checks stay deterministic.
 If `preregistration.json` already exists, the runner compares the hashed
 specification. A mismatch raises `PreregistrationMismatchError` and the
 run does not continue. A matching resume keeps the original file.
+Veil `resume=False` is an explicit fresh rerun and replaces the existing
+manifest.
 
 ## Missing primary endpoint
 

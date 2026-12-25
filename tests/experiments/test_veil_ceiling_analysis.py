@@ -242,6 +242,22 @@ def test_run_matrix_non_resume_clears_stale_cells(tmp_path: Path) -> None:
     assert len(outputs.cells()) == len(TINY_MATRIX.condition_names) * len(TINY_MATRIX.inheritance_modes)
 
 
+def test_run_matrix_non_resume_replaces_preregistration(tmp_path: Path) -> None:
+    run_matrix(TINY_MATRIX, tmp_path, progress=None)
+    changed = MatrixConfig(
+        seeds=(1, 2, 3),
+        condition_names=("C0", "C1", "C2", "C4"),
+        include_robustness=False,
+        train_ticks=100,
+        eval_ticks=50,
+        window_ticks=50,
+        workers=1,
+    )
+    run_matrix(changed, tmp_path, progress=None, resume=False)
+    payload = json.loads((tmp_path / "preregistration.json").read_text(encoding="utf-8"))
+    assert payload["seeds"] == [1, 2, 3]
+
+
 def test_window_rates_from_raw_windows(tiny_outputs) -> None:
     _, outputs = tiny_outputs
     run_id = outputs.runs["run_id"].iloc[0]

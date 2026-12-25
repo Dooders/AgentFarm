@@ -205,6 +205,13 @@ def run_matrix(
     out = Path(output_dir)
     cells_dir = out / CELLS_DIRNAME
     cells_dir.mkdir(parents=True, exist_ok=True)
+    design = matrix_manifest(matrix)
+    if not resume:
+        for existing in cells_dir.iterdir():
+            if existing.is_dir():
+                shutil.rmtree(existing)
+            else:
+                existing.unlink()
     record_preregistration(
         out,
         runner="veil_ceiling",
@@ -224,14 +231,12 @@ def run_matrix(
             "train_ticks": matrix.train_ticks,
             "eval_ticks": matrix.eval_ticks,
             "window_ticks": matrix.window_ticks,
+            "world": design["world"],
+            "learner": design["learner"],
+            "conditions": design["conditions"],
         },
+        replace_existing=not resume,
     )
-    if not resume:
-        for existing in cells_dir.iterdir():
-            if existing.is_dir():
-                shutil.rmtree(existing)
-            else:
-                existing.unlink()
     manifest_path = out / MANIFEST_FILENAME
     manifest = matrix_manifest(matrix)
     if resume and manifest_path.exists():

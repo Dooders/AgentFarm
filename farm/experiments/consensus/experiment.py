@@ -456,6 +456,8 @@ def record_consensus_preregistration(
                 "mechanism": base.mechanism,
                 "lambda_correlated": base.lambda_correlated,
                 "include_constrained": base.include_constrained,
+                "voting": base.voting,
+                "lambda_cap": base.lambda_cap,
             },
         )
         return
@@ -480,6 +482,7 @@ def record_consensus_preregistration(
             "lambda_correlated": config.lambda_correlated,
             "include_constrained": config.include_constrained,
             "voting": config.voting,
+            "lambda_cap": config.lambda_cap,
         },
     )
 

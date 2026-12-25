@@ -119,7 +119,7 @@ def jsonable(value: Any) -> Any:
     if isinstance(value, (list, tuple)):
         return [jsonable(item) for item in value]
     if isinstance(value, set):
-        return [jsonable(item) for item in sorted(value, key=lambda item: repr(item))]
+        return [jsonable(item) for item in sorted(value, key=repr)]
     return str(value)
 
 
@@ -195,6 +195,7 @@ def atomic_write_json(path: str | Path, payload: Mapping[str, Any]) -> Path:
         try:
             os.unlink(tmp_name)
         except OSError:
+            # Best-effort cleanup; keep the original write/replace error.
             pass
         raise
     return target
@@ -253,6 +254,7 @@ def record_preregistration(
     planned_analysis: str | None = None,
     correction_method: str | None = None,
     parameters: Mapping[str, Any] | None = None,
+    replace_existing: bool = False,
 ) -> PreregistrationManifest | None:
     """Write or validate ``preregistration.json`` before simulations start.
 
@@ -260,7 +262,8 @@ def record_preregistration(
     endpoint is recorded as JSON ``null`` and logged as a warning. If a
     manifest already exists, the hashed specification must match or a
     :class:`PreregistrationMismatchError` is raised. Matching resumes keep
-    the original file, including ``created_at``.
+    the original file, including ``created_at``. ``replace_existing`` writes
+    a new manifest for an explicit fresh rerun.
     """
     if results_dir is None or results_dir == "":
         return None
@@ -275,7 +278,7 @@ def record_preregistration(
         parameters=parameters,
     )
     path = preregistration_path(results_dir)
-    if path.exists():
+    if path.exists() and not replace_existing:
         return validate_resume_preregistration(results_dir, expected)
 
     if primary_endpoint is None:
