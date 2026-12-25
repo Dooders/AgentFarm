@@ -48,7 +48,11 @@ def test_welch_and_student_match_scipy(samples: tuple[np.ndarray, np.ndarray]) -
     student_ref = stats.ttest_ind(a, b_ind, equal_var=True)
     assert welch.statistic == pytest.approx(float(welch_ref.statistic))
     assert welch.pvalue == pytest.approx(float(welch_ref.pvalue))
-    assert welch.dof == pytest.approx(float(welch_ref.df))
+    var_a = float(np.var(a, ddof=1))
+    var_b = float(np.var(b_ind, ddof=1))
+    n_a, n_b = a.size, b_ind.size
+    welch_df = (var_a / n_a + var_b / n_b) ** 2 / ((var_a / n_a) ** 2 / (n_a - 1) + (var_b / n_b) ** 2 / (n_b - 1))
+    assert welch.dof == pytest.approx(welch_df)
     assert student.statistic == pytest.approx(float(student_ref.statistic))
     assert student.pvalue == pytest.approx(float(student_ref.pvalue))
     assert student.dof == a.size + b_ind.size - 2
@@ -80,6 +84,12 @@ def test_wilcoxon_matches_scipy_and_handles_degenerate(samples: tuple[np.ndarray
 
     invalid = wilcoxon_signed_rank([1.0, np.nan, 3.0], [0.0, 1.0, 2.0], drop_nan=False)
     assert np.isnan(invalid.statistic) and np.isnan(invalid.pvalue)
+
+    small = np.linspace(1e-10, 1.2e-9, 12)
+    small_result = wilcoxon_signed_rank(small, np.zeros_like(small))
+    small_ref = stats.wilcoxon(small, zero_method="wilcox", alternative="two-sided")
+    assert small_result.pvalue == pytest.approx(float(small_ref.pvalue))
+    assert small_result.pvalue == pytest.approx(0.00048828125)
 
 
 def test_drop_nan_and_short_samples(samples: tuple[np.ndarray, np.ndarray]) -> None:

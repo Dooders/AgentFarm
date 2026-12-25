@@ -131,7 +131,7 @@ def wilcoxon_signed_rank(
     delta = aa - bb
     if not np.all(np.isfinite(delta)):
         return WilcoxonResult(_NAN, _NAN, n)
-    if n < 2 or np.allclose(delta, 0.0):
+    if n < 2 or np.all(delta == 0.0):
         return WilcoxonResult(0.0, 1.0, n)
     res = stats.wilcoxon(aa, bb, zero_method=zero_method, alternative=alternative)
     return WilcoxonResult(float(res.statistic), float(res.pvalue), n)

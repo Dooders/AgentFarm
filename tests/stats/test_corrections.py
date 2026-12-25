@@ -24,7 +24,8 @@ def test_holm_matches_statsmodels() -> None:
 def test_bh_matches_statsmodels_and_scipy() -> None:
     expected = multipletests(PVALUES, method="fdr_bh")[1]
     assert bh_adjust(PVALUES) == pytest.approx(expected.tolist())
-    assert bh_adjust(PVALUES) == pytest.approx(stats.false_discovery_control(PVALUES, method="bh").tolist())
+    if hasattr(stats, "false_discovery_control"):
+        assert bh_adjust(PVALUES) == pytest.approx(stats.false_discovery_control(PVALUES, method="bh").tolist())
     rejected, *_ = multipletests(PVALUES, method="fdr_bh", alpha=0.05)
     assert bh_reject(PVALUES, alpha=0.05).tolist() == rejected.tolist()
 

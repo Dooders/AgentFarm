@@ -56,11 +56,10 @@ def bootstrap_ci(
     if not np.all(np.isfinite(arr)):
         return BootstrapCIResult(observed, _NAN, _NAN, confidence_level, n_bootstrap, n)
     indices = resolve_rng(rng).integers(0, n, size=(n_bootstrap, n))
-    samples = arr[indices]
     if statistic == "mean":
-        boot = samples.mean(axis=1)
+        boot = arr[indices].mean(axis=1)
     elif statistic == "median":
-        boot = np.median(samples, axis=1)
+        boot = np.median(arr[indices], axis=1)
     else:
         boot = np.array([stat_fn(arr[idx]) for idx in indices], dtype=float)
     if not np.all(np.isfinite(boot)):

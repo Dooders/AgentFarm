@@ -52,5 +52,7 @@ def cliffs_delta(a: ArrayLike, b: ArrayLike, *, drop_nan: bool = False) -> float
     aa, bb = maybe_drop_nan(as_float_1d(a), drop_nan), maybe_drop_nan(as_float_1d(b), drop_nan)
     if aa.size == 0 or bb.size == 0 or not np.all(np.isfinite(aa)) or not np.all(np.isfinite(bb)):
         return _NAN
-    diff = aa[:, None] - bb[None, :]
-    return float((np.sum(diff > 0) - np.sum(diff < 0)) / (aa.size * bb.size))
+    b_sorted = np.sort(bb)
+    n_gt = np.searchsorted(b_sorted, aa, side="left")
+    n_lt = bb.size - np.searchsorted(b_sorted, aa, side="right")
+    return float((np.sum(n_gt) - np.sum(n_lt)) / (aa.size * bb.size))
