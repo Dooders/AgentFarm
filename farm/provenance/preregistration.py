@@ -13,17 +13,22 @@ import json
 import logging
 import os
 import tempfile
+import time
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from enum import Enum
 from pathlib import Path
-from typing import Any, Mapping, Sequence
+from typing import Any, Iterator, Mapping, Sequence
 
 from farm.provenance.runtime import collect_runtime_provenance
 
 logger = logging.getLogger(__name__)
 
 PREREGISTRATION_FILENAME = "preregistration.json"
+PREREGISTRATION_LOCK_FILENAME = ".preregistration.lock"
+_LOCK_RETRY_SECONDS = 0.05
+_LOCK_ATTEMPTS = 200
 SCHEMA_VERSION = 1
 HASHED_FIELDS: tuple[str, ...] = (
     "schema_version",
@@ -179,6 +184,44 @@ def preregistration_path(results_dir: str | Path) -> Path:
     return Path(results_dir) / PREREGISTRATION_FILENAME
 
 
+def effective_environment_seed(explicit_seed: Any, config_seed: Any) -> Any:
+    """Return the seed ``Environment`` will actually apply.
+
+    ``run_simulation`` uses an explicit seed when one is passed. Otherwise
+    ``Environment`` falls back to ``config.seed``, treating ``0`` as absent.
+    """
+    if explicit_seed is not None:
+        return explicit_seed
+    if config_seed:
+        return config_seed
+    return None
+
+
+@contextmanager
+def _preregistration_lock(results_dir: Path) -> Iterator[None]:
+    """Serialize check-and-write across processes sharing a results directory."""
+    results_dir.mkdir(parents=True, exist_ok=True)
+    lock_path = results_dir / PREREGISTRATION_LOCK_FILENAME
+    fd: int | None = None
+    for _ in range(_LOCK_ATTEMPTS):
+        try:
+            fd = os.open(str(lock_path), os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+            break
+        except FileExistsError:
+            time.sleep(_LOCK_RETRY_SECONDS)
+    if fd is None:
+        raise PreregistrationError(f"could not acquire preregistration lock in {results_dir}")
+    try:
+        yield
+    finally:
+        os.close(fd)
+        try:
+            os.unlink(lock_path)
+        except OSError:
+            # Best-effort unlock; a leftover lock only delays the next writer.
+            pass
+
+
 def atomic_write_json(path: str | Path, payload: Mapping[str, Any]) -> Path:
     """Write JSON atomically via a same-directory temp file and ``os.replace``."""
     target = Path(path)
@@ -278,15 +321,16 @@ def record_preregistration(
         parameters=parameters,
     )
     path = preregistration_path(results_dir)
-    if path.exists() and not replace_existing:
-        return validate_resume_preregistration(results_dir, expected)
+    with _preregistration_lock(Path(results_dir)):
+        if path.exists() and not replace_existing:
+            return validate_resume_preregistration(results_dir, expected)
 
-    if primary_endpoint is None:
-        logger.warning(
-            "No primary_endpoint declared for runner %s; recording primary_endpoint=null in %s",
-            runner,
-            path,
-        )
+        if primary_endpoint is None:
+            logger.warning(
+                "No primary_endpoint declared for runner %s; recording primary_endpoint=null in %s",
+                runner,
+                path,
+            )
 
-    atomic_write_json(path, expected.to_dict())
-    return expected
+        atomic_write_json(path, expected.to_dict())
+        return expected

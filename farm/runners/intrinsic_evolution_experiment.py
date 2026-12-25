@@ -43,7 +43,7 @@ from farm.core.policy_inheritance import (
     P4_FITNESS_GATE_MIN_RESOURCES,
 )
 from farm.core.simulation import run_simulation
-from farm.provenance.preregistration import record_preregistration
+from farm.provenance.preregistration import effective_environment_seed, record_preregistration
 from farm.runners.gene_trajectory_logger import GeneTrajectoryLogger, VALID_SCALERS
 from farm.runners.intrinsic_evolution_checkpoint import (
     build_checkpoint_payload,
@@ -701,11 +701,12 @@ class IntrinsicEvolutionExperiment:
     ) -> IntrinsicEvolutionResult:
         """Execute the configured number of steps and persist artifacts."""
         seed = self.config.seed if self.config.policy.seed is None else self.config.policy.seed
+        simulation_seed = effective_environment_seed(self.config.seed, self.base_config.seed)
         record_preregistration(
             self.config.output_dir,
             runner="IntrinsicEvolutionExperiment",
             arms=["intrinsic_evolution"],
-            seeds=[self.config.seed],
+            seeds=[simulation_seed],
             primary_endpoint=primary_endpoint or "final_population",
             planned_analysis=planned_analysis,
             correction_method=correction_method,
@@ -713,7 +714,10 @@ class IntrinsicEvolutionExperiment:
                 "num_steps": self.config.num_steps,
                 "snapshot_interval": self.config.snapshot_interval,
                 "policy_seed": seed,
-                "simulation_seed": self.config.seed,
+                "simulation_seed": simulation_seed,
+                "install_default_initial_diversity": self.config.install_default_initial_diversity,
+                "policy": asdict(self.config.policy),
+                "initial_conditions": asdict(self.config.initial_conditions),
             },
         )
         rng = random.Random(seed)

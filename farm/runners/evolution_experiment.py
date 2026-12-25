@@ -314,12 +314,15 @@ class EvolutionExperiment:
     ) -> EvolutionExperimentResult:
         """Run the configured number of generations and return tracked lineage."""
         fitness_metric = self.config.fitness_metric
+        inferred_endpoint = None
+        if fitness_evaluator is None:
+            inferred_endpoint = getattr(fitness_metric, "value", fitness_metric)
         record_preregistration(
             self.config.output_dir,
             runner="EvolutionExperiment",
             arms=["evolution"],
             seeds=[self.config.seed],
-            primary_endpoint=primary_endpoint or getattr(fitness_metric, "value", fitness_metric),
+            primary_endpoint=primary_endpoint if primary_endpoint is not None else inferred_endpoint,
             planned_analysis=planned_analysis,
             correction_method=correction_method,
             parameters={

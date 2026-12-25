@@ -8,7 +8,7 @@ import pandas as pd
 
 from farm.config import SimulationConfig
 from farm.core.simulation import run_simulation
-from farm.provenance.preregistration import record_preregistration
+from farm.provenance.preregistration import effective_environment_seed, record_preregistration
 from farm.utils.logging import configure_logging, get_logger
 
 logger = get_logger(__name__)
@@ -91,9 +91,9 @@ class BatchRunner:
         combinations = list(itertools.product(*param_values))
         arms = [dict(zip(param_names, combo)) for combo in combinations] or ["default"]
         recorded_seeds = [
-            self._wrapper_config(dict(zip(param_names, combo))).seed
+            effective_environment_seed(None, self._wrapper_config(dict(zip(param_names, combo))).seed)
             for combo in combinations
-        ] or [SimulationConfig().seed]
+        ] or [effective_environment_seed(None, SimulationConfig().seed)]
         record_preregistration(
             batch_dir,
             runner="BatchRunner",

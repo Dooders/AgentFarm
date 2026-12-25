@@ -206,6 +206,25 @@ def test_run_matrix_writes_raw_outputs_and_resumes(tiny_outputs) -> None:
     assert marker.stat().st_mtime == mtime
 
 
+def test_legacy_manifest_mismatch_does_not_write_preregistration(tmp_path: Path) -> None:
+    run_matrix(TINY_MATRIX, tmp_path, progress=None)
+    (tmp_path / "preregistration.json").unlink()
+    incompatible = MatrixConfig(
+        seeds=(1, 2, 3),
+        condition_names=("C0", "C1", "C2", "C4"),
+        include_robustness=False,
+        train_ticks=100,
+        eval_ticks=50,
+        window_ticks=50,
+        workers=1,
+    )
+    with pytest.raises(ValueError, match="incompatible output directory for resume"):
+        run_matrix(incompatible, tmp_path, progress=None, resume=True)
+    assert not (tmp_path / "preregistration.json").exists()
+    run_matrix(TINY_MATRIX, tmp_path, progress=None, resume=True)
+    assert (tmp_path / "preregistration.json").exists()
+
+
 def test_run_matrix_rejects_incompatible_resume_manifest(tiny_outputs) -> None:
     out, _ = tiny_outputs
     incompatible = MatrixConfig(
@@ -217,7 +236,7 @@ def test_run_matrix_rejects_incompatible_resume_manifest(tiny_outputs) -> None:
         window_ticks=50,
         workers=1,
     )
-    with pytest.raises(ValueError, match="preregistration mismatch"):
+    with pytest.raises(ValueError, match="incompatible output directory for resume"):
         run_matrix(incompatible, out, progress=None, resume=True)
 
 

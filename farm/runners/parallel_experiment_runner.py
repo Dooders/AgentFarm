@@ -20,7 +20,7 @@ from tqdm.auto import tqdm
 from farm.config import SimulationConfig
 from farm.core.simulation import run_simulation
 from farm.database.database import SimulationDatabase
-from farm.provenance.preregistration import record_preregistration
+from farm.provenance.preregistration import effective_environment_seed, record_preregistration
 from farm.utils.logging import get_logger
 
 logger = get_logger(__name__)
@@ -395,7 +395,7 @@ class ParallelExperimentRunner:
 
             # Get seed if provided
             seed = seeds[i] if seeds and i < len(seeds) else None
-            recorded_seeds.append(seed if seed is not None else getattr(config, "seed", None))
+            recorded_seeds.append(effective_environment_seed(seed, getattr(config, "seed", None)))
 
             # Create output path for this iteration
             iter_path = output_dir / f"iteration_{i}"

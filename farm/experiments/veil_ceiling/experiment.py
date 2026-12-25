@@ -206,6 +206,9 @@ def run_matrix(
     cells_dir = out / CELLS_DIRNAME
     cells_dir.mkdir(parents=True, exist_ok=True)
     design = matrix_manifest(matrix)
+    manifest_path = out / MANIFEST_FILENAME
+    if resume and manifest_path.exists():
+        _validate_resume_manifest(manifest_path, design)
     if not resume:
         for existing in cells_dir.iterdir():
             if existing.is_dir():
@@ -237,11 +240,7 @@ def run_matrix(
         },
         replace_existing=not resume,
     )
-    manifest_path = out / MANIFEST_FILENAME
-    manifest = matrix_manifest(matrix)
-    if resume and manifest_path.exists():
-        _validate_resume_manifest(manifest_path, manifest)
-    manifest_path.write_text(json.dumps(manifest, indent=2), encoding="utf-8")
+    manifest_path.write_text(json.dumps(design, indent=2), encoding="utf-8")
 
     by_cell: dict[str, list[RunConfig]] = {}
     for cfg in matrix.run_configs():

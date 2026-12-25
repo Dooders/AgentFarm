@@ -20,6 +20,7 @@ from farm.provenance.preregistration import (
     atomic_write_json,
     build_preregistration,
     content_hash_for,
+    effective_environment_seed,
     load_preregistration,
     record_preregistration,
 )
@@ -209,6 +210,12 @@ def test_record_does_not_touch_python_numpy_or_torch_rng(tmp_path):
     before = _rng_snapshot()
     _record(tmp_path)
     _assert_rng_unchanged(before)
+
+
+def test_effective_environment_seed_treats_zero_fallback_as_absent():
+    assert effective_environment_seed(None, 0) is None
+    assert effective_environment_seed(None, 7) == 7
+    assert effective_environment_seed(0, 7) == 0
 
 
 def test_record_skips_when_results_dir_is_missing():

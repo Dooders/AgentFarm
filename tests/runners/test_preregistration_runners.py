@@ -71,6 +71,11 @@ def test_experiment_runner_writes_manifest_before_simulation():
             assert manifest["runner"] == "ExperimentRunner"
             assert manifest["primary_endpoint"] is None
             assert manifest["seeds"] == [SimulationConfig().seed, SimulationConfig().seed + 1]
+
+            out_path = Path(tmpdir) / "custom_out"
+            with patch("farm.runners.experiment_runner.run_simulation", side_effect=_run_simulation):
+                runner.run_iterations(num_iterations=1, num_steps=1, path=out_path, run_analysis=False)
+            assert (out_path / PREREGISTRATION_FILENAME).is_file()
         finally:
             os.chdir(previous)
 
@@ -102,6 +107,16 @@ def test_parallel_experiment_runner_writes_manifest_before_simulation():
                     runner.run_iterations(num_iterations=1, num_steps=1, output_dir=fallback_dir)
             fallback = _load_manifest(fallback_dir)
             assert fallback["seeds"] == [SimulationConfig().seed]
+
+        zero_config = SimulationConfig()
+        zero_config.seed = 0
+        zero_runner = ParallelExperimentRunner(zero_config, "prereg_parallel_zero", n_jobs=1)
+        with tempfile.TemporaryDirectory() as zero_dir:
+            with patch("farm.runners.parallel_experiment_runner.Parallel") as mock_parallel:
+                mock_parallel.return_value = Mock(return_value=[_success_result()])
+                with patch("farm.runners.parallel_experiment_runner.delayed", side_effect=lambda fn: fn):
+                    zero_runner.run_iterations(num_iterations=1, num_steps=1, output_dir=zero_dir)
+            assert _load_manifest(zero_dir)["seeds"] == [None]
 
 
 def _success_result():
@@ -156,7 +171,7 @@ def test_evolution_experiment_writes_manifest_before_rng_and_simulation():
         assert seen["exists"] is True
         manifest = _load_manifest(output_dir)
         assert manifest["runner"] == "EvolutionExperiment"
-        assert manifest["primary_endpoint"] == "final_population"
+        assert manifest["primary_endpoint"] is None
         assert manifest["seeds"] == [3]
 
 
@@ -256,6 +271,33 @@ def test_intrinsic_evolution_records_policy_seed_separately():
         assert manifest["seeds"] == [8]
         assert manifest["parameters"]["simulation_seed"] == 8
         assert manifest["parameters"]["policy_seed"] == 99
+        assert manifest["parameters"]["policy"]["inheritance_mode"] == "baldwinian"
+        assert "initial_conditions" in manifest["parameters"]
+
+
+def test_intrinsic_evolution_records_base_config_fallback_seed():
+    with tempfile.TemporaryDirectory() as output_dir:
+        def _run_simulation(**kwargs):
+            raise RuntimeError("stop after preregistration")
+
+        base = SimulationConfig()
+        base.seed = 21
+        cfg = IntrinsicEvolutionExperimentConfig(
+            num_steps=1,
+            snapshot_interval=1,
+            output_dir=output_dir,
+            seed=None,
+        )
+        with patch(
+            "farm.runners.intrinsic_evolution_experiment.run_simulation",
+            side_effect=_run_simulation,
+        ):
+            with pytest.raises(RuntimeError, match="stop after preregistration"):
+                IntrinsicEvolutionExperiment(base, cfg).run()
+
+        manifest = _load_manifest(output_dir)
+        assert manifest["seeds"] == [21]
+        assert manifest["parameters"]["simulation_seed"] == 21
 
 
 def test_intrinsic_goals_writes_manifest_before_simulation():
@@ -306,6 +348,8 @@ def test_intrinsic_threshold_writes_manifest_before_simulation():
         manifest = _load_manifest(output_dir)
         assert manifest["runner"] == "IntrinsicThresholdExperiment"
         assert manifest["seeds"] == [1]
+        assert "healthy_drivers" in manifest["parameters"]
+        assert "degraded_drivers" in manifest["parameters"]
 
 
 def test_consensus_runner_writes_manifest_before_trials():
@@ -327,6 +371,20 @@ def test_consensus_runner_writes_manifest_before_trials():
         assert manifest["primary_endpoint"] == ["minority_welfare", "total_welfare"]
         assert manifest["planned_analysis"] == "wilcoxon_signed_rank"
         assert manifest["correction_method"] == "holm_adjust"
+
+
+def test_consensus_runner_records_constrained_arm_when_enabled():
+    with tempfile.TemporaryDirectory() as output_dir:
+        def _run_trials(config):
+            raise RuntimeError("stop after preregistration")
+
+        experiment = ConsensusParadigmsExperiment(output_dir=output_dir)
+        with patch("farm.runners.consensus_paradigms_experiment.run_trials", side_effect=_run_trials):
+            with pytest.raises(RuntimeError, match="stop after preregistration"):
+                experiment.run(trials=2, voters=20, candidates=4, notarize=False, include_constrained=True)
+
+        manifest = _load_manifest(Path(output_dir) / "results")
+        assert "constrained_individual" in manifest["arms"]
 
 
 def test_consensus_cli_helper_records_lambda_endpoints(tmp_path):

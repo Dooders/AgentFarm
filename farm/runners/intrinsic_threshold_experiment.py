@@ -511,6 +511,8 @@ class IntrinsicThresholdExperiment:
                 "driver_levels": {
                     family: list(levels) for family, levels in self.config.driver_levels.items()
                 },
+                "healthy_drivers": dict(self.config.healthy_drivers),
+                "degraded_drivers": dict(self.config.degraded_drivers),
             },
         )
 

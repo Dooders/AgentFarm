@@ -102,7 +102,7 @@ class ConsensusParadigmsExperiment:
             self.results_dir,
             runner="ConsensusParadigmsExperiment",
             config=config,
-            paradigms=requested,
+            paradigms=requested if paradigms is not None else None,
         )
         frame = run_trials(config)
         if paradigms is not None:

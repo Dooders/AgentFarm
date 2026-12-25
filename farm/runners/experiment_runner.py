@@ -169,7 +169,7 @@ class ExperimentRunner:
             for i in range(num_iterations)
         ]
         record_preregistration(
-            self.results_dir,
+            path if path is not None else self.results_dir,
             runner="ExperimentRunner",
             arms=config_variations if config_variations else ["default"],
             seeds=seeds,
