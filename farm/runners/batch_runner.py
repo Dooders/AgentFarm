@@ -8,6 +8,7 @@ import pandas as pd
 
 from farm.config import SimulationConfig
 from farm.core.simulation import run_simulation
+from farm.provenance.preregistration import record_preregistration
 from farm.utils.logging import configure_logging, get_logger
 
 logger = get_logger(__name__)
@@ -54,7 +55,14 @@ class BatchRunner:
         """
         self.parameter_variations[parameter] = values
 
-    def run(self, experiment_name: str, num_steps: int = 1000) -> None:
+    def run(
+        self,
+        experiment_name: str,
+        num_steps: int = 1000,
+        primary_endpoint: Optional[str] = None,
+        planned_analysis: Optional[str] = None,
+        correction_method: Optional[str] = None,
+    ) -> None:
         """
         Run batch of simulations with all parameter combinations.
 
@@ -81,6 +89,22 @@ class BatchRunner:
         param_names = list(self.parameter_variations.keys())
         param_values = list(self.parameter_variations.values())
         combinations = list(itertools.product(*param_values))
+        arms = [dict(zip(param_names, combo)) for combo in combinations] or ["default"]
+        seed = getattr(self.base_config, "seed", None)
+        record_preregistration(
+            batch_dir,
+            runner="BatchRunner",
+            arms=arms,
+            seeds=[seed] * max(len(combinations), 1),
+            primary_endpoint=primary_endpoint,
+            planned_analysis=planned_analysis,
+            correction_method=correction_method,
+            parameters={
+                "experiment_name": experiment_name,
+                "num_steps": num_steps,
+                "parameter_variations": self.parameter_variations,
+            },
+        )
 
         logger.info(
             "batch_run_starting",

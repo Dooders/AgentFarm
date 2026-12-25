@@ -140,10 +140,17 @@ class TestExperimentRunnerRunIterations(unittest.TestCase):
 
     def setUp(self):
         self.config = _make_config()
+        self._tmpdir = tempfile.TemporaryDirectory()
+        self._previous_cwd = os.getcwd()
+        os.chdir(self._tmpdir.name)
         with patch("farm.runners.experiment_runner.os.makedirs"):
             self.runner = ExperimentRunner(
                 base_config=self.config, experiment_name="run_iter_test"
             )
+
+    def tearDown(self):
+        os.chdir(self._previous_cwd)
+        self._tmpdir.cleanup()
 
     @patch("farm.runners.experiment_runner.run_simulation")
     def test_run_single_iteration(self, mock_run):

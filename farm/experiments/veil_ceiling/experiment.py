@@ -31,6 +31,7 @@ from farm.experiments.veil_ceiling.config import (
     robustness_conditions,
 )
 from farm.experiments.veil_ceiling.simulation import RunResult, run_simulation
+from farm.provenance.preregistration import record_preregistration
 
 RUNS_FILENAME = "runs.csv"
 WINDOWS_FILENAME = "windows.csv"
@@ -204,6 +205,27 @@ def run_matrix(
     out = Path(output_dir)
     cells_dir = out / CELLS_DIRNAME
     cells_dir.mkdir(parents=True, exist_ok=True)
+    record_preregistration(
+        out,
+        runner="veil_ceiling",
+        arms=[
+            {"condition": condition, "inheritance_mode": mode}
+            for condition in matrix.conditions()
+            for mode in matrix.inheritance_modes
+        ],
+        seeds=list(matrix.seeds),
+        primary_endpoint="delta_true",
+        planned_analysis="bootstrap_ci",
+        correction_method=None,
+        parameters={
+            "inheritance_modes": list(matrix.inheritance_modes),
+            "condition_names": list(matrix.condition_names),
+            "include_robustness": matrix.include_robustness,
+            "train_ticks": matrix.train_ticks,
+            "eval_ticks": matrix.eval_ticks,
+            "window_ticks": matrix.window_ticks,
+        },
+    )
     if not resume:
         for existing in cells_dir.iterdir():
             if existing.is_dir():

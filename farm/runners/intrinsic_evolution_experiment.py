@@ -43,6 +43,7 @@ from farm.core.policy_inheritance import (
     P4_FITNESS_GATE_MIN_RESOURCES,
 )
 from farm.core.simulation import run_simulation
+from farm.provenance.preregistration import record_preregistration
 from farm.runners.gene_trajectory_logger import GeneTrajectoryLogger, VALID_SCALERS
 from farm.runners.intrinsic_evolution_checkpoint import (
     build_checkpoint_payload,
@@ -692,9 +693,27 @@ class IntrinsicEvolutionExperiment:
         self.base_config = base_config
         self.config = config
 
-    def run(self) -> IntrinsicEvolutionResult:
+    def run(
+        self,
+        primary_endpoint: Optional[str] = None,
+        planned_analysis: Optional[str] = None,
+        correction_method: Optional[str] = None,
+    ) -> IntrinsicEvolutionResult:
         """Execute the configured number of steps and persist artifacts."""
         seed = self.config.seed if self.config.policy.seed is None else self.config.policy.seed
+        record_preregistration(
+            self.config.output_dir,
+            runner="IntrinsicEvolutionExperiment",
+            arms=["intrinsic_evolution"],
+            seeds=[seed],
+            primary_endpoint=primary_endpoint or "final_population",
+            planned_analysis=planned_analysis,
+            correction_method=correction_method,
+            parameters={
+                "num_steps": self.config.num_steps,
+                "snapshot_interval": self.config.snapshot_interval,
+            },
+        )
         rng = random.Random(seed)
         run_config = self.base_config.copy()
 

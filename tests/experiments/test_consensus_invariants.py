@@ -1,5 +1,6 @@
 """Invariant and property tests for the political consensus experiment."""
 
+import json
 from pathlib import Path
 
 import numpy as np
@@ -167,6 +168,16 @@ def test_outputs_are_bitwise_reproducible_and_derivations_verify(tmp_path) -> No
     artifacts = sorted(p.relative_to(a) for p in a.rglob("*") if p.is_file())
     assert artifacts == sorted(p.relative_to(b) for p in b.rglob("*") if p.is_file())
     for rel in artifacts:
+        if rel.name == "preregistration.json":
+            left = json.loads((a / rel).read_text(encoding="utf-8"))
+            right = json.loads((b / rel).read_text(encoding="utf-8"))
+            assert left["content_hash"] == right["content_hash"]
+            assert left["hashed_fields"] == right["hashed_fields"]
+            for field in left["hashed_fields"]:
+                assert left[field] == right[field]
+            assert left["created_at"]
+            assert right["created_at"]
+            continue
         assert (a / rel).read_bytes() == (b / rel).read_bytes(), f"{rel} differs between identical runs"
 
     assert _verify_report(a) == 0

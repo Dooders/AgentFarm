@@ -4,6 +4,8 @@ BatchRunner.run() spawns real processes, so we mock the heavy parts
 (Pool.map, run_simulation) to keep these tests fast.
 """
 
+import os
+import tempfile
 import unittest
 from unittest.mock import MagicMock, Mock, patch
 
@@ -68,6 +70,15 @@ class TestBatchRunnerInit(unittest.TestCase):
 
 class TestBatchRunnerRun(unittest.TestCase):
     """Tests for BatchRunner.run() with mocked subprocess."""
+
+    def setUp(self):
+        self._tmpdir = tempfile.TemporaryDirectory()
+        self._previous_cwd = os.getcwd()
+        os.chdir(self._tmpdir.name)
+
+    def tearDown(self):
+        os.chdir(self._previous_cwd)
+        self._tmpdir.cleanup()
 
     @patch("farm.runners.batch_runner.Pool")
     @patch("farm.runners.batch_runner.os.makedirs")

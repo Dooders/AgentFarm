@@ -10,7 +10,11 @@ from typing import Sequence
 import numpy as np
 import pandas as pd
 
-from farm.experiments.consensus.contrasts import paired_contrasts
+from farm.experiments.consensus.contrasts import (
+    PRIMARY_ENDPOINTS_DEFAULT,
+    PRIMARY_ENDPOINTS_LAMBDA,
+    paired_contrasts,
+)
 from farm.experiments.consensus.mechanism import MECHANISMS, choose_lambda_reelection, draw_observe_mask
 from farm.experiments.consensus.metrics import (
     ALLOCATION_COLUMNS,
@@ -34,6 +38,7 @@ from farm.experiments.consensus.population import (
     generate_population,
     partition_ids,
 )
+from farm.provenance.preregistration import record_preregistration
 
 GROUP_COLUMNS = ["population", "n_candidates", "paradigm"]
 DEFAULT_LAMBDA_CAP = 0.25
@@ -407,6 +412,76 @@ def write_outputs(
     should_persist = persist_ballots if persist_ballots is not None else bool(config.get("persist_ballots", True))
     if should_persist and audit is not None:
         write_audit(audit, out_dir)
+
+
+def consensus_primary_endpoints(config: ExperimentConfig) -> tuple[str, ...]:
+    """Return the pre-registered primary endpoints for this cell."""
+    if config.include_lambda_primary:
+        return PRIMARY_ENDPOINTS_LAMBDA
+    return PRIMARY_ENDPOINTS_DEFAULT
+
+
+def record_consensus_preregistration(
+    out_dir: str | Path,
+    *,
+    runner: str,
+    config: ExperimentConfig | None = None,
+    sweep: SweepConfig | None = None,
+    paradigms: Sequence[str] | None = None,
+) -> None:
+    """Write the consensus pre-registration before any trial is drawn."""
+    if sweep is not None:
+        base = sweep.base
+        arms = [
+            {
+                "population": cell.population,
+                "candidates": cell.candidates,
+                "paradigms": list(cell.paradigms()),
+            }
+            for cell in sweep.cells()
+        ]
+        record_preregistration(
+            out_dir,
+            runner=runner,
+            arms=arms,
+            seeds=[base.seed],
+            primary_endpoint=list(consensus_primary_endpoints(base)),
+            planned_analysis="wilcoxon_signed_rank",
+            correction_method="holm_adjust",
+            parameters={
+                "trials": base.trials,
+                "voters": base.voters,
+                "populations": list(sweep.populations),
+                "candidate_counts": list(sweep.candidate_counts),
+                "mechanism": base.mechanism,
+                "lambda_correlated": base.lambda_correlated,
+                "include_constrained": base.include_constrained,
+            },
+        )
+        return
+
+    if config is None:
+        raise ValueError("config or sweep is required to record a consensus preregistration")
+
+    record_preregistration(
+        out_dir,
+        runner=runner,
+        arms=list(paradigms) if paradigms is not None else list(config.paradigms()),
+        seeds=[config.seed],
+        primary_endpoint=list(consensus_primary_endpoints(config)),
+        planned_analysis="wilcoxon_signed_rank",
+        correction_method="holm_adjust",
+        parameters={
+            "trials": config.trials,
+            "voters": config.voters,
+            "candidates": config.candidates,
+            "population": config.population,
+            "mechanism": config.mechanism,
+            "lambda_correlated": config.lambda_correlated,
+            "include_constrained": config.include_constrained,
+            "voting": config.voting,
+        },
+    )
 
 
 def config_manifest(config: ExperimentConfig, command: str) -> dict:

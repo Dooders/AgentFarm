@@ -20,6 +20,7 @@ from tqdm.auto import tqdm
 from farm.config import SimulationConfig
 from farm.core.simulation import run_simulation
 from farm.database.database import SimulationDatabase
+from farm.provenance.preregistration import record_preregistration
 from farm.utils.logging import get_logger
 
 logger = get_logger(__name__)
@@ -339,6 +340,9 @@ class ParallelExperimentRunner:
         num_steps: int = 1000,
         output_dir: Optional[Union[str, Path]] = None,
         seeds: Optional[List[int]] = None,
+        primary_endpoint: Optional[str] = None,
+        planned_analysis: Optional[str] = None,
+        correction_method: Optional[str] = None,
     ) -> List[Dict]:
         """Run multiple iterations of the experiment in parallel.
 
@@ -368,6 +372,24 @@ class ParallelExperimentRunner:
             output_dir = Path(output_dir)
 
         os.makedirs(output_dir, exist_ok=True)
+        recorded_seeds = [
+            seeds[i] if seeds and i < len(seeds) else None
+            for i in range(num_iterations)
+        ]
+        record_preregistration(
+            output_dir,
+            runner="ParallelExperimentRunner",
+            arms=variations if variations else ["default"],
+            seeds=recorded_seeds,
+            primary_endpoint=primary_endpoint,
+            planned_analysis=planned_analysis,
+            correction_method=correction_method,
+            parameters={
+                "experiment_name": self.experiment_name,
+                "num_iterations": num_iterations,
+                "num_steps": num_steps,
+            },
+        )
         self.logger.info(f"Running {num_iterations} iterations in parallel")
 
         # Log initial resource usage

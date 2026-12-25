@@ -14,7 +14,13 @@ from typing import Iterable
 import numpy as np
 
 from farm.experiments.consensus.allocation import allocate
-from farm.experiments.consensus.experiment import ExperimentConfig, config_manifest, run_trials, write_outputs
+from farm.experiments.consensus.experiment import (
+    ExperimentConfig,
+    config_manifest,
+    record_consensus_preregistration,
+    run_trials,
+    write_outputs,
+)
 from farm.experiments.consensus.paradigms import CONSTRAINED_PARADIGM, PARADIGMS, run_election
 from farm.experiments.consensus.population import generate_candidates, generate_population
 from farm.provenance.notary import notarize_run_dir
@@ -91,6 +97,12 @@ class ConsensusParadigmsExperiment:
             seed=0,
             include_constrained=include_constrained,
             persist_ballots=False,
+        )
+        record_consensus_preregistration(
+            self.results_dir,
+            runner="ConsensusParadigmsExperiment",
+            config=config,
+            paradigms=requested,
         )
         frame = run_trials(config)
         if paradigms is not None:

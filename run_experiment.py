@@ -40,6 +40,7 @@ from farm.experiments.consensus.experiment import (
     SweepConfig,
     allocation_means,
     config_manifest,
+    record_consensus_preregistration,
     run_cell,
     run_sweep,
     summarize,
@@ -318,6 +319,11 @@ def main(argv=None) -> int:
             populations=populations,
             candidate_counts=candidate_counts,
         )
+        record_consensus_preregistration(
+            args.out,
+            runner="consensus_sweep",
+            sweep=sweep,
+        )
         run = run_sweep(sweep)
         trials = run.trials
         write_outputs(
@@ -330,6 +336,11 @@ def main(argv=None) -> int:
     else:
         args = _build_run_parser().parse_args(argv)
         config = _base_config(args, candidates=args.candidates, population=args.population)
+        record_consensus_preregistration(
+            args.out,
+            runner="consensus_experiment",
+            config=config,
+        )
         run = run_cell(config)
         trials = run.trials
         write_outputs(

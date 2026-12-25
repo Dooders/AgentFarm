@@ -217,7 +217,7 @@ def test_run_matrix_rejects_incompatible_resume_manifest(tiny_outputs) -> None:
         window_ticks=50,
         workers=1,
     )
-    with pytest.raises(ValueError, match="incompatible output directory for resume"):
+    with pytest.raises(ValueError, match="preregistration mismatch"):
         run_matrix(incompatible, out, progress=None, resume=True)
 
 

@@ -52,6 +52,7 @@ from farm.core.hyperparameter_chromosome import (
 from farm.core.inheritance_telemetry import InheritanceTelemetry
 from farm.core.initial_diversity import InitialDiversityConfig, SeedingMode
 from farm.core.simulation import run_simulation
+from farm.provenance.preregistration import record_preregistration
 from farm.runners.intrinsic_evolution_experiment import IntrinsicEvolutionPolicy
 from farm.utils.logging import get_logger
 
@@ -481,10 +482,37 @@ class IntrinsicThresholdExperiment:
                     )
         return cells
 
-    def run(self) -> IntrinsicThresholdExperimentResult:
+    def run(
+        self,
+        primary_endpoint: Optional[str] = None,
+        planned_analysis: Optional[str] = None,
+        correction_method: Optional[str] = None,
+    ) -> IntrinsicThresholdExperimentResult:
         """Execute the configured matrix and persist artifacts."""
         if self.config.output_dir:
             os.makedirs(self.config.output_dir, exist_ok=True)
+
+        record_preregistration(
+            self.config.output_dir,
+            runner="IntrinsicThresholdExperiment",
+            arms=[
+                {"family": family, "protocol": protocol}
+                for family in self.config.families
+                for protocol in self.config.protocols
+            ],
+            seeds=list(self.config.seeds),
+            primary_endpoint=primary_endpoint or "final_population",
+            planned_analysis=planned_analysis,
+            correction_method=correction_method,
+            parameters={
+                "num_steps": self.config.num_steps,
+                "families": list(self.config.families),
+                "protocols": list(self.config.protocols),
+                "driver_levels": {
+                    family: list(levels) for family, levels in self.config.driver_levels.items()
+                },
+            },
+        )
 
         runs: List[ThresholdRunMetrics] = []
         for cell in self.planned_cells():

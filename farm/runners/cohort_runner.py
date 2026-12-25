@@ -45,6 +45,7 @@ from farm.core.hyperparameter_chromosome import (
     default_hyperparameter_chromosome,
     observation_radius_from_sources,
 )
+from farm.provenance.preregistration import record_preregistration
 from farm.runners.evolution_experiment import (
     EvolutionExperiment,
     EvolutionExperimentConfig,
@@ -253,6 +254,9 @@ class CohortRunner:
         experiment_config_template: EvolutionExperimentConfig,
         seeds: List[int],
         output_dir: Optional[str] = None,
+        primary_endpoint: Optional[str] = None,
+        planned_analysis: Optional[str] = None,
+        correction_method: Optional[str] = None,
     ) -> None:
         if not seeds:
             raise ValueError("seeds must be a non-empty list.")
@@ -260,6 +264,9 @@ class CohortRunner:
         self.experiment_config_template = experiment_config_template
         self.seeds = list(seeds)
         self.output_dir = output_dir
+        self.primary_endpoint = primary_endpoint
+        self.planned_analysis = planned_analysis
+        self.correction_method = correction_method
 
     # ------------------------------------------------------------------
     # Public API
@@ -278,6 +285,23 @@ class CohortRunner:
             num_seeds=len(self.seeds),
             seeds=self.seeds,
             output_dir=self.output_dir,
+        )
+
+        fitness_metric = self.experiment_config_template.fitness_metric
+        record_preregistration(
+            self.output_dir,
+            runner="CohortRunner",
+            arms=["evolution"],
+            seeds=self.seeds,
+            primary_endpoint=self.primary_endpoint or getattr(fitness_metric, "value", fitness_metric),
+            planned_analysis=self.planned_analysis,
+            correction_method=self.correction_method,
+            parameters={
+                "num_generations": self.experiment_config_template.num_generations,
+                "population_size": self.experiment_config_template.population_size,
+                "num_steps_per_candidate": self.experiment_config_template.num_steps_per_candidate,
+                "fitness_metric": getattr(fitness_metric, "value", fitness_metric),
+            },
         )
 
         cohort_start = time.time()
