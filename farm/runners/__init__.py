@@ -29,6 +29,12 @@ from farm.runners.intrinsic_evolution_experiment import (
     IntrinsicEvolutionPolicy,
     IntrinsicEvolutionResult,
 )
+from farm.runners.intrinsic_threshold_experiment import (
+    IntrinsicThresholdExperiment,
+    IntrinsicThresholdExperimentConfig,
+    IntrinsicThresholdExperimentResult,
+    ThresholdRunMetrics,
+)
 
 __all__ = [
     "DEFAULT_PER_GENE_RATE_MULTIPLIERS",
@@ -52,4 +58,8 @@ __all__ = [
     "IntrinsicEvolutionExperimentConfig",
     "IntrinsicEvolutionPolicy",
     "IntrinsicEvolutionResult",
+    "IntrinsicThresholdExperiment",
+    "IntrinsicThresholdExperimentConfig",
+    "IntrinsicThresholdExperimentResult",
+    "ThresholdRunMetrics",
 ]
