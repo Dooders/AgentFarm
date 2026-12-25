@@ -88,3 +88,7 @@ def test_default_maxlags_rule_and_degenerate_series() -> None:
 
     dropped = autocorr_aware_ci([1.0, np.nan, 1.0, 1.0], drop_nan=True)
     assert dropped.n == 3 and dropped.mean == pytest.approx(1.0)
+
+    mixed = autocorr_aware_ci([np.nan, 10.0, 10.0, 2.0, 2.0, 2.0], burn_in=2, drop_nan=True, maxlags=1)
+    assert mixed.n == 4
+    assert mixed.mean == pytest.approx(4.0)

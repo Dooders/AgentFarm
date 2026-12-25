@@ -54,6 +54,7 @@ def test_bootstrap_drop_nan_and_degenerate_cases() -> None:
 
     kept = bootstrap_ci([1.0, np.nan, 3.0], drop_nan=False, rng=0, n_bootstrap=50)
     assert np.isnan(kept.point_estimate)
+    assert np.isnan(kept.ci_low) and np.isnan(kept.ci_high)
 
     dropped = bootstrap_ci([1.0, np.nan, 3.0, 5.0], drop_nan=True, rng=0, n_bootstrap=80)
     assert dropped.n == 3

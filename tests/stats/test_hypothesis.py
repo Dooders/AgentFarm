@@ -78,6 +78,9 @@ def test_wilcoxon_matches_scipy_and_handles_degenerate(samples: tuple[np.ndarray
     short = wilcoxon_signed_rank([1.0], [0.0])
     assert short.n == 1 and short.pvalue == 1.0
 
+    invalid = wilcoxon_signed_rank([1.0, np.nan, 3.0], [0.0, 1.0, 2.0], drop_nan=False)
+    assert np.isnan(invalid.statistic) and np.isnan(invalid.pvalue)
+
 
 def test_drop_nan_and_short_samples(samples: tuple[np.ndarray, np.ndarray]) -> None:
     a, b = samples

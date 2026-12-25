@@ -53,6 +53,8 @@ def bootstrap_ci(
     observed = stat_fn(arr)
     if n < 2:
         return BootstrapCIResult(observed, observed, observed, confidence_level, n_bootstrap, n)
+    if not np.all(np.isfinite(arr)):
+        return BootstrapCIResult(observed, _NAN, _NAN, confidence_level, n_bootstrap, n)
     indices = resolve_rng(rng).integers(0, n, size=(n_bootstrap, n))
     samples = arr[indices]
     if statistic == "mean":
@@ -61,6 +63,8 @@ def bootstrap_ci(
         boot = np.median(samples, axis=1)
     else:
         boot = np.array([stat_fn(arr[idx]) for idx in indices], dtype=float)
+    if not np.all(np.isfinite(boot)):
+        return BootstrapCIResult(observed, _NAN, _NAN, confidence_level, n_bootstrap, n)
     ci_low, ci_high = percentile_interval(boot, confidence_level)
     return BootstrapCIResult(observed, ci_low, ci_high, confidence_level, n_bootstrap, n)
 

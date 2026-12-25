@@ -50,7 +50,7 @@ def cohens_dz(a: ArrayLike, b: ArrayLike | None = None, *, drop_nan: bool = Fals
 def cliffs_delta(a: ArrayLike, b: ArrayLike, *, drop_nan: bool = False) -> float:
     """Cliff's delta in ``[-1, 1]``."""
     aa, bb = maybe_drop_nan(as_float_1d(a), drop_nan), maybe_drop_nan(as_float_1d(b), drop_nan)
-    if aa.size == 0 or bb.size == 0:
+    if aa.size == 0 or bb.size == 0 or not np.all(np.isfinite(aa)) or not np.all(np.isfinite(bb)):
         return _NAN
     diff = aa[:, None] - bb[None, :]
     return float((np.sum(diff > 0) - np.sum(diff < 0)) / (aa.size * bb.size))

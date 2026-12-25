@@ -21,7 +21,8 @@ def autocorr_aware_ci(
 ) -> AutocorrCIResult:
     """Mean CI with Newey–West HAC SEs.
 
-    Slices ``series[burn_in:]`` when ``burn_in > 0``. Default ``maxlags`` is
+    Slices ``series[burn_in:]`` when ``burn_in > 0``, then optionally drops non-finite
+    values. Default ``maxlags`` is
     ``floor(4 * (n / 100) ** (2 / 9))``, clamped to ``[0, n - 1]``. ``n == 0``
     returns NaNs; ``n == 1`` and constant series return SE 0 and a point CI.
     """
@@ -29,8 +30,9 @@ def autocorr_aware_ci(
     if int(burn_in) < 0:
         raise ValueError(f"burn_in must be >= 0; got {burn_in}.")
     burn_in = int(burn_in)
-    arr = maybe_drop_nan(as_float_1d(series), drop_nan)
+    arr = as_float_1d(series)
     arr = arr[burn_in:] if burn_in else arr
+    arr = maybe_drop_nan(arr, drop_nan)
     n = int(arr.size)
     if n == 0:
         return AutocorrCIResult(_NAN, _NAN, _NAN, _NAN, 0, burn_in, 0, confidence_level)

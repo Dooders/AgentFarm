@@ -73,4 +73,5 @@ def test_cliffs_delta_reference_boundaries_ties_and_nan() -> None:
         cliffs_delta([1.0, 4.0], [0.0, 2.0])
     )
     assert np.isnan(cliffs_delta([], [1.0]))
+    assert np.isnan(cliffs_delta([1.0, np.nan, 3.0], [0.0, 2.0], drop_nan=False))
     assert -1.0 <= cliffs_delta(x, y) <= 1.0
