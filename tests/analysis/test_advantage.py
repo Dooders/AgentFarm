@@ -167,6 +167,26 @@ class TestAdvantageAnalysis:
         assert "correlation_matrix" in result
         assert "advantage_significance" in result
 
+    def test_perfectly_separated_constant_predictor_ranks_first(self):
+        """Zero-variance unequal groups should keep an infinite effect size."""
+        n = 6
+        df = pd.DataFrame(
+            {
+                "dominant_type": ["system"] * n + ["independent"] * n,
+                "system_vs_independent_perfect_advantage": [1.0] * n + [0.0] * n,
+                "system_vs_independent_noisy_advantage": [0.2, 0.1, 0.3, 0.0, 0.25, 0.15]
+                + [0.1, 0.2, 0.05, 0.15, 0.12, 0.18],
+                "system_dominance_score": [0.9] * n + [0.1] * n,
+            }
+        )
+
+        result = analyze_advantage_patterns(df)
+        top = result["agent_type_specific_analysis"]["system"]["top_predictors"]
+        ranked = list(top)
+        assert ranked[0] == "system_vs_independent_perfect_advantage"
+        assert np.isinf(top[ranked[0]]["effect_size"])
+        assert top[ranked[0]]["effect_size"] > 0
+
     def test_analyze_advantage_patterns_empty(self):
         """Test advantage patterns with empty DataFrame."""
         result = analyze_advantage_patterns(pd.DataFrame())

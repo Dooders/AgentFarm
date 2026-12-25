@@ -24,6 +24,26 @@ from farm.utils.logging import get_logger
 logger = get_logger(__name__)
 
 
+def _predictor_effect_size(dominant_vals: np.ndarray, non_dominant_vals: np.ndarray) -> float:
+    """Cohen's d for dominance predictors, preserving infinite separation.
+
+    Constant groups with unequal means have zero pooled SD, so the previous
+    NumPy division produced a signed infinity. ``farm.stats.cohens_d`` returns
+    NaN/zero for that case; map it back to infinity so ranking still prefers
+    perfectly separating predictors.
+    """
+    effect_size = cohens_d(dominant_vals, non_dominant_vals, drop_nan=True, zero_var="nan")
+    if np.isfinite(effect_size):
+        return float(effect_size)
+    if dominant_vals.size >= 2 and non_dominant_vals.size >= 2:
+        diff = float(np.mean(dominant_vals) - np.mean(non_dominant_vals))
+        dominant_const = float(np.var(dominant_vals, ddof=1)) == 0.0
+        non_dominant_const = float(np.var(non_dominant_vals, ddof=1)) == 0.0
+        if diff != 0.0 and dominant_const and non_dominant_const:
+            return float(np.copysign(np.inf, diff))
+    return 0.0
+
+
 def process_single_simulation(session, iteration, config, **kwargs):
     """
     Process data from a single simulation for advantage analysis.
@@ -427,9 +447,7 @@ def analyze_advantage_patterns(df: pd.DataFrame) -> Dict[str, Any]:
                         is_significant = p_value < 0.05
 
                         # Calculate effect size (Cohen's d)
-                        effect_size = cohens_d(dominant_vals, non_dominant_vals, drop_nan=True, zero_var="zero")
-                        if not np.isfinite(effect_size):
-                            effect_size = 0
+                        effect_size = _predictor_effect_size(dominant_vals, non_dominant_vals)
 
                         # Store results
                         advantage_predictors[col] = {
