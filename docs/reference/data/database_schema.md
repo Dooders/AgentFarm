@@ -290,14 +290,24 @@ Tracks changes in agent health status.
 
 ### SimulationConfig Table
 
-Stores simulation configuration data.
+Stores the resolved effective simulation configuration and the runtime provenance of the run that wrote it.
 
-| Column        | Type                | Description                    |
-| ------------- | ------------------- | ------------------------------ |
-| simulation_id | STRING(64)          | Reference to Simulations table |
-| config_id     | INTEGER PRIMARY KEY | Unique identifier for config   |
-| timestamp     | INTEGER             | When config was created        |
-| config_data   | STRING(4096)        | JSON configuration data        |
+`config_data` is the flattened `SimulationConfig.to_dict()` JSON (dotted keys such as `environment.width`). Provenance is stored in dedicated nullable columns so existing readers of `config_data` keep working. Databases created before these columns existed are upgraded on open with idempotent `ALTER TABLE ... ADD COLUMN` statements.
+
+| Column           | Type                | Description                                                                 |
+| ---------------- | ------------------- | --------------------------------------------------------------------------- |
+| simulation_id    | STRING(64)          | Reference to Simulations table                                              |
+| config_id        | INTEGER PRIMARY KEY | Unique identifier for config                                                |
+| timestamp        | INTEGER             | When config was created                                                     |
+| config_data      | TEXT                | JSON of the resolved effective configuration                                |
+| git_revision     | STRING(64)          | Git HEAD SHA, or `unknown` outside a checkout                               |
+| git_dirty        | BOOLEAN             | Whether the working tree had uncommitted changes; NULL if git is unavailable |
+| python_version   | STRING(32)          | Interpreter version, e.g. `3.12.3`                                          |
+| package_versions | JSON                | Curated core package versions (`null` for a package that is not installed)  |
+| platform         | STRING(255)         | Host platform string                                                        |
+| processor        | STRING(255)         | CPU / machine identifier                                                    |
+| cpu_count        | INTEGER             | Host CPU count                                                              |
+| pythonhashseed   | STRING(32)          | Value of `PYTHONHASHSEED`, or NULL if unset                                 |
 
 ### ReproductionEvents Table
 
