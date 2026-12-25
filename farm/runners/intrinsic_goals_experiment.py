@@ -41,7 +41,6 @@ from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 import numpy as np
-from scipy import stats as scipy_stats
 
 from farm.config import SimulationConfig
 from farm.core.hyperparameter_chromosome import (
@@ -54,6 +53,7 @@ from farm.core.hyperparameter_chromosome import (
 from farm.core.initial_diversity import InitialDiversityConfig, SeedingMode
 from farm.core.simulation import run_simulation
 from farm.runners.intrinsic_evolution_experiment import IntrinsicEvolutionPolicy
+from farm.stats import cohens_dz, paired_ttest
 from farm.utils.logging import get_logger
 
 logger = get_logger(__name__)
@@ -651,13 +651,11 @@ class IntrinsicGoalsExperiment:
         d_std = float(np.std(deltas, ddof=1)) if n > 1 else 0.0
         d_sem = d_std / np.sqrt(n) if n > 1 else 0.0
         if n > 1 and d_sem > 0.0:
-            t_crit = float(scipy_stats.t.ppf(0.975, df=n - 1))
-            ci = [d_mean - t_crit * d_sem, d_mean + t_crit * d_sem]
-            t_res = scipy_stats.ttest_rel(treatment_vals, baseline_vals)
+            t_res = paired_ttest(treatment_vals, baseline_vals)
+            ci = [t_res.ci_low, t_res.ci_high]
             t_stat = float(t_res.statistic)
             p_value = float(t_res.pvalue)
-            # Cohen's dz for paired samples.
-            cohen_dz = d_mean / d_std if d_std > 0 else 0.0
+            cohen_dz = cohens_dz(treatment_vals, baseline_vals, zero_var="zero")
         else:
             ci = [d_mean, d_mean]
             t_stat = float("nan")
@@ -682,7 +680,7 @@ class IntrinsicGoalsExperiment:
         replicates, and — for each contrast in :data:`ARM_CONTRASTS` — a
         *paired* analysis of the per-seed delta (``treatment - baseline``):
         mean, std, sem, a 95% CI, and a two-sided paired t-test
-        (``scipy.stats.ttest_rel``).  Pairing removes shared seed-level
+        (:func:`farm.stats.paired_ttest`).  Pairing removes shared seed-level
         variance, which is the whole reason the arms share a seed.
 
         ``paired_deltas`` is keyed by contrast name, e.g. ``unique_minus_uniform``

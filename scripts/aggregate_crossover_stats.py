@@ -5,7 +5,7 @@ This script loads one or more ``manifest.json`` files produced by
 :func:`farm.core.decision.training.crossover_search.run_crossover_search` (one
 file per seed / repeated run), computes per-condition summary statistics
 (mean ± std), and optionally compares two named conditions with a Welch t-test
-or bootstrap confidence interval.
+or bootstrap confidence interval from :mod:`farm.stats`.
 
 Quick-start examples
 --------------------
@@ -27,6 +27,7 @@ Quick-start examples
         runs/seed*/manifest.json \\
         --compare weighted random \\
         --compare-field crossover_mode
+    # Significance tests come from farm.stats.
 
     # Also write a JSON summary to a file.
     python scripts/aggregate_crossover_stats.py \\
@@ -60,10 +61,9 @@ from farm.core.decision.training.recombination_stats import (  # noqa: E402
     NUMERIC_METRIC_KEYS,
     ConditionSummary,
     aggregate_conditions,
-    bootstrap_ci,
     load_manifest_entries,
-    welch_ttest,
 )
+from farm.stats import bootstrap_ci, welch_ttest  # noqa: E402
 
 _METRIC_CHOICES = NUMERIC_METRIC_KEYS
 
