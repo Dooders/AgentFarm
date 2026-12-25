@@ -12,12 +12,14 @@ on:
     paths:
       - "farm/experiments/consensus/**"
       - "farm/provenance/**"
+      - "farm/stats/**"
       - "run_experiment.py"
       - ".github/workflows/reproduce-consensus.yml"
   pull_request:
     paths:
       - "farm/experiments/consensus/**"
       - "farm/provenance/**"
+      - "farm/stats/**"
       - "run_experiment.py"
       - ".github/workflows/reproduce-consensus.yml"
 
