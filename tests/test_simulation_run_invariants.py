@@ -93,12 +93,28 @@ def test_run_simulation_persisted_db_invariants(tmp_path):
         ).fetchone()
         assert first_pop + births - deaths == last_pop
 
-        cfg_raw = con.execute(
-            "SELECT config_data FROM simulation_config WHERE simulation_id = ? ORDER BY timestamp DESC LIMIT 1",
+        cfg_raw, git_revision, git_dirty, python_version, package_versions = con.execute(
+            "SELECT config_data, git_revision, git_dirty, python_version, package_versions "
+            "FROM simulation_config WHERE simulation_id = ? ORDER BY timestamp DESC LIMIT 1",
             (simulation_id,),
-        ).fetchone()[0]
+        ).fetchone()
         cfg = json.loads(cfg_raw)
         assert cfg.get("seed") == seed
+        assert git_revision
+        assert git_dirty in (0, 1)
+        assert python_version
+        versions = json.loads(package_versions)
+        assert versions.get("numpy")
+        restored = SimulationConfig.from_dict(cfg)
+        assert restored.seed == seed
+        assert restored.environment.width == 50
+
+        config_json = out_dir / "config.json"
+        assert config_json.is_file()
+        saved_config = json.loads(config_json.read_text())
+        assert saved_config.get("seed") == seed
+        assert "git_revision" not in saved_config
+        assert saved_config["environment.width"] == 50
     finally:
         con.close()
 

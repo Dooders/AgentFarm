@@ -1,4 +1,4 @@
-"""Optional run notarization via FarmNotary (pip install farm-notary)."""
+"""Run provenance helpers: runtime metadata collection and optional FarmNotary notarization."""
 
 from farm.provenance.notary import (
     OFFICIAL_PUBLISH_PATTERNS,
@@ -8,9 +8,15 @@ from farm.provenance.notary import (
     reproduce,
     verify,
 )
+from farm.provenance.runtime import (
+    CORE_PACKAGE_NAMES,
+    collect_runtime_provenance,
+)
 
 __all__ = [
+    "CORE_PACKAGE_NAMES",
     "OFFICIAL_PUBLISH_PATTERNS",
+    "collect_runtime_provenance",
     "farm_notary_available",
     "notarize",
     "notarize_run_dir",

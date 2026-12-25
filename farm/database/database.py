@@ -61,6 +61,7 @@ from sqlalchemy.pool import QueuePool
 from farm.core.interfaces import DatabaseProtocol
 from farm.database.data_retrieval import DataRetriever
 from farm.database.session_manager import SessionManager
+from farm.provenance.runtime import collect_runtime_provenance
 
 from .data_logging import DataLogger, DataLoggingConfig, ShardedDataLogger
 from .models import (
@@ -76,6 +77,7 @@ from .models import (
 )
 from .utilities import (
     create_database_schema,
+    ensure_simulation_config_provenance_columns,
     execute_with_retry,
     format_agent_state,
     format_position,
@@ -1100,7 +1102,11 @@ class SimulationDatabase(DatabaseProtocol):
                 self.Session.remove()
 
     def get_configuration(self) -> Dict:
-        """Retrieve the simulation configuration from the database."""
+        """Retrieve the simulation configuration from the database.
+
+        Returns the resolved config dict stored in ``config_data``. Provenance
+        lives in dedicated columns; use :meth:`get_provenance` to read it.
+        """
 
         def _query(session):
             config = session.query(SimulationConfig).order_by(SimulationConfig.timestamp.desc()).first()
@@ -1111,14 +1117,50 @@ class SimulationDatabase(DatabaseProtocol):
 
         return self._execute_in_transaction(_query)
 
+    def get_provenance(self) -> Dict:
+        """Retrieve provenance recorded with the latest saved configuration."""
+
+        def _query(session):
+            config = session.query(SimulationConfig).order_by(SimulationConfig.timestamp.desc()).first()
+            if config is None:
+                return {}
+            package_versions = config.package_versions
+            if isinstance(package_versions, str):
+                package_versions = safe_json_loads(package_versions)
+            return {
+                "git_revision": config.git_revision,
+                "git_dirty": config.git_dirty,
+                "python_version": config.python_version,
+                "package_versions": package_versions,
+                "platform": config.platform,
+                "processor": config.processor,
+                "cpu_count": config.cpu_count,
+                "pythonhashseed": config.pythonhashseed,
+            }
+
+        return self._execute_in_transaction(_query)
+
     def save_configuration(self, config: Dict) -> None:
-        """Save simulation configuration to the database."""
+        """Save simulation configuration and runtime provenance to the database.
+
+        ``config`` is stored unchanged as JSON in ``config_data``. Provenance is
+        collected separately so the config dict and simulation RNGs stay intact.
+        """
+        provenance = collect_runtime_provenance()
 
         def _insert(session):
             config_obj = SimulationConfig(
                 simulation_id=self.simulation_id,
                 timestamp=int(time.time()),
                 config_data=json.dumps(config),
+                git_revision=provenance.get("git_revision"),
+                git_dirty=provenance.get("git_dirty"),
+                python_version=provenance.get("python_version"),
+                package_versions=provenance.get("package_versions"),
+                platform=provenance.get("platform"),
+                processor=provenance.get("processor"),
+                cpu_count=provenance.get("cpu_count"),
+                pythonhashseed=provenance.get("pythonhashseed"),
             )
             session.add(config_obj)
 
@@ -1458,8 +1500,9 @@ class InMemorySimulationDatabase(SimulationDatabase):
         # Create a new disk-based database
         disk_engine = create_engine(f"sqlite:///{db_path}")
 
-        # Copy schema
+        # Copy schema and upgrade provenance columns on any pre-existing file
         Base.metadata.create_all(disk_engine)
+        ensure_simulation_config_provenance_columns(disk_engine)
 
         # Copy data
         source_conn = self.engine.raw_connection()

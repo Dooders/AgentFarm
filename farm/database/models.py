@@ -37,6 +37,7 @@ from sqlalchemy import (
     Integer,
     PrimaryKeyConstraint,
     String,
+    Text,
     UniqueConstraint,
     func,
     text,
@@ -483,14 +484,24 @@ class HealthIncident(Base):
 
 
 class SimulationConfig(Base):
-    """Simulation configuration records."""
+    """Simulation configuration records, including run provenance."""
 
     __tablename__ = "simulation_config"
 
     simulation_id = Column(String(64), ForeignKey("simulations.simulation_id"))
     config_id = Column(Integer, primary_key=True)
     timestamp = Column(Integer, nullable=False)
-    config_data = Column(String(4096), nullable=False)
+    # Resolved effective config JSON (SimulationConfig.to_dict()). Text, not
+    # String(4096): the flattened default config already exceeds 4 KiB.
+    config_data = Column(Text, nullable=False)
+    git_revision = Column(String(64), nullable=True)
+    git_dirty = Column(Boolean, nullable=True)
+    python_version = Column(String(32), nullable=True)
+    package_versions = Column(JSON, nullable=True)
+    platform = Column(String(255), nullable=True)
+    processor = Column(String(255), nullable=True)
+    cpu_count = Column(Integer, nullable=True)
+    pythonhashseed = Column(String(32), nullable=True)
 
 
 class ExperimentModel(Base):
