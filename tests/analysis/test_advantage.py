@@ -4,7 +4,7 @@ Comprehensive tests for advantage analysis module.
 
 import json
 from pathlib import Path
-from unittest.mock import MagicMock, Mock, patch
+from unittest.mock import MagicMock, patch
 
 import numpy as np
 import pandas as pd
@@ -19,7 +19,7 @@ from farm.analysis.advantage import (
     plot_advantage_results,
     plot_advantage_timeline,
 )
-from farm.analysis.advantage.analyze import _predictor_effect_size
+from farm.analysis.advantage.analyze import _predictor_effect_size, get_advantage_recommendations
 from farm.analysis.common.context import AnalysisContext
 
 
@@ -232,6 +232,40 @@ class TestAdvantageAnalysis:
         )
         top = analyze_advantage_patterns(df)["agent_type_specific_analysis"]["system"]["top_predictors"]
         assert np.isnan(top["system_vs_independent_undefined_advantage"]["effect_size"])
+        assert next(iter(top)) == "system_vs_independent_real_advantage"
+        assert list(top)[-1] == "system_vs_independent_undefined_advantage"
+
+    def test_nan_effect_sizes_rank_below_defined_predictors(self):
+        """Undefined and inf-sentinel predictors must not outrank real effects."""
+        n = 6
+        df = pd.DataFrame(
+            {
+                "dominant_type": ["system"] * n + ["independent"] * n,
+                "system_vs_independent_undefined_advantage": [1.0] * n + [1.0] * n,
+                "system_vs_independent_inf_advantage": [np.inf, 1.0, 2.0, 0.5, 1.5, -np.inf]
+                + [0.1, 0.2, 0.0, -0.1, 0.3, 0.05],
+                "system_vs_independent_real_advantage": [0.4, 0.5, 0.6, 0.3, 0.55, 0.45]
+                + [0.1, 0.0, 0.2, 0.05, 0.15, 0.12],
+                "system_vs_independent_perfect_advantage": [1.0] * n + [0.0] * n,
+                "system_dominance_score": [0.9] * n + [0.1] * n,
+            }
+        )
+
+        result = analyze_advantage_patterns(df)
+        ranked = list(result["agent_type_specific_analysis"]["system"]["top_predictors"])
+        assert ranked[0] == "system_vs_independent_perfect_advantage"
+        assert ranked[1] == "system_vs_independent_real_advantage"
+        assert set(ranked[2:]) == {
+            "system_vs_independent_undefined_advantage",
+            "system_vs_independent_inf_advantage",
+        }
+
+        recommendations = get_advantage_recommendations(result)
+        recommended = [item["advantage"] for item in recommendations["system"]["key_advantages"]]
+        assert recommended[:2] == [
+            "system_vs_independent_perfect_advantage",
+            "system_vs_independent_real_advantage",
+        ]
 
     def test_analyze_advantage_patterns_empty(self):
         """Test advantage patterns with empty DataFrame."""

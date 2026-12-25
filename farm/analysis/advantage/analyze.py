@@ -50,6 +50,12 @@ def _predictor_effect_size(dominant_vals: np.ndarray, non_dominant_vals: np.ndar
     return float(effect_size)
 
 
+def _predictor_rank_magnitude(effect_size: float) -> float:
+    """Rank key for dominance predictors. Undefined NaN effects sort last."""
+    magnitude = abs(float(effect_size))
+    return float("-inf") if np.isnan(magnitude) else magnitude
+
+
 def process_single_simulation(session, iteration, config, **kwargs):
     """
     Process data from a single simulation for advantage analysis.
@@ -473,7 +479,7 @@ def analyze_advantage_patterns(df: pd.DataFrame) -> Dict[str, Any]:
             # Sort predictors by effect size
             sorted_predictors = sorted(
                 advantage_predictors.items(),
-                key=lambda x: abs(x[1]["effect_size"]),
+                key=lambda x: _predictor_rank_magnitude(x[1]["effect_size"]),
                 reverse=True,
             )
 
