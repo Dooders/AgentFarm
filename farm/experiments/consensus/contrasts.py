@@ -81,16 +81,22 @@ def _paired_stats(treatment: np.ndarray, baseline: np.ndarray) -> dict[str, floa
     else:
         ci_low = ci_high = mean
         effect = 0.0 if sd == 0.0 else float("nan")
-    wilcoxon = wilcoxon_signed_rank(treat, base)
+    # Numerical residue smaller than the default allclose tolerance is a null
+    # contrast. farm.stats.wilcoxon_signed_rank only treats exact zeros as null.
+    if n < 2 or np.allclose(delta, 0.0):
+        pvalue, wilcoxon_stat = 1.0, 0.0
+    else:
+        wilcoxon = wilcoxon_signed_rank(treat, base)
+        pvalue, wilcoxon_stat = float(wilcoxon.pvalue), float(wilcoxon.statistic)
     return {
         "n_pairs": n,
         "delta_mean": mean,
         "delta_sd": sd,
         "ci_low": float(ci_low),
         "ci_high": float(ci_high),
-        "pvalue": float(wilcoxon.pvalue),
+        "pvalue": pvalue,
         "effect_size": float(effect),
-        "wilcoxon_stat": float(wilcoxon.statistic),
+        "wilcoxon_stat": wilcoxon_stat,
     }
 
 

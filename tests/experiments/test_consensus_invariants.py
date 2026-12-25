@@ -7,7 +7,7 @@ import pandas as pd
 import pytest
 
 from farm.experiments.consensus.allocation import BLEND_DIRECTED, BLEND_PLATFORM, allocate
-from farm.experiments.consensus.contrasts import paired_contrasts
+from farm.experiments.consensus.contrasts import _paired_stats, paired_contrasts
 from farm.experiments.consensus.experiment import (
     ExperimentConfig,
     SweepConfig,
@@ -289,6 +289,18 @@ def test_paired_identity_and_winner_can_differ(trials: pd.DataFrame) -> None:
     merged = party.merge(individual, on="trial", suffixes=("_p", "_i"))
     assert (merged["n_voters_p"] == merged["n_voters_i"]).all()
     assert (merged["winner_p"] != merged["winner_i"]).any()
+
+
+def test_near_zero_paired_deltas_are_not_wilcoxon_significant() -> None:
+    baseline = np.linspace(0.1, 1.2, 12)
+    treatment = baseline + 1e-9
+    stats_row = _paired_stats(treatment, baseline)
+    assert stats_row["pvalue"] == 1.0
+    assert stats_row["wilcoxon_stat"] == 0.0
+
+    identical = _paired_stats(baseline, baseline)
+    assert identical["pvalue"] == 1.0
+    assert identical["wilcoxon_stat"] == 0.0
 
 
 def test_contrasts_use_matching_trial_ids_and_finite_cis() -> None:
