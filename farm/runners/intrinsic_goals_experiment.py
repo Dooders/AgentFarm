@@ -52,6 +52,7 @@ from farm.core.hyperparameter_chromosome import (
 )
 from farm.core.initial_diversity import InitialDiversityConfig, SeedingMode
 from farm.core.simulation import run_simulation
+from farm.provenance.preregistration import record_preregistration
 from farm.runners.intrinsic_evolution_experiment import IntrinsicEvolutionPolicy
 from farm.stats import cohens_dz, paired_ttest
 from farm.utils.logging import get_logger
@@ -345,9 +346,29 @@ class IntrinsicGoalsExperiment:
     # Public API
     # ------------------------------------------------------------------
 
-    def run(self) -> IntrinsicGoalsResult:
+    def run(
+        self,
+        primary_endpoint: Optional[str] = None,
+        planned_analysis: Optional[str] = None,
+        correction_method: Optional[str] = None,
+    ) -> IntrinsicGoalsResult:
         """Run every paired replicate and write the summary + figure(s)."""
         os.makedirs(self.config.output_dir, exist_ok=True)
+        seeds = [self.config.seed + index for index in range(self.config.num_replicates)]
+        record_preregistration(
+            self.config.output_dir,
+            runner="IntrinsicGoalsExperiment",
+            arms=list(ARM_NAMES),
+            seeds=seeds,
+            primary_endpoint=primary_endpoint or "final_population",
+            planned_analysis=planned_analysis or "paired_ttest",
+            correction_method=correction_method,
+            parameters={
+                "num_steps": self.config.num_steps,
+                "num_replicates": self.config.num_replicates,
+                "goal_genes": list(self.config.goal_genes),
+            },
+        )
 
         replicates: List[ReplicateResult] = []
         for index in range(self.config.num_replicates):

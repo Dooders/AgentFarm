@@ -206,6 +206,25 @@ def test_run_matrix_writes_raw_outputs_and_resumes(tiny_outputs) -> None:
     assert marker.stat().st_mtime == mtime
 
 
+def test_legacy_manifest_mismatch_does_not_write_preregistration(tmp_path: Path) -> None:
+    run_matrix(TINY_MATRIX, tmp_path, progress=None)
+    (tmp_path / "preregistration.json").unlink()
+    incompatible = MatrixConfig(
+        seeds=(1, 2, 3),
+        condition_names=("C0", "C1", "C2", "C4"),
+        include_robustness=False,
+        train_ticks=100,
+        eval_ticks=50,
+        window_ticks=50,
+        workers=1,
+    )
+    with pytest.raises(ValueError, match="incompatible output directory for resume"):
+        run_matrix(incompatible, tmp_path, progress=None, resume=True)
+    assert not (tmp_path / "preregistration.json").exists()
+    run_matrix(TINY_MATRIX, tmp_path, progress=None, resume=True)
+    assert (tmp_path / "preregistration.json").exists()
+
+
 def test_run_matrix_rejects_incompatible_resume_manifest(tiny_outputs) -> None:
     out, _ = tiny_outputs
     incompatible = MatrixConfig(
@@ -240,6 +259,22 @@ def test_run_matrix_non_resume_clears_stale_cells(tmp_path: Path) -> None:
     outputs = run_matrix(TINY_MATRIX, tmp_path, progress=None, resume=False)
     assert not stale.exists()
     assert len(outputs.cells()) == len(TINY_MATRIX.condition_names) * len(TINY_MATRIX.inheritance_modes)
+
+
+def test_run_matrix_non_resume_replaces_preregistration(tmp_path: Path) -> None:
+    run_matrix(TINY_MATRIX, tmp_path, progress=None)
+    changed = MatrixConfig(
+        seeds=(1, 2, 3),
+        condition_names=("C0", "C1", "C2", "C4"),
+        include_robustness=False,
+        train_ticks=100,
+        eval_ticks=50,
+        window_ticks=50,
+        workers=1,
+    )
+    run_matrix(changed, tmp_path, progress=None, resume=False)
+    payload = json.loads((tmp_path / "preregistration.json").read_text(encoding="utf-8"))
+    assert payload["seeds"] == [1, 2, 3]
 
 
 def test_window_rates_from_raw_windows(tiny_outputs) -> None:

@@ -27,6 +27,7 @@ from farm.core.hyperparameter_chromosome import (
     observation_radius_from_sources,
 )
 from farm.core.simulation import run_simulation
+from farm.provenance.preregistration import record_preregistration
 from farm.runners.adaptive_mutation import (
     AdaptiveMutationConfig,
     AdaptiveMutationController,
@@ -304,8 +305,34 @@ class EvolutionExperiment:
         self._selection_call_count = 0
         self._run_rng: Optional[random.Random] = None
 
-    def run(self, fitness_evaluator: Optional[FitnessEvaluator] = None) -> EvolutionExperimentResult:
+    def run(
+        self,
+        fitness_evaluator: Optional[FitnessEvaluator] = None,
+        primary_endpoint: Optional[str] = None,
+        planned_analysis: Optional[str] = None,
+        correction_method: Optional[str] = None,
+    ) -> EvolutionExperimentResult:
         """Run the configured number of generations and return tracked lineage."""
+        fitness_metric = self.config.fitness_metric
+        inferred_endpoint = None
+        if fitness_evaluator is None:
+            inferred_endpoint = getattr(fitness_metric, "value", fitness_metric)
+        record_preregistration(
+            self.config.output_dir,
+            runner="EvolutionExperiment",
+            arms=["evolution"],
+            seeds=[self.config.seed],
+            primary_endpoint=primary_endpoint if primary_endpoint is not None else inferred_endpoint,
+            planned_analysis=planned_analysis,
+            correction_method=correction_method,
+            parameters={
+                "num_generations": self.config.num_generations,
+                "population_size": self.config.population_size,
+                "num_steps_per_candidate": self.config.num_steps_per_candidate,
+                "fitness_metric": getattr(fitness_metric, "value", fitness_metric),
+                "selection_method": getattr(self.config.selection_method, "value", self.config.selection_method),
+            },
+        )
         # Keep seeded runs reproducible even when the same experiment instance is reused.
         self._selection_call_count = 0
         self._run_rng = random.Random(self.config.seed) if self.config.seed is not None else random.Random()

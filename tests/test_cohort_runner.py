@@ -256,7 +256,7 @@ class TestCohortRunnerRun(unittest.TestCase):
             self_inner.base_config = base_config
             self_inner.config = config
 
-        def fake_run(self_inner):
+        def fake_run(self_inner, **kwargs):
             idx = call_count[0]
             call_count[0] += 1
             return fake_results[idx]
