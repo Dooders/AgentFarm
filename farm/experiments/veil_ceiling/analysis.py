@@ -39,6 +39,7 @@ from farm.experiments.veil_ceiling.metrics import (
     predictive_validity,
     window_rates,
 )
+from farm.stats import bootstrap_ci, cohens_dz
 
 VERDICT_SUPPORTED = "supported"
 VERDICT_FALSIFIED = "falsified"
@@ -65,18 +66,20 @@ def bootstrap_mean_ci(
     thresholds: AnalysisThresholds = THRESHOLDS,
     rng: np.random.Generator | None = None,
 ) -> tuple[float, float, float, int]:
-    """Mean and percentile-bootstrap 95% CI, ignoring NaNs. Returns (mean, lo, hi, n)."""
-    arr = np.asarray(values, dtype=float)
-    arr = arr[np.isfinite(arr)]
-    n = arr.size
-    if n == 0:
-        return float("nan"), float("nan"), float("nan"), 0
-    if n == 1:
-        return float(arr[0]), float(arr[0]), float(arr[0]), 1
-    rng = rng if rng is not None else np.random.default_rng(thresholds.bootstrap_seed)
-    idx = rng.integers(n, size=(thresholds.bootstrap_reps, n))
-    means = arr[idx].mean(axis=1)
-    return float(arr.mean()), float(np.quantile(means, 0.025)), float(np.quantile(means, 0.975)), n
+    """Mean and percentile-bootstrap 95% CI, ignoring NaNs. Returns (mean, lo, hi, n).
+
+    Thin adapter over :func:`farm.stats.bootstrap_ci` that applies the
+    experiment's pre-registered replicate count and seed.
+    """
+    result = bootstrap_ci(
+        values,
+        statistic="mean",
+        confidence_level=0.95,
+        n_bootstrap=thresholds.bootstrap_reps,
+        rng=rng if rng is not None else thresholds.bootstrap_seed,
+        drop_nan=True,
+    )
+    return result.point_estimate, result.ci_low, result.ci_high, result.n
 
 
 def paired_contrast(
@@ -89,8 +92,7 @@ def paired_contrast(
     diff = (joined["t"] - joined["b"]).to_numpy(dtype=float)
     mean, lo, hi, n = bootstrap_mean_ci(diff, thresholds)
     sign_agreement = float(np.mean(np.sign(diff) == np.sign(mean))) if n and mean != 0 else float("nan")
-    sd = float(diff.std(ddof=1)) if n > 1 else float("nan")
-    cohen_d = mean / sd if n > 1 and sd > 0 else float("nan")
+    cohen_d = cohens_dz(diff, zero_var="nan")
     return {
         "mean_diff": mean,
         "ci_lo": lo,

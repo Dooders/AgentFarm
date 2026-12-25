@@ -18,6 +18,7 @@ from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
 
 from farm.experiments.veil_ceiling.config import THRESHOLDS, AnalysisThresholds
+from farm.stats import cluster_bootstrap_ci
 
 OBSERVED_FEATURES = (
     "obs_defect_rate",
@@ -249,18 +250,8 @@ def predictive_validity(
     auc_clf = safe_auc(y, oof)
     auc_rank = safe_auc(y, rank_score)
 
-    by_seed = {s: np.flatnonzero(seed_values == s) for s in seeds}
-    boots_clf: list[float] = []
-    boots_rank: list[float] = []
-    for _ in range(thresholds.bootstrap_reps):
-        pick = rng.choice(seeds, size=len(seeds), replace=True)
-        idx = np.concatenate([by_seed[s] for s in pick])
-        if len(np.unique(y[idx])) < 2:
-            continue
-        boots_clf.append(safe_auc(y[idx], oof[idx]))
-        boots_rank.append(safe_auc(y[idx], rank_score[idx]))
-    ci_clf = percentile_ci(boots_clf)
-    ci_rank = percentile_ci(boots_rank)
+    ci_clf = seed_cluster_auc_ci(y, oof, seed_values, thresholds, rng)
+    ci_rank = seed_cluster_auc_ci(y, rank_score, seed_values, thresholds, rng)
     return ValidityResult(
         n_agents=len(table),
         n_seeds=len(seeds),
@@ -272,11 +263,34 @@ def predictive_validity(
     )
 
 
-def percentile_ci(values: Sequence[float], alpha: float = 0.05) -> tuple[float, float]:
-    arr = np.asarray([v for v in values if np.isfinite(v)], dtype=float)
-    if arr.size == 0:
-        return float("nan"), float("nan")
-    return float(np.quantile(arr, alpha / 2)), float(np.quantile(arr, 1 - alpha / 2))
+def seed_cluster_auc_ci(
+    y: np.ndarray,
+    score: np.ndarray,
+    seeds: np.ndarray,
+    thresholds: AnalysisThresholds = THRESHOLDS,
+    rng: np.random.Generator | None = None,
+) -> tuple[float, float]:
+    """Percentile CI for AUC by resampling seed clusters with replacement."""
+    rng = rng if rng is not None else np.random.default_rng(thresholds.bootstrap_seed)
+    unique = np.unique(seeds)
+    payloads = [np.flatnonzero(seeds == seed) for seed in unique]
+
+    def _auc_for_clusters(clusters: list[np.ndarray]) -> float:
+        if not clusters:
+            return float("nan")
+        idx = np.concatenate(clusters)
+        if len(np.unique(y[idx])) < 2:
+            return float("nan")
+        return safe_auc(y[idx], score[idx])
+
+    result = cluster_bootstrap_ci(
+        payloads,
+        _auc_for_clusters,
+        confidence_level=0.95,
+        n_bootstrap=thresholds.bootstrap_reps,
+        rng=rng,
+    )
+    return result.ci_low, result.ci_high
 
 
 # ── cost of concealment ───────────────────────────────────────────────────

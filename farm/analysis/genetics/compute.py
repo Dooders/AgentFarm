@@ -24,6 +24,7 @@ import pandas as pd
 from scipy import stats as scipy_stats
 
 from farm.analysis.genetics.utils import parse_parent_ids
+from farm.stats import bh_reject
 from farm.utils.logging import get_logger
 
 if TYPE_CHECKING:
@@ -1318,43 +1319,6 @@ def _extract_gene_matrix(df: pd.DataFrame) -> pd.DataFrame:
     return matrix[["fitness"] + varying]
 
 
-def _bh_correction(p_values: List[float], alpha: float = 0.05) -> List[bool]:
-    """Benjamini–Hochberg multiple-testing correction.
-
-    Parameters
-    ----------
-    p_values:
-        Raw p-values, one per hypothesis.
-    alpha:
-        False discovery rate threshold.  Default ``0.05``.
-
-    Returns
-    -------
-    list[bool]
-        Boolean mask: ``True`` where the null hypothesis is rejected after
-        BH correction (i.e. the finding survives multiple-testing correction).
-    """
-    m = len(p_values)
-    if m == 0:
-        return []
-
-    # Pair (p_value, original_index) and sort by p
-    indexed = sorted(enumerate(p_values), key=lambda x: x[1])
-
-    # BH step-up procedure: find largest k such that p_(k) <= (k/m) * alpha
-    last_rejected_rank = 0
-    for rank, (_, p) in enumerate(indexed, start=1):
-        if p <= (rank / m) * alpha:
-            last_rejected_rank = rank
-
-    rejected = [False] * m
-    for rank, (orig_idx, _) in enumerate(indexed, start=1):
-        if rank <= last_rejected_rank:
-            rejected[orig_idx] = True
-
-    return rejected
-
-
 def _validate_fitness_landscape_params(
     alpha: float,
     min_samples: int,
@@ -1512,9 +1476,7 @@ def compute_fitness_gene_correlations(
     # Benjamini–Hochberg correction on finite OLS p-values
     valid_ols_mask = result_df["ols_p"].notna() & np.isfinite(result_df["ols_p"])
     if valid_ols_mask.any():
-        bh_mask = _bh_correction(
-            result_df.loc[valid_ols_mask, "ols_p"].tolist(), alpha=alpha
-        )
+        bh_mask = bh_reject(result_df.loc[valid_ols_mask, "ols_p"].tolist(), alpha=alpha)
         result_df.loc[valid_ols_mask, "bh_rejected"] = bh_mask
 
     # Sort by descending effect size
@@ -1694,7 +1656,7 @@ def compute_pairwise_epistasis(
     # BH correction on interaction p-values (drop NaN for correction)
     valid_mask = result_df["interaction_p"].notna() & np.isfinite(result_df["interaction_p"])
     valid_ps = result_df.loc[valid_mask, "interaction_p"].tolist()
-    bh_valid = _bh_correction(valid_ps, alpha=alpha)
+    bh_valid = bh_reject(valid_ps, alpha=alpha)
     result_df.loc[valid_mask, "bh_rejected"] = bh_valid
 
     # Sort primarily by scale-invariant statistical evidence (BH rejection, then
