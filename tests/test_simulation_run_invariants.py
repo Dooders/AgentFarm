@@ -13,6 +13,7 @@ from farm.config.config import (
     ResourceConfig,
 )
 from farm.core.simulation import run_simulation
+from farm.provenance.runtime import begin_run_provenance, clear_runtime_provenance_cache
 from farm.utils.identity import Identity
 
 
@@ -93,13 +94,78 @@ def test_run_simulation_persisted_db_invariants(tmp_path):
         ).fetchone()
         assert first_pop + births - deaths == last_pop
 
-        cfg_raw = con.execute(
-            "SELECT config_data FROM simulation_config WHERE simulation_id = ? ORDER BY timestamp DESC LIMIT 1",
+        cfg_raw, git_revision, git_dirty, python_version, package_versions = con.execute(
+            "SELECT config_data, git_revision, git_dirty, python_version, package_versions "
+            "FROM simulation_config WHERE simulation_id = ? ORDER BY timestamp DESC LIMIT 1",
             (simulation_id,),
-        ).fetchone()[0]
+        ).fetchone()
         cfg = json.loads(cfg_raw)
         assert cfg.get("seed") == seed
+        assert git_revision
+        assert git_dirty in (0, 1)
+        assert python_version
+        versions = json.loads(package_versions)
+        assert versions.get("numpy")
+        restored = SimulationConfig.from_dict(cfg)
+        assert restored.seed == seed
+        assert restored.environment.width == 50
+
+        config_json = out_dir / "config.json"
+        assert config_json.is_file()
+        saved_config = json.loads(config_json.read_text())
+        assert saved_config.get("seed") == seed
+        assert "git_revision" not in saved_config
+        assert saved_config["environment.width"] == 50
     finally:
         con.close()
 
     env.cleanup()
+
+
+@pytest.mark.unit
+@pytest.mark.db
+def test_run_simulation_snapshots_provenance_before_writing_artifacts(tmp_path, monkeypatch):
+    """git_dirty must be sampled before the run creates its database or config.json."""
+    clear_runtime_provenance_cache()
+    events: list[str] = []
+    real_begin = begin_run_provenance
+
+    def _tracking_begin():
+        events.append("provenance")
+        return real_begin()
+
+    monkeypatch.setattr("farm.core.simulation.begin_run_provenance", _tracking_begin)
+
+    original_open = open
+
+    def _tracking_open(file, *args, **kwargs):
+        if str(file).endswith("config.json"):
+            events.append("config.json")
+        return original_open(file, *args, **kwargs)
+
+    monkeypatch.setattr("builtins.open", _tracking_open)
+
+    config = SimulationConfig(
+        environment=EnvironmentConfig(width=20, height=20),
+        resources=ResourceConfig(initial_resources=10),
+        population=PopulationConfig(system_agents=1, independent_agents=1, control_agents=0),
+        database=DatabaseConfig(use_in_memory_db=False),
+    )
+    out_dir = tmp_path / "prov_order"
+    out_dir.mkdir()
+    env = run_simulation(
+        num_steps=1,
+        config=config,
+        path=str(out_dir),
+        simulation_id="prov-order",
+        seed=1,
+    )
+    try:
+        assert events[0] == "provenance"
+        assert "config.json" in events
+        assert events.index("provenance") < events.index("config.json")
+        db_file = next(out_dir.glob("simulation_*.db"))
+        assert db_file.is_file()
+    finally:
+        env.cleanup()
+        clear_runtime_provenance_cache()

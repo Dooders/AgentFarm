@@ -10,6 +10,7 @@ as_dict : Convert SQLAlchemy model instance to dictionary
 format_position : Format position tuple to string
 parse_position : Parse position string back to tuple
 create_database_schema : Helper for creating database tables and indexes
+ensure_simulation_config_provenance_columns : Idempotent SQLite upgrade for provenance columns
 validate_export_format : Validate requested export format
 format_agent_state : Format agent state data for database storage
 """
@@ -20,7 +21,8 @@ import os
 import time
 from typing import Any, Callable, Dict, Optional, Tuple, Union
 
-from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy import inspect, text
+from sqlalchemy.exc import OperationalError, SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from farm.core.interfaces import DatabaseProtocol
@@ -125,9 +127,51 @@ def create_database_schema(engine: Any, base: Any) -> None:
     """
     try:
         base.metadata.create_all(engine)
+        ensure_simulation_config_provenance_columns(engine)
     except SQLAlchemyError as e:
         logger.error(f"Error creating database schema: {e}")
         raise
+
+
+# Nullable provenance columns added to existing SQLite files. Types match the
+# SQLAlchemy model; SQLite ADD COLUMN cannot rewrite config_data, and VARCHAR
+# vs TEXT affinity does not require a rewrite.
+SIMULATION_CONFIG_PROVENANCE_COLUMNS: tuple[tuple[str, str], ...] = (
+    ("git_revision", "VARCHAR(64)"),
+    ("git_dirty", "BOOLEAN"),
+    ("python_version", "VARCHAR(32)"),
+    ("package_versions", "JSON"),
+    ("platform", "VARCHAR(255)"),
+    ("processor", "VARCHAR(255)"),
+    ("cpu_count", "INTEGER"),
+    ("pythonhashseed", "VARCHAR(32)"),
+)
+
+
+def ensure_simulation_config_provenance_columns(engine: Any) -> None:
+    """Add missing provenance columns on ``simulation_config`` if the table exists.
+
+    ``Base.metadata.create_all`` does not alter existing SQLite tables, so this
+    idempotent ``ALTER TABLE ... ADD COLUMN`` pass upgrades databases created
+    before provenance recording landed.
+    """
+    inspector = inspect(engine)
+    if "simulation_config" not in inspector.get_table_names():
+        return
+
+    existing = {column["name"] for column in inspector.get_columns("simulation_config")}
+    missing = [(name, ddl) for name, ddl in SIMULATION_CONFIG_PROVENANCE_COLUMNS if name not in existing]
+    if not missing:
+        return
+
+    with engine.begin() as connection:
+        for name, ddl in missing:
+            try:
+                connection.execute(text(f"ALTER TABLE simulation_config ADD COLUMN {name} {ddl}"))
+            except OperationalError as exc:
+                # Concurrent opens can race; a duplicate-column error is success.
+                if "duplicate column" not in str(exc).lower():
+                    raise
 
 
 def validate_export_format(format: str) -> bool:

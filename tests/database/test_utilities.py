@@ -4,7 +4,7 @@ import os
 from unittest.mock import Mock, patch
 
 import pytest
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, inspect
 from sqlalchemy.exc import SQLAlchemyError
 
 from farm.database.models import Base, Simulation
@@ -69,9 +69,11 @@ class TestCreateDatabaseSchema:
     def test_creates_tables_on_sqlite(self):
         engine = create_engine("sqlite:///:memory:")
         create_database_schema(engine, Base)
-        from sqlalchemy import inspect
-
-        assert "simulations" in inspect(engine).get_table_names()
+        table_names = inspect(engine).get_table_names()
+        assert "simulations" in table_names
+        config_columns = {column["name"] for column in inspect(engine).get_columns("simulation_config")}
+        assert "git_revision" in config_columns
+        assert "package_versions" in config_columns
 
     def test_propagates_sqlalchemy_error(self):
         base = Mock()
