@@ -44,10 +44,9 @@ automatically.
 
 ### Runtime-effect audit
 
-All 31 default chromosome loci now have a runtime consumer.  Each gene
-flows into ``DecisionConfig`` via
-:func:`apply_chromosome_to_learning_config` and is read by exactly one
-identified pipeline path, summarized below.
+The default chromosome loci flow into ``DecisionConfig`` via
+:func:`apply_chromosome_to_learning_config`. The consumers below include
+legacy paths, so not every locus affects the active decision pipeline.
 
 #### Chromosome A — learning / RL hyperparameters
 
@@ -59,7 +58,7 @@ identified pipeline path, summarized below.
 | `epsilon_min` | `BaseDQNModule`, Tianshou DQN (`eps_test`, `eps_train_final`) | exploration floor |
 | `epsilon_decay` | `BaseDQNModule` | decay multiplier |
 | `memory_size` | `BaseDQNModule.memory` | replay buffer size |
-| `tau` | `BaseDQNModule.tau` | soft target update |
+| `tau` | `BaseDQNModule.tau` | legacy soft target update; ignored by active Tianshou DQN |
 | `batch_size` | `BaseDQNModule.train` | gradient noise |
 | `target_update_freq` | Tianshou `DQNPolicy(target_update_freq=…)` (explicit kwarg) | hard target sync cadence |
 | `dqn_hidden_size` | `BaseDQNModule.q_network`, target net | network capacity |
@@ -111,9 +110,9 @@ Extends `DEFAULT_HYPERPARAMETER_GENES`.
 | `memory_size` *(existing)* | 1 – R-scaled cap (20,000 at default `R=6`) | 2000 | log | already projected to int; upper bound from observation footprint and per-agent budget |
 | `epsilon_start` | 0.0 – 1.0 | 1.0 | linear | exploration aggressiveness |
 | `epsilon_min` | 0.0 – 0.5 | 0.01 | log | floor for exploration |
-| `tau` | 1e-4 – 0.5 | 0.005 | log | soft-update speed; major behaviour driver |
+| `tau` | 1e-4 – 0.5 | 0.005 | log | legacy soft-update speed; ignored by active Tianshou DQN |
 | `batch_size` | 8 – 1024 | 32 | log | int-projected; affects gradient noise |
-| `target_update_freq` | 1 – 5000 | 100 | log | int-projected; complementary to `tau` |
+| `target_update_freq` | 1 – 5000 | 100 | log | int-projected; hard target sync cadence in active Tianshou DQN |
 | `dqn_hidden_size` | 8 – 512 | 24 | log | int-projected; capacity vs. overfit |
 | `rl_train_freq` | 1 – 64 | 4 | log | how often to update |
 | `per_alpha` | 0.0 – 1.0 | 0.6 | linear | only meaningful when `replay_strategy="prioritized"` |

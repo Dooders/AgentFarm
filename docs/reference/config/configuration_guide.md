@@ -111,7 +111,7 @@ memory_size: 2000                  # Experience replay buffer size
 batch_size: 32                     # Training batch size
 training_frequency: 4              # Steps between training updates
 dqn_hidden_size: 24                # Hidden layer size for DQN
-tau: 0.005                         # Target network soft update rate
+tau: 0.005                         # Legacy soft update rate; ignored by Tianshou DQN
 ```
 
 ### Agent Behavior Settings
