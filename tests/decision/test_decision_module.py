@@ -197,6 +197,7 @@ class TestDecisionModule(unittest.TestCase):
 
     def test_decide_action_with_action_weights(self):
         """Test decide_action with action_weights parameter."""
+        self.config = DecisionConfig(algorithm_type="fallback")
         module = DecisionModule(
             self.mock_agent,
             self.mock_env.action_space,
@@ -226,6 +227,7 @@ class TestDecisionModule(unittest.TestCase):
 
     def test_decide_action_with_weights_and_enabled_actions(self):
         """Test decide_action with both action_weights and enabled_actions."""
+        self.config = DecisionConfig(algorithm_type="fallback")
         module = DecisionModule(
             self.mock_agent,
             self.mock_env.action_space,
@@ -260,6 +262,7 @@ class TestDecisionModule(unittest.TestCase):
 
     def test_decide_action_with_weights_exploitation_probabilities(self):
         """Test that weights scale probabilities during exploitation."""
+        self.config = DecisionConfig(algorithm_type="fallback")
         module = DecisionModule(
             self.mock_agent,
             self.mock_env.action_space,
@@ -319,6 +322,7 @@ class TestDecisionModule(unittest.TestCase):
     @patch("farm.core.decision.decision.logger")
     def test_decide_action_exception_handling(self, mock_logger):
         """Test decide_action propagates algorithm failures."""
+        self.config = DecisionConfig(algorithm_type="fallback")
         module = DecisionModule(
             self.mock_agent,
             self.mock_env.action_space,

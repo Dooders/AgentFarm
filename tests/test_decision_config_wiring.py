@@ -250,15 +250,8 @@ class TestEpsilonGreedyWiring(unittest.TestCase):
         module.algorithm.set_train_mode(False)
         self.assertAlmostEqual(float(module.algorithm.policy.eps), 0.02, places=5)
 
-    def test_predict_proba_failure_propagates_without_decaying_eps(self):
-        """``predict_proba`` failures now surface as exceptions (no silent fallback).
-
-        After the 2026-05-22 decision-path fix, :meth:`DecisionModule.decide_action`
-        no longer catches algorithm errors and falls through to a weighted
-        random sampler. Errors propagate so they can be counted in
-        ``InheritanceTelemetry.decide_action_failures`` and triaged; epsilon
-        must not advance because no real decision was committed.
-        """
+    def test_q_failure_propagates_without_decaying_eps(self):
+        """A failed Q evaluation must not advance epsilon."""
         cfg = DecisionConfig(
             algorithm_type="dqn",
             epsilon_start=1.0,
@@ -273,13 +266,13 @@ class TestEpsilonGreedyWiring(unittest.TestCase):
         action_weights = np.ones(4, dtype=np.float64) / 4.0
 
         eps_before = float(module.algorithm.policy.eps)
-        with patch.object(module.algorithm, "predict_proba", side_effect=RuntimeError("boom")):
+        with patch.object(module.algorithm, "_policy_q_values", side_effect=RuntimeError("boom")):
             with self.assertRaises(RuntimeError):
                 module.decide_action(state, action_weights=action_weights)
 
         self.assertAlmostEqual(float(module.algorithm.policy.eps), eps_before, places=5)
 
-    def test_weighted_decision_predict_proba_sees_initial_eps(self):
+    def test_weighted_decision_q_values_see_initial_eps(self):
         cfg = DecisionConfig(
             algorithm_type="dqn",
             epsilon_start=0.8,
@@ -292,18 +285,76 @@ class TestEpsilonGreedyWiring(unittest.TestCase):
 
         observed_eps: list[float] = []
 
-        def _predict_proba(_state):
+        def _q_values(_state):
             observed_eps.append(float(module.algorithm.policy.eps))
-            return np.ones(4, dtype=np.float64) / 4.0
+            return np.zeros(4, dtype=np.float64)
 
         state = np.zeros(8, dtype=np.float32)
         action_weights = np.ones(4, dtype=np.float64) / 4.0
-        with patch.object(module.algorithm, "predict_proba", side_effect=_predict_proba):
+        with patch.object(module.algorithm, "_policy_q_values", side_effect=_q_values):
             module.decide_action(state, action_weights=action_weights)
 
         self.assertEqual(len(observed_eps), 1)
         self.assertAlmostEqual(observed_eps[0], 0.8, places=5)
         self.assertAlmostEqual(float(module.algorithm.policy.eps), 0.4, places=5)
+
+    def test_live_greedy_mask_and_optional_prior(self):
+        import numpy as np
+
+        module = _make_module(DecisionConfig(epsilon_start=0, epsilon_min=0))
+        state = np.zeros(8, dtype=np.float32)
+        weights = np.array([1.0, 0.01, 0.01, 0.01])
+        with patch.object(module.algorithm, "_policy_q_values", return_value=np.array([0.0, 1.0, 3.0, 2.0])):
+            self.assertEqual(module.decide_action(state, action_weights=weights), 2)
+            self.assertEqual(module.decide_action(state, [3, 1], weights), 0)
+            module.config.prior_strength = 1.0
+            self.assertEqual(module.decide_action(state, action_weights=weights), 0)
+            self.assertEqual(module.decide_action(state, [3, 1], weights), 0)
+
+    def test_live_epsilon_decay_changes_action_mix(self):
+        import numpy as np
+
+        state = np.zeros(8, dtype=np.float32)
+        counts = []
+        for decay in (0.5, 1.0):
+            module = _make_module(DecisionConfig(epsilon_start=1, epsilon_min=0, epsilon_decay=decay))
+            np.random.seed(42)
+            with patch.object(module.algorithm, "_policy_q_values", return_value=np.array([0.0, 1.0, 3.0, 2.0])):
+                actions = [module.decide_action(state, [3, 2]) for _ in range(200)]
+            counts.append(actions.count(1))
+        self.assertGreater(counts[0], 190)
+        self.assertLess(counts[1], 130)
+
+    def test_exploration_is_uniform_over_enabled_actions_even_with_prior(self):
+        import numpy as np
+
+        module = _make_module(DecisionConfig(
+            epsilon_start=1, epsilon_min=1, epsilon_decay=1, prior_strength=10
+        ))
+        np.random.seed(42)
+        with patch.object(module.algorithm, "_policy_q_values", return_value=np.array([0.0, 1.0, 3.0, 2.0])):
+            actions = [
+                module.decide_action(np.zeros(8), [3, 1], np.array([0.0, 1.0, 0.0, 0.0]))
+                for _ in range(500)
+            ]
+        self.assertGreater(actions.count(0), 200)
+        self.assertGreater(actions.count(1), 200)
+
+    def test_evaluation_uses_test_epsilon_without_decay(self):
+        import numpy as np
+
+        module = _make_module(DecisionConfig(epsilon_start=0.8, epsilon_min=0, epsilon_decay=0.5))
+        module.algorithm.set_train_mode(False)
+        with patch.object(module.algorithm, "_policy_q_values", return_value=np.array([0.0, 1.0, 3.0, 2.0])):
+            self.assertTrue(all(module.decide_action(np.zeros(8)) == 2 for _ in range(10)))
+        self.assertEqual(module.algorithm._eps_current, 0.8)
+        module.algorithm._eps_test = 1.0
+        with patch.object(module.algorithm, "_policy_q_values", return_value=np.array([0.0, 1.0, 3.0, 2.0])):
+            np.random.seed(42)
+            actions = [module.decide_action(np.zeros(8), [3, 1]) for _ in range(200)]
+        self.assertGreater(actions.count(0), 70)
+        self.assertGreater(actions.count(1), 70)
+        self.assertEqual(module.algorithm._eps_current, 0.8)
 
 
 @unittest.skipUnless(TIANSHOU_AVAILABLE, "Tianshou required for DQN hidden-size wiring tests")
