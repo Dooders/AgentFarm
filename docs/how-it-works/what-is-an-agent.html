@@ -133,11 +133,11 @@ next:
 <section class="explainer__section">
   <div class="explainer__intro">
     <h2 class="explainer__h2">One agent, start to finish</h2>
-    <p>This is the food carried by the agent on the map, over its whole life. It got rich in ten steps, raised four children on that store, then ran down slowly until there was nothing left.</p>
+    <p>This is the food carried by the agent on the map, over its whole life. It got rich in ten steps, raised four children on that store, then ran down slowly. From step 326 it owed more food than it could gather.</p>
   </div>
   <figure>
     <div class="plot">
-      <svg role="img" aria-label="Food carried rises to 29.7 by step 8, falls in steps as four children are born between steps 33 and 84, then declines to zero at step 326. The agent dies at step 425." viewBox="0 0 425 32" preserveAspectRatio="none">
+      <svg role="img" aria-label="Food carried rises to 29.7 by step 8, falls in steps as four children are born between steps 33 and 84, then declines to zero at step 326 and never recovers. The agent dies at step 425." viewBox="0 0 425 32" preserveAspectRatio="none">
         <path class="plot__rules" d="M0 22H425M0 12H425M0 2H425"></path>
         <path class="life__area" d="M0 31.1L2 31.4L8 2.3L32 5.9L34 9.2L38 9.8L40 13.1L68 17.3L72 13.9L74 17.2L82 18.4L84 21.7L98 23.8L100 22.1L136 27.5L138 25.8L142 26.4L144 24.7L164 27.7L166 26L168 26.3L172 22.9L208 28.3L210 26.6L236 30.5L238 28.8L254 31.2L256 29.5L260 30.1L262 28.4L286 32L290 32L292 30.9L294 29.2L304 30.7L306 29L326 32L425 32L425 32L0 32Z"></path>
         <path class="life__line" d="M0 31.1L2 31.4L8 2.3L32 5.9L34 9.2L38 9.8L40 13.1L68 17.3L72 13.9L74 17.2L82 18.4L84 21.7L98 23.8L100 22.1L136 27.5L138 25.8L142 26.4L144 24.7L164 27.7L166 26L168 26.3L172 22.9L208 28.3L210 26.6L236 30.5L238 28.8L254 31.2L256 29.5L260 30.1L262 28.4L286 32L290 32L292 30.9L294 29.2L304 30.7L306 29L326 32L425 32"></path>
@@ -151,10 +151,10 @@ next:
       <span class="life__birth" aria-hidden="true" style="left: 17.18%; top: 53.4%"></span>
       <span class="life__birth" aria-hidden="true" style="left: 19.76%; top: 68.0%"></span>
       <span class="plot__note" style="left: 24%; top: 12%; max-width: 200px">Four children, born at steps 33, 39, 73 and 84</span>
-      <span class="plot__note" style="right: 0; bottom: 38px; max-width: 116px; text-align: right">Starves after 100 steps without food</span>
+      <span class="plot__note" style="right: 0; bottom: 38px; max-width: 116px; text-align: right">Starves after 100 steps on empty</span>
       <svg class="life__death" aria-hidden="true" viewBox="0 0 16 16"><path d="M2 2 L14 14 M14 2 L2 14"></path></svg>
     </div>
     <div class="plot__steps" aria-hidden="true"><span>Step 0</span><span>Step 425</span></div>
   </figure>
-  <p class="source"><span class="source__tag">Older engine</span><span>Recorded before the late-2026 fixes, when agents could go 100 steps without food. Today the default is 10.</span></p>
+  <p class="source"><span class="source__tag">Older engine</span><span>Recorded before the late-2026 fixes, when food could fall below zero and agents lasted 100 steps on empty. Today food stops at zero and the default is 10 steps. The chart draws anything below zero as zero.</span></p>
 </section>

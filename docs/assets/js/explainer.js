@@ -52,7 +52,7 @@
     }
 
     const lastFrame = run.frames.length - 1;
-    const lastMeal = 325;
+    const lastInCredit = 325;
     const births = [33, 39, 73, 84];
     const words = ["no", "one", "two", "three", "four"];
     let scale = 0;
@@ -90,7 +90,7 @@
         return `${state} It can sense only the 13 by 13 cells in this frame.`;
       }
       if (scale === 1) {
-        if (frame.t > lastMeal) {
+        if (frame.t > lastInCredit) {
           return "Its food balance became negative at step 326. Later food gains never made it positive again, and it starves at step 425 after 100 steps with a depleted balance.";
         }
         const rest = frame.t < 100
