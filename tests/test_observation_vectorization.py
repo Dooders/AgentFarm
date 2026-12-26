@@ -43,6 +43,7 @@ def _build_gold_world():
     config.database.use_in_memory_db = True
     config.database.persist_db_on_completion = False
     config.performance.max_learning_updates_per_step = -1
+    config.combat.defense_healing = 1.0  # Match the pre-vectorization fixture's default.
 
     env = Environment(
         width=20,
