@@ -1837,6 +1837,7 @@ class Environment(AECEnv):
                 update={"enable_metrics": False}
             )
         self.observation_config = observation_config
+        self._zero_observation_windows: Dict[tuple, torch.Tensor] = {}
         S = 2 * self.observation_config.R + 1
         # Robust numpy dtype mapping from torch dtype or string
         torch_dtype = (
@@ -2001,15 +2002,32 @@ class Environment(AECEnv):
 
         S = 2 * R + 1
         if not hasattr(self, "environmental_grids") or layer_name not in self.environmental_grids:
-            return torch.zeros(
-                (S, S),
-                dtype=self.observation_config.torch_dtype,
-                device=self.observation_config.device,
-            )
+            return self._shared_zero_observation_window(S)
+        if getattr(self.environmental_grids, "is_untouched", None) and self.environmental_grids.is_untouched(
+            layer_name
+        ):
+            return self._shared_zero_observation_window(S)
         window_np = self.environmental_grids.get_window(
             layer_name, ay - R, ay + R + 1, ax - R, ax + R + 1
         )
         return self._np_window_to_tensor(window_np)
+
+    def _shared_zero_observation_window(self, size: int) -> torch.Tensor:
+        """Return a cached all-zero local window for untouched environmental layers."""
+        key = (
+            int(size),
+            str(self.observation_config.device),
+            str(self.observation_config.torch_dtype),
+        )
+        cached = self._zero_observation_windows.get(key)
+        if cached is None:
+            cached = torch.zeros(
+                (size, size),
+                dtype=self.observation_config.torch_dtype,
+                device=self.observation_config.device,
+            )
+            self._zero_observation_windows[key] = cached
+        return cached
 
     def _np_window_to_tensor(self, window_np: np.ndarray) -> torch.Tensor:
         """Convert a fresh numpy window into the configured observation tensor.

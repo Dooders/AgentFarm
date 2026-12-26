@@ -889,7 +889,7 @@ class AgentObservation:
         self.sparse_channels = (
             {}
         )  # {channel_idx: SparsePoints for point-sparse data, torch.Tensor for dense grids}
-        self.dense_cache = None  # Lazy dense tensor
+        self.dense_cache = None  # Preallocated live dense tensor
         self.cache_dirty = True  # Whether we need to rebuild dense
 
         # Channels that are driven by externally-supplied dense world layers
@@ -930,11 +930,12 @@ class AgentObservation:
             )
             self.cache_dirty = False
 
-        # Dense baseline allocates zero tensor upfront
+        # Dense baseline allocates zero tensor upfront. HYBRID also keeps a
+        # live dense buffer so the hot path can write planes without a rebuild.
         self._dense_storage = (
             getattr(config, "storage_mode", StorageMode.HYBRID) == StorageMode.DENSE
         )
-        if self._dense_storage and self.dense_cache is None:
+        if self.dense_cache is None:
             self.dense_cache = torch.zeros(
                 self.registry.num_channels,
                 S,
@@ -942,7 +943,8 @@ class AgentObservation:
                 device=self.config.device,
                 dtype=self.config.torch_dtype,
             )
-            self.cache_dirty = False
+            if self._dense_storage:
+                self.cache_dirty = False
 
         # High-frequency channel prebuild support
         high_freq_names: Set[str] = set(config.high_frequency_channels or [])
@@ -987,6 +989,99 @@ class AgentObservation:
             # Only mark dirty when we actually changed size
             self.cache_dirty = True
 
+    def _channel_name(self, channel_idx: int) -> Optional[str]:
+        """Return the registry name for ``channel_idx``, if it is registered."""
+        for name, _handler in self.registry.get_all_handlers().items():
+            if self.registry.get_index(name) == channel_idx:
+                return name
+        return None
+
+    def _channel_reduction(self, channel_idx: int, channel_data: Optional[SparsePoints] = None) -> str:
+        """Return the point-reduction mode used when materializing a sparse channel."""
+        reduction = getattr(channel_data, "_reduction", None) if channel_data is not None else None
+        if reduction:
+            return str(reduction)
+        channel_name = self._channel_name(channel_idx) or ""
+        return self.config.channel_reduction_overrides.get(
+            channel_name, self.config.default_point_reduction
+        )
+
+    def _sync_channel_plane(self, channel_idx: int) -> None:
+        """Rewrite one live dense plane from the current sparse / prebuilt storage."""
+        self._ensure_dense_cache()
+        plane = self.dense_cache[channel_idx]
+        if channel_idx in self._prebuilt_dense and self._prebuilt_dense[channel_idx] is not None:
+            plane.copy_(self._prebuilt_dense[channel_idx])
+            return
+
+        data = self.sparse_channels.get(channel_idx)
+        plane.zero_()
+        if data is None:
+            return
+        if isinstance(data, dict):
+            if data:
+                coords = list(data.keys())
+                ys, xs = zip(*coords)
+                vals = [data[(y, x)] for (y, x) in coords]
+                ys_t = torch.as_tensor(ys, device=self.config.device, dtype=torch.long)
+                xs_t = torch.as_tensor(xs, device=self.config.device, dtype=torch.long)
+                vals_t = torch.as_tensor(vals, device=self.config.device, dtype=self.config.torch_dtype)
+                S = plane.shape[-1]
+                mask = (ys_t >= 0) & (ys_t < S) & (xs_t >= 0) & (xs_t < S)
+                if mask.any().item():
+                    plane[ys_t[mask], xs_t[mask]] = vals_t[mask]
+            return
+        if isinstance(data, SparsePoints):
+            data.apply_to_dense(
+                plane,
+                reduction=self._channel_reduction(channel_idx, data),
+                backend=self.config.sparse_backend,
+            )
+            return
+        plane.copy_(data)
+
+    def _mirror_dense_plane(self, channel_idx: int) -> None:
+        """Keep the HYBRID sparse mirror aligned with the live dense plane."""
+        if self._dense_storage:
+            return
+        if channel_idx in self._high_freq_indices:
+            self._prebuilt_dense[channel_idx] = self.dense_cache[channel_idx].clone()
+            self.sparse_channels.pop(channel_idx, None)
+            return
+        self.sparse_channels[channel_idx] = self.dense_cache[channel_idx].clone()
+
+    def _store_dense_plane(self, channel_idx: int, grid: torch.Tensor) -> None:
+        """Copy a local ``(S, S)`` grid into the live dense plane.
+
+        Full-grid channels take this path on the hot observation tick so the
+        engine does not sparsify and later rebuild the same plane.
+        """
+        self._ensure_dense_cache()
+        plane = self.dense_cache[channel_idx]
+        src = grid
+        if src.device != plane.device or src.dtype != plane.dtype:
+            src = src.to(device=plane.device, dtype=plane.dtype)
+        if tuple(src.shape[-2:]) != tuple(plane.shape):
+            raise ValueError(
+                f"Dense plane for channel {channel_idx} expected shape {tuple(plane.shape)}, "
+                f"got {tuple(src.shape)}"
+            )
+        plane.copy_(src)
+        if channel_idx in self._high_freq_indices:
+            self._prebuilt_dense[channel_idx] = plane.clone()
+            self.sparse_channels.pop(channel_idx, None)
+        else:
+            self._mirror_dense_plane(channel_idx)
+        self.cache_dirty = True
+        if self.config.enable_metrics:
+            try:
+                nz = int((plane != 0).sum().item())
+            except Exception:
+                nz = 0
+            self._metrics["sparse_points_count"] += nz
+            self._metrics["sparse_points_per_channel"].setdefault(channel_idx, 0)
+            self._metrics["sparse_points_per_channel"][channel_idx] += nz
+
     def _store_sparse_point(self, channel_idx: int, y: int, x: int, value: float):
         """Store a single point value in sparse format."""
         if self._dense_storage:
@@ -1012,6 +1107,7 @@ class AgentObservation:
                 self._prebuilt_dense[channel_idx][y, x] = value
             # Keep sparse mirror minimal to avoid rebuild cost
             self.sparse_channels.pop(channel_idx, None)
+            self._sync_channel_plane(channel_idx)
             self.cache_dirty = True
             if self.config.enable_metrics:
                 self._metrics["sparse_points_count"] += 1
@@ -1026,6 +1122,7 @@ class AgentObservation:
             S = 2 * self.config.R + 1
             if 0 <= y < S and 0 <= x < S:
                 existing[y, x] = value
+            self._sync_channel_plane(channel_idx)
             self.cache_dirty = True
             if self.config.enable_metrics:
                 self._metrics["sparse_points_count"] += 1
@@ -1040,6 +1137,7 @@ class AgentObservation:
             )
         sp: SparsePoints = self.sparse_channels[channel_idx]
         sp.add_point(y, x, float(value))
+        self._sync_channel_plane(channel_idx)
         self.cache_dirty = True
         if self.config.enable_metrics:
             self._metrics["sparse_points_count"] += 1
@@ -1100,6 +1198,7 @@ class AgentObservation:
                         self._prebuilt_dense[channel_idx][ys_t, xs_t] = vals_t
             # Drop sparse mirror
             self.sparse_channels.pop(channel_idx, None)
+            self._sync_channel_plane(channel_idx)
             self.cache_dirty = True
             if self.config.enable_metrics:
                 inc = len(points)
@@ -1131,6 +1230,7 @@ class AgentObservation:
                         existing[ys_t, xs_t] = updated
                     else:
                         existing[ys_t, xs_t] = vals_t
+            self._sync_channel_plane(channel_idx)
             self.cache_dirty = True
             if self.config.enable_metrics:
                 inc = len(points)
@@ -1147,6 +1247,7 @@ class AgentObservation:
         sp: SparsePoints = self.sparse_channels[channel_idx]
         sp.add_points(points)
 
+        self._sync_channel_plane(channel_idx)
         self.cache_dirty = True
         if self.config.enable_metrics:
             inc = len(points)
@@ -1176,6 +1277,7 @@ class AgentObservation:
             )
             # Remove sparse mirror to avoid duplicate work
             self.sparse_channels.pop(channel_idx, None)
+            self._sync_channel_plane(channel_idx)
         else:
             # Optionally compress sparse grids to point representation
             should_sparsify = bool(getattr(self.config, "grid_sparsify_enabled", True))
@@ -1226,10 +1328,10 @@ class AgentObservation:
         if channel_idx in self.sparse_channels:
             del self.sparse_channels[channel_idx]
             self.cache_dirty = True
-        else:
-            # No sparse data exists, clear the dense tensor directly
-            if self.dense_cache is not None:
-                self.dense_cache[channel_idx].zero_()
+        # Always clear the live dense plane so tensor() can return the cache
+        # without a rebuild after the next hot-path write.
+        if self.dense_cache is not None:
+            self.dense_cache[channel_idx].zero_()
         # Also clear any prebuilt slice
         if channel_idx in self._prebuilt_dense:
             self._prebuilt_dense[channel_idx].zero_()
@@ -1239,15 +1341,20 @@ class AgentObservation:
         if channel_idx in self._prebuilt_dense:
             # Apply decay directly to prebuilt slice
             self._prebuilt_dense[channel_idx] *= decay_factor
+            if self.dense_cache is not None:
+                self.dense_cache[channel_idx].copy_(self._prebuilt_dense[channel_idx])
             self.cache_dirty = True
             return
         if channel_idx in self.sparse_channels:
             channel_data = self.sparse_channels[channel_idx]
             if isinstance(channel_data, SparsePoints):
                 channel_data.decay(decay_factor)
+                self._sync_channel_plane(channel_idx)
             else:
                 # Dense grid: decay the tensor
                 channel_data *= decay_factor
+                if self.dense_cache is not None and channel_data is not self.dense_cache[channel_idx]:
+                    self.dense_cache[channel_idx].mul_(decay_factor)
             self.cache_dirty = True
         else:
             # No sparse data exists, decay the dense tensor directly
@@ -1540,20 +1647,22 @@ class AgentObservation:
             resources_idx = self.registry.get_index("RESOURCES")
             obstacles_idx = self.registry.get_index("OBSTACLES")
 
-            # Cache the tensor to avoid multiple dense tensor constructions
-            obs_tensor = self.tensor()
-            visible = obs_tensor[visibility_idx]
+            # Operate on the live dense planes. Handlers have already written
+            # this tick's INSTANT channels, and decay has already been applied
+            # to KNOWN_EMPTY, so a full dense rebuild is unnecessary.
+            self._ensure_dense_cache()
+            visible = self.dense_cache[visibility_idx]
             # Cells considered "non-empty" if any of these layers have mass at that cell:
             entity_like = (
-                obs_tensor[allies_idx]
-                + obs_tensor[enemies_idx]
-                + obs_tensor[resources_idx]
-                + obs_tensor[obstacles_idx]
+                self.dense_cache[allies_idx]
+                + self.dense_cache[enemies_idx]
+                + self.dense_cache[resources_idx]
+                + self.dense_cache[obstacles_idx]
             )
             empty_visible = (visible > 0.5) & (entity_like <= 1e-6)
-            known_empty = obs_tensor[known_empty_idx].clone()
+            known_empty = self.dense_cache[known_empty_idx]
             known_empty[empty_visible] = 1.0
-            self._store_sparse_grid(known_empty_idx, known_empty)
+            self._store_dense_plane(known_empty_idx, known_empty)
         except KeyError:
             # If any required channels are missing, skip the update
             pass
@@ -1687,13 +1796,16 @@ class AgentObservation:
 
         # Known-empty update (special case that depends on other channels)
         self.update_known_empty()
+        # The live dense buffer is now current for this tick.
+        self.cache_dirty = False
 
     def tensor(self) -> torch.Tensor:
         """
         Get the current observation tensor.
 
         Builds dense tensor from sparse data on-demand for neural network processing.
-        Uses caching to avoid unnecessary reconstruction.
+        Uses caching to avoid unnecessary reconstruction. After ``perceive_world``,
+        the live dense buffer is already current and is returned without a rebuild.
 
         Returns:
             torch.Tensor: Multi-channel observation tensor of shape (num_channels, 2R+1, 2R+1)
