@@ -202,8 +202,10 @@ def test_forty_step_development_run_trains_ready_survivors(tmp_path):
     original_deferred_train = AgentCore.train_learning_if_ready
 
     def counting_train_on_batch(self, *args, **kwargs):
-        learn_counts[id(self)] += 1
-        return original_train_on_batch(self, *args, **kwargs)
+        result = original_train_on_batch(self, *args, **kwargs)
+        if isinstance(result, dict) and "replay_beta" in result:
+            learn_counts[id(self)] += 1
+        return result
 
     def tracking_deferred_train(self):
         if not getattr(self, "alive", True):
