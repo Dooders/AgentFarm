@@ -1,0 +1,80 @@
+---
+layout: explainer
+title: How it works
+description: A visual tour of AgentFarm, from one agent to a whole population, drawn from a recorded run.
+lede: Follow one agent through a small world, then zoom out. Each step back raises new questions. Two have a page here so far, and the rest link into the docs and devlog.
+---
+
+<div class="map" data-map data-src="../assets/data/how-it-works-run.json">
+  <figure class="map__figure">
+    <div class="map__zoom" role="group" aria-label="Zoom" data-needs-script hidden>
+      <button type="button" data-zoom="0" aria-pressed="true">Agent</button>
+      <button type="button" data-zoom="1" aria-pressed="false">Life</button>
+      <button type="button" data-zoom="2" aria-pressed="false">Family</button>
+      <button type="button" data-zoom="3" aria-pressed="false">Everyone</button>
+    </div>
+    <svg class="map__world" role="img" aria-label="A grid world with agents and food" viewBox="0 0 50 50" data-world data-needs-script hidden>
+      <rect class="map__ground" x="-0.5" y="-0.5" width="51" height="51"></rect>
+      <path class="map__grid" data-draw="grid"></path>
+      <path class="mark-food" data-draw="food"></path>
+      <path class="mark-agent" data-draw="others"></path>
+      <path class="map__trail" data-draw="trail"></path>
+      <path class="map__kin" data-draw="kin"></path>
+      <path class="mark-child" data-draw="children"></path>
+      <path class="mark-followed" data-draw="followed"></path>
+    </svg>
+    <div class="map__time" data-needs-script hidden>
+      <button type="button" class="xbtn xbtn--primary" data-play>Play</button>
+      <input type="range" min="0" max="85" step="1" value="1" aria-label="Step in the run" data-scrub>
+      <output data-step>Step 5</output>
+    </div>
+    <figcaption class="map__caption" data-caption>
+      <noscript>The moving map needs JavaScript. The questions beside it work without it.</noscript>
+    </figcaption>
+  </figure>
+
+  <div class="map__questions">
+    <section class="map__group is-on" data-group="0">
+      <h2><button type="button" data-zoom="0" aria-pressed="true">Inside one agent</button></h2>
+      <ul>
+        <li><a href="what-is-an-agent/">What is an agent?</a></li>
+        <li><a href="../concepts/observation-channels/">What can an agent see?</a> <span>Docs</span></li>
+        <li><a href="../research/devlog/2026-06-09-every-agent-a-different-goal/">What does an agent want?</a> <span>Devlog</span></li>
+      </ul>
+    </section>
+    <section class="map__group" data-group="1">
+      <h2><button type="button" data-zoom="1" aria-pressed="false">One life</button></h2>
+      <ul>
+        <li><a href="how-does-an-agent-learn/">How does an agent learn?</a></li>
+        <li><a href="../concepts/deep-q-learning/#action-selection">How does an agent choose?</a> <span>Docs</span></li>
+      </ul>
+    </section>
+    <section class="map__group" data-group="2">
+      <h2><button type="button" data-zoom="2" aria-pressed="false">Parent and child</button></h2>
+      <ul>
+        <li><a href="../design/hyperparameter_chromosome/">What does a child inherit?</a> <span>Docs</span></li>
+        <li><a href="../research/devlog/2026-07-08-inheritance-ladder-warm-start-clamps-offspring/">Can a parent pass on what it learned?</a> <span>Devlog</span></li>
+      </ul>
+    </section>
+    <section class="map__group" data-group="3">
+      <h2><button type="button" data-zoom="3" aria-pressed="false">The whole population</button></h2>
+      <ul>
+        <li><a href="../research/devlog/2026-05-12-seed-sweep-reality-check/">How does a trait spread?</a> <span>Devlog</span></li>
+        <li><a href="../research/devlog/2026-12-24-intrinsic-thresholds-under-scarce-ecology/">When does a population collapse?</a> <span>Devlog</span></li>
+      </ul>
+    </section>
+  </div>
+</div>
+
+<section class="explainer__section">
+  <h2 class="explainer__h3">The same mark always means the same thing</h2>
+  <ul class="legend">
+    <li><svg aria-hidden="true" width="24" height="24" viewBox="0 0 24 24"><circle class="mark-agent" cx="12" cy="12" r="8"></circle></svg>An agent</li>
+    <li><svg aria-hidden="true" width="24" height="24" viewBox="0 0 24 24"><circle class="mark-followed" cx="12" cy="12" r="8"></circle></svg>This agent</li>
+    <li><svg aria-hidden="true" width="24" height="24" viewBox="0 0 24 24"><circle class="mark-child" cx="12" cy="12" r="8"></circle></svg>Its children</li>
+    <li><svg aria-hidden="true" width="24" height="24" viewBox="0 0 24 24"><rect class="mark-food" x="4" y="4" width="16" height="16"></rect></svg>Food</li>
+    <li><svg aria-hidden="true" width="24" height="24" viewBox="0 0 24 24"><path class="mark-score" d="M12 2 L22 12 L12 22 L2 12 Z"></path></svg>A score</li>
+    <li><svg aria-hidden="true" width="24" height="24" viewBox="0 0 24 24"><path class="mark-gene" d="M5 4 V20 M12 8 V20 M19 2 V20"></path></svg>Genes</li>
+  </ul>
+  <p class="source"><span class="source__tag">Older engine</span><span>The world above is a recorded run that ships with the project: 50 by 50 cells, 30 starting agents and 20 food patches. It predates the late-2026 fixes, and its agents act at random.</span></p>
+</section>

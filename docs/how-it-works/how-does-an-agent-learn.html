@@ -1,0 +1,168 @@
+---
+layout: explainer
+title: How does an agent learn?
+description: The loop an AgentFarm agent repeats every step, and how it moves from random guesses to its own judgment.
+lede: It acts, scores what happened and remembers it. Every few steps it practices on its memories. At first it acts at random, and with age it trusts its own judgment more.
+deeper:
+  - title: "Deep Q-learning: the method, in full"
+    url: /concepts/deep-q-learning/
+  - title: The month we found practice was barely running
+    url: /research/devlog/2026-05-16-is-the-dqn-actually-learning/
+  - title: The code that chooses and practices
+    url: https://github.com/Dooders/AgentFarm/blob/main/farm/core/decision/decision.py
+previous:
+  title: What is an agent?
+  url: /how-it-works/what-is-an-agent/
+---
+
+<section data-loop aria-label="The learning loop">
+  <div class="loop__stages" role="group" aria-label="Part of the loop" data-needs-script hidden>
+    <button type="button" data-stage="0" aria-pressed="true">Look</button>
+    <button type="button" data-stage="1" aria-pressed="false">Choose</button>
+    <button type="button" data-stage="2" aria-pressed="false">Act</button>
+    <button type="button" data-stage="3" aria-pressed="false">Score</button>
+    <button type="button" data-stage="4" aria-pressed="false">Remember</button>
+    <button type="button" data-stage="5" aria-pressed="false">Practice</button>
+  </div>
+
+  <div class="loop__main">
+    <div class="loop__stage">
+      <div class="loop__panel" data-panel="0">
+        <p>It looks at the 13 by 13 cells around it, as a stack of maps. Three of the thirteen are shown here.</p>
+        <div class="senses">
+          <figure>
+            <svg role="img" aria-label="Food map with one patch" viewBox="0 0 13 13"><path class="cells" d="M0 1H13M0 2H13M0 3H13M0 4H13M0 5H13M0 6H13M0 7H13M0 8H13M0 9H13M0 10H13M0 11H13M0 12H13M1 0V13M2 0V13M3 0V13M4 0V13M5 0V13M6 0V13M7 0V13M8 0V13M9 0V13M10 0V13M11 0V13M12 0V13"></path><rect class="mark-food" x="8" y="4" width="2" height="2"></rect></svg>
+            <figcaption>Food</figcaption>
+          </figure>
+          <figure>
+            <svg role="img" aria-label="Neighbor map with two agents" viewBox="0 0 13 13"><path class="cells" d="M0 1H13M0 2H13M0 3H13M0 4H13M0 5H13M0 6H13M0 7H13M0 8H13M0 9H13M0 10H13M0 11H13M0 12H13M1 0V13M2 0V13M3 0V13M4 0V13M5 0V13M6 0V13M7 0V13M8 0V13M9 0V13M10 0V13M11 0V13M12 0V13"></path><circle class="mark-agent" cx="2.5" cy="9.5" r="0.5"></circle><circle class="mark-agent" cx="10.5" cy="10.5" r="0.5"></circle></svg>
+            <figcaption>Neighbors</figcaption>
+          </figure>
+          <figure>
+            <svg role="img" aria-label="Map of its own health, one filled cell in the middle" viewBox="0 0 13 13"><path class="cells" d="M0 1H13M0 2H13M0 3H13M0 4H13M0 5H13M0 6H13M0 7H13M0 8H13M0 9H13M0 10H13M0 11H13M0 12H13M1 0V13M2 0V13M3 0V13M4 0V13M5 0V13M6 0V13M7 0V13M8 0V13M9 0V13M10 0V13M11 0V13M12 0V13"></path><circle class="mark-followed" cx="6.5" cy="6.5" r="0.62"></circle></svg>
+            <figcaption>Its own health</figcaption>
+          </figure>
+        </div>
+      </div>
+
+      <div class="loop__panel" data-panel="1">
+        <p>Chance decides who chooses: a random pick, or the action its brain scores highest.</p>
+        <div class="odds">
+          <div class="odds__bar" aria-hidden="true"><span class="odds__best" data-width="best" style="width: 11%"></span></div>
+          <div class="odds__key"><span>A random pick, <b data-text="random">89%</b></span><span>Its best guess, <b data-text="best">11%</b></span></div>
+        </div>
+        <div><div class="big" data-text="action">Move</div><div data-text="how">Picked at random this time.</div></div>
+      </div>
+
+      <div class="loop__panel" data-panel="2">
+        <p data-text="acts">It does that one thing, and the step costs it a little food.</p>
+        <div class="act">
+          <svg aria-hidden="true" viewBox="0 0 9 7"><path class="cells" d="M0 1H9M0 2H9M0 3H9M0 4H9M0 5H9M0 6H9M1 0V7M2 0V7M3 0V7M4 0V7M5 0V7M6 0V7M7 0V7M8 0V7"></path><rect class="mark-food" x="5.4" y="2.4" width="2.2" height="2.2"></rect><circle class="mark-followed" cx="4.5" cy="3.5" r="0.6"></circle></svg>
+          <div><div class="big" data-text="action">Move</div><div data-text="effect">Food −0.15, the cost of one step</div></div>
+        </div>
+      </div>
+
+      <div class="loop__panel" data-panel="3">
+        <p>It adds up what happened into one number. This is the only feedback its brain ever gets.</p>
+        <dl class="facts sum">
+          <div><dt>Food changed by <span data-text="food">−0.15</span>, times 0.1</dt><dd data-text="foodScore">−0.015</dd></div>
+          <div><dt>Health changed by 0, times 0.5</dt><dd>0.000</dd></div>
+          <div><dt>Still alive</dt><dd>+0.100</dd></div>
+          <div><dt>Did something other than pass</dt><dd data-text="did">+0.050</dd></div>
+          <div class="sum__total"><dt><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24"><path class="mark-score" d="M12 1 L23 12 L12 23 L1 12 Z"></path></svg>Score</dt><dd data-text="score">+0.135</dd></div>
+        </dl>
+      </div>
+
+      <div class="loop__panel" data-panel="4">
+        <p>It files the whole moment away as a single memory. It can hold the last 2,000.</p>
+        <dl class="memory">
+          <div><dt>What it saw</dt><dd>13 maps</dd></div>
+          <div><dt>What it did</dt><dd data-text="action">Move</dd></div>
+          <div><dt>Its score</dt><dd data-text="score">+0.135</dd></div>
+          <div><dt>What it saw next</dt><dd>13 maps</dd></div>
+        </dl>
+      </div>
+
+      <div class="loop__panel" data-panel="5">
+        <p>After every fourth step, once it has enough memories, it practices: it picks 32 of them and corrects its guesses.</p>
+        <div class="drill">
+          <svg aria-hidden="true" width="120" height="120" viewBox="0 0 120 120"><circle class="drill__track" cx="60" cy="60" r="55"></circle><circle class="drill__arc" cx="60" cy="60" r="55" stroke-dasharray="270 400" transform="rotate(-90 60 60)" data-arc></circle><circle class="mark-agent" cx="60" cy="60" r="40"></circle></svg>
+          <div><div class="big" data-text="drill">Not yet</div><div data-text="drillNote">It has 25 of the 32 memories it needs to begin.</div></div>
+        </div>
+      </div>
+
+      <div class="loop__actions" data-needs-script hidden>
+        <button type="button" class="xbtn xbtn--primary" data-next>Next</button>
+        <button type="button" class="xbtn" data-run>Run 10 steps</button>
+      </div>
+    </div>
+
+    <div class="loop__memory" data-needs-script hidden>
+      <div><h2 class="explainer__h3">Its memory</h2><span data-text="step">Step 25</span></div>
+      <div class="wall" role="img" aria-label="Memories stored" data-wall></div>
+      <p data-text="wallNote">Each square is one step. The stronger the gold, the higher its score.</p>
+    </div>
+  </div>
+  <p class="source" style="margin-top: 28px"><span class="source__tag source__tag--example">Worked example</span><span>The actions are scripted. The choosing, scoring, memory and practice rules are today’s default settings.</span></p>
+</section>
+
+<section class="explainer__section" data-trust>
+  <div class="explainer__intro">
+    <h2 class="explainer__h2">From guessing to choosing</h2>
+    <p>A newborn knows nothing, so it tries things at random. Each choice makes the next one half a percent less likely to be random, until only 1 in 100 is left to chance.</p>
+  </div>
+  <div class="trust">
+    <div class="trust__chart">
+      <div class="plot">
+        <!-- 0.995 to the power of age, with a floor of 0.01: epsilon_decay and epsilon_min in farm/config/default.yaml. -->
+        <svg role="img" aria-label="The share of random choices starts at 100%, falls to half at age 139 and to 10% at age 460, and levels off at 1% from age 919." viewBox="0 0 1000 100" preserveAspectRatio="none">
+          <path class="trust__area" d="M0 0L20 9.5L40 18.2L60 26L80 33L100 39.4L120 45.2L140 50.4L160 55.2L180 59.4L200 63.3L220 66.8L240 70L260 72.8L280 75.4L300 77.8L320 79.9L340 81.8L360 83.5L380 85.1L400 86.5L420 87.8L440 89L460 90L480 91L500 91.8L520 92.6L540 93.3L560 94L580 94.5L600 95.1L620 95.5L640 96L660 96.3L680 96.7L700 97L720 97.3L740 97.6L760 97.8L780 98L800 98.2L820 98.4L840 98.5L860 98.7L880 98.8L900 98.9L919 99L1000 99V100H0Z"></path>
+          <path class="plot__rules" d="M0 50H1000M0 0H1000"></path>
+          <path class="trust__line" d="M0 0L20 9.5L40 18.2L60 26L80 33L100 39.4L120 45.2L140 50.4L160 55.2L180 59.4L200 63.3L220 66.8L240 70L260 72.8L280 75.4L300 77.8L320 79.9L340 81.8L360 83.5L380 85.1L400 86.5L420 87.8L440 89L460 90L480 91L500 91.8L520 92.6L540 93.3L560 94L580 94.5L600 95.1L620 95.5L640 96L660 96.3L680 96.7L700 97L720 97.3L740 97.6L760 97.8L780 98L800 98.2L820 98.4L840 98.5L860 98.7L880 98.8L900 98.9L919 99L1000 99"></path>
+        </svg>
+        <span class="plot__tick" style="top: 0">100%</span>
+        <span class="plot__tick" style="top: 50%">50%</span>
+        <span class="plot__tick" style="top: 100%">0</span>
+        <div class="trust__half"><span>About half the agents in the recorded run were dead by age 133</span></div>
+        <span class="trust__now" aria-hidden="true" style="left: 13.3%; top: 48.7%" data-now></span>
+      </div>
+      <div class="plot__steps" aria-hidden="true"><span>Birth</span><span>Age 1,000 steps</span></div>
+      <div data-needs-script hidden>
+        <label class="trust__age" for="trust-age">Its age: <span data-text="age">133</span> steps</label>
+        <input id="trust-age" type="range" min="0" max="1000" step="1" value="133" data-age>
+      </div>
+    </div>
+    <div class="trust__side">
+      <h3 class="explainer__h3" data-text="picks">Out of 100 choices at age 133, 51 are random</h3>
+      <div class="picks" aria-hidden="true" data-picks></div>
+      <ul class="picks__key">
+        <li><i aria-hidden="true"></i>Random pick</li>
+        <li><i class="is-best" aria-hidden="true"></i>Its best guess</li>
+      </ul>
+    </div>
+  </div>
+  <div class="explainer__intro">
+    <p>Growing up takes longer than many agents get. One that dies at age 133 has made nearly three quarters of its choices at random.</p>
+  </div>
+  <p class="source"><span class="source__tag source__tag--current">Current engine</span><span>The rule for choosing is today’s default, in place since December 26, 2026.</span></p>
+  <p class="source"><span class="source__tag">Older engine</span><span>Ages at death come from the recorded run on the map, where agents could go 100 steps without food. Today the default is 10, so expect different lifespans.</span></p>
+</section>
+
+<section class="explainer__section">
+  <div class="explainer__intro">
+    <h2 class="explainer__h2">Does practice help? A little</h2>
+    <p>In three worlds set up to make learning easy, we put each agent’s practiced brain up against the one it was born with. The practiced brain scored higher in all three, but it found food only a few percent better.</p>
+  </div>
+  <figure>
+    <dl class="gains">
+      <dt>Scarce food</dt>
+      <dd><span class="gains__range" style="left: 49.2%; width: 26.4%"></span><span class="gains__mid" style="left: 62.4%"></span><span class="gains__value" style="left: 78%">+15.6</span></dd>
+      <dt>Medium food</dt>
+      <dd><span class="gains__range" style="left: 56.8%; width: 28.4%"></span><span class="gains__mid" style="left: 71.2%"></span><span class="gains__value" style="left: 87.6%">+17.8</span></dd>
+      <dt>Plenty of food</dt>
+      <dd><span class="gains__range" style="left: 62%; width: 20.4%"></span><span class="gains__mid" style="left: 72.4%"></span><span class="gains__value" style="left: 84.8%">+18.1</span></dd>
+    </dl>
+    <figcaption class="gains"><span class="gains__axis"><span>0, no better than newborn</span><span>Extra score in the first ten steps</span></span></figcaption>
+  </figure>
+  <p class="source"><span class="source__tag">Older engine</span><span>Bars show the 95% range over six seeds. Measured in June 2026, before the fixes that let agents move and see food properly and before agents acted on their best guess, so it needs a re-run. <a href="../../research/devlog/2026-06-20-transferable-signal-budget/">Read the experiment</a></span></p>
+</section>
