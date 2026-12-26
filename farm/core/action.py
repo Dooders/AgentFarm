@@ -1140,7 +1140,7 @@ def defend_action(agent: "AgentCore") -> dict:
     - Checks and pays defense cost (defense_cost, default: 0) if configured
     - Activates defensive stance by setting is_defending flag to True
     - Sets defense timer to configured duration (defense_duration, default: 3 turns)
-    - Applies healing effect (defense_healing, default: 1 health) if configured
+    - Applies healing effect (defense_healing, default: 0.1 health) if configured
     - Healing is capped by maximum health to prevent overhealing
     - Provides small reward (0.02) for successful defensive action
     - Records defense activation with detailed logging and metrics

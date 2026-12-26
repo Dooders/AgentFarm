@@ -214,7 +214,7 @@ class ActionConfig:
     defense_duration: int = 3
     """Turns a defend action keeps the agent in a defensive stance."""
 
-    defense_healing: float = 1.0
+    defense_healing: float = 0.1
     """Health restored when defend succeeds."""
 
     defense_cost: float = 0.0

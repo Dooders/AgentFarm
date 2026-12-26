@@ -5,7 +5,7 @@ from __future__ import annotations
 import pytest
 
 from farm.config import SimulationConfig
-from farm.core.action import attack_action, defend_action, gather_action, share_action
+from farm.core.action import action_registry, attack_action, defend_action, gather_action, share_action
 from farm.core.agent import AgentComponentConfig, AgentFactory
 from farm.core.agent.config.component_configs import ActionConfig
 from farm.core.environment import Environment
@@ -192,6 +192,40 @@ def test_defend_fields_from_live_component_config_are_respected():
         environment.cleanup()
 
 
+@pytest.mark.parametrize("centralized", [False, True])
+def test_default_defend_healing_reward_is_below_successful_gather(centralized):
+    cfg = SimulationConfig.from_centralized_config(environment="development") if centralized else SimulationConfig()
+    environment = _environment(cfg)
+    try:
+        agent = _agent(environment, "defender", (10.0, 10.0))
+        combat = agent.get_component("combat")
+        combat.health = 50.0
+        environment.resources = [
+            Resource(resource_id=1, position=(10.0, 10.0), amount=20.0, max_amount=20.0, regeneration_rate=0.0)
+        ]
+        _refresh_spatial(environment)
+
+        agent._update_state_snapshot()
+        before_defend = agent.get_state()
+        defend = defend_action(agent)
+        agent._update_state_snapshot()
+        after_defend = agent.get_state()
+        defend_reward = agent._calculate_reward(before_defend, after_defend, action_registry.get("defend"))
+
+        gather = gather_action(agent)
+        agent._update_state_snapshot()
+        gather_reward = agent._calculate_reward(after_defend, agent.get_state(), action_registry.get("gather"))
+
+        assert defend["success"] and gather["success"]
+        assert defend["details"]["healing_applied"] == pytest.approx(0.1)
+        assert defend["details"]["cost"] == 0
+        assert defend_reward == pytest.approx(0.2)
+        assert gather_reward == pytest.approx(0.45)
+        assert defend_reward < gather_reward
+    finally:
+        environment.cleanup()
+
+
 def test_default_curriculum_leaves_every_action_enabled():
     cfg = SimulationConfig()
     environment = _environment(cfg)
@@ -267,5 +301,5 @@ def test_default_component_config_uses_published_action_defaults():
     assert action.share_amount == 2
     assert action.min_keep_resources == 5
     assert action.defense_duration == 3
-    assert action.defense_healing == 1
+    assert action.defense_healing == 0.1
     assert action.defense_cost == 0
