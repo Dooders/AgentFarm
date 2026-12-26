@@ -52,6 +52,7 @@ For DQN, the wrapper creates an adaptive Q-network:
 In the active Tianshou DQN path:
 
 - `target_update_freq` is used for **hard target sync cadence**.
+- `tau` is ignored (and initialization warns); it applies to the standalone legacy module's soft updates.
 - The wrapper currently enforces **1-step replay targets** (`n_step` overridden to `1` in the custom replay integration path).
 
 ## Replay Buffer and PER

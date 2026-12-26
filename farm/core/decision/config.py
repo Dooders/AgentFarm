@@ -50,7 +50,7 @@ class BaseDQNConfig(BaseModel):
     extended by specific action modules to add their unique parameters.
 
     Attributes:
-        target_update_freq: Frequency of hard target network updates (unused with soft updates)
+        target_update_freq: Frequency of hard target network updates in Tianshou DQN
         memory_size: Maximum size of experience replay buffer
         learning_rate: Learning rate for the Adam optimizer
         gamma: Discount factor for future rewards
@@ -59,7 +59,7 @@ class BaseDQNConfig(BaseModel):
         epsilon_decay: Decay rate for exploration (multiplied each step)
         dqn_hidden_size: Number of neurons in hidden layers
         batch_size: Number of experiences to sample for training
-        tau: Soft update parameter for target network (0 < tau < 1)
+        tau: Legacy soft update parameter (0 < tau < 1); ignored by Tianshou DQN
         seed: Random seed for reproducibility
     """
 
@@ -89,7 +89,7 @@ class BaseDQNConfig(BaseModel):
     )
     tau: float = Field(
         default=0.005,
-        description="Soft update parameter for target network (0 < tau < 1)",
+        description="Legacy soft update parameter (0 < tau < 1); ignored by Tianshou DQN",
     )
     seed: Optional[int] = Field(
         default=None, description="Random seed for reproducibility"
