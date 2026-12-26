@@ -15,6 +15,7 @@ Key Features:
 
 import os
 import pickle
+import warnings
 from typing import TYPE_CHECKING, Any, Dict, List, Optional, Tuple, Union
 
 import numpy as np
@@ -261,13 +262,17 @@ class DecisionModule:
             self._initialize_fallback()
             return
 
+        warnings.warn(
+            "Tianshou DQN ignores tau and uses hard target updates controlled by target_update_freq.",
+            RuntimeWarning,
+        )
+
         try:
             # Configure DQN parameters
             algorithm_config = self._with_algorithm_device(
                 {
                     "lr": self.config.learning_rate,
                     "gamma": self.config.gamma,
-                    "n_step": 3,
                     "target_update_freq": int(self.config.target_update_freq),
                     "eps_test": self.config.epsilon_min,
                     "eps_train": self.config.epsilon_start,

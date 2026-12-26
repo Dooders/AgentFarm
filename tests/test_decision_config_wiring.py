@@ -8,7 +8,8 @@ gene actually controls a runtime artifact rather than just being declared on
 from __future__ import annotations
 
 import unittest
-from unittest.mock import patch
+import warnings
+from unittest.mock import Mock, patch
 
 import gymnasium
 
@@ -30,6 +31,23 @@ def _make_module(config: DecisionConfig) -> DecisionModule:
         observation_space=gymnasium.spaces.Box(low=-1, high=1, shape=(8,)),
         config=config,
     )
+
+
+class TestDQNConfigurationWarnings(unittest.TestCase):
+    def test_default_dqn_warns_and_does_not_pass_n_step(self):
+        with patch("farm.core.decision.decision.TIANSHOU_AVAILABLE", True), patch.dict(
+            "farm.core.decision.decision._ALGORITHM_REGISTRY", {"dqn": Mock()}
+        ) as registry:
+            with self.assertWarnsRegex(RuntimeWarning, "ignores tau.*target_update_freq"):
+                _make_module(DecisionConfig(algorithm_type="dqn"))
+            algorithm_config = registry["dqn"].call_args.kwargs["algorithm_config"]
+            self.assertNotIn("n_step", algorithm_config)
+
+    def test_fallback_does_not_warn_about_tau(self):
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            _make_module(DecisionConfig(algorithm_type="fallback", tau=0.2))
+        self.assertFalse(any("ignores tau" in str(w.message) for w in caught))
 
 
 @unittest.skipUnless(TIANSHOU_AVAILABLE, "Tianshou required for DQN target-update wiring tests")
@@ -60,6 +78,18 @@ class TestTargetUpdateFreqWiring(unittest.TestCase):
         m1 = _make_module(DecisionConfig(algorithm_type="dqn", target_update_freq=50))
         m2 = _make_module(DecisionConfig(algorithm_type="dqn", target_update_freq=750))
         self.assertNotEqual(self._read_freq(m1), self._read_freq(m2))
+
+    def test_tau_warns_and_dqn_uses_hard_updates(self):
+        cfg = DecisionConfig(algorithm_type="dqn", tau=0.2, target_update_freq=250)
+        with self.assertWarnsRegex(RuntimeWarning, "ignores tau.*target_update_freq"):
+            module = _make_module(cfg)
+        self.assertEqual(self._read_freq(module), 250)
+        self.assertEqual(module.algorithm.algorithm_config["n_step"], 1)
+
+    def test_custom_n_step_is_still_forced_to_one(self):
+        cfg = DecisionConfig(algorithm_type="dqn", algorithm_params={"n_step": 3})
+        module = _make_module(cfg)
+        self.assertEqual(module.algorithm.algorithm_config["n_step"], 1)
 
 
 class TestEnsembleSizeWiring(unittest.TestCase):
