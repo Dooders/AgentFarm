@@ -35,9 +35,11 @@ import csv
 import enum
 import json
 import os
+import random
 import time
-from dataclasses import asdict, dataclass
-from typing import Any, Dict, List, Optional
+from dataclasses import asdict, dataclass, field
+from types import MethodType
+from typing import Any, Dict, List, Optional, Sequence
 
 from farm.config import SimulationConfig
 from farm.core.hyperparameter_chromosome import (
@@ -45,15 +47,19 @@ from farm.core.hyperparameter_chromosome import (
     default_hyperparameter_chromosome,
     observation_radius_from_sources,
 )
+from farm.core.simulation import run_simulation
 from farm.provenance.preregistration import record_preregistration
 from farm.runners.evolution_experiment import (
     EvolutionExperiment,
     EvolutionExperimentConfig,
     EvolutionExperimentResult,
 )
+from farm.stats import paired_ttest
 from farm.utils.logging import get_logger
 
 logger = get_logger(__name__)
+
+CONTROL_ARM_NAMES = ("random", "no_learning")
 
 
 @dataclass
@@ -162,6 +168,10 @@ class CohortAggregateResult:
     mean_elapsed_seconds: float
     total_elapsed_seconds: float
 
+    # Per-control seed results and paired treatment-minus-control comparisons.
+    control_arm_results: Dict[str, List[CohortSeedResult]] = field(default_factory=dict)
+    control_comparisons: Dict[str, Dict[str, Any]] = field(default_factory=dict)
+
 
 def _lower_bound_occupancy(
     result: EvolutionExperimentResult,
@@ -257,9 +267,16 @@ class CohortRunner:
         primary_endpoint: Optional[str] = None,
         planned_analysis: Optional[str] = None,
         correction_method: Optional[str] = None,
+        control_arms: Sequence[str] = CONTROL_ARM_NAMES,
     ) -> None:
         if not seeds:
             raise ValueError("seeds must be a non-empty list.")
+        invalid_control_arms = set(control_arms) - set(CONTROL_ARM_NAMES)
+        if invalid_control_arms:
+            raise ValueError(
+                f"Unsupported control arms: {sorted(invalid_control_arms)}. "
+                f"Choose from {list(CONTROL_ARM_NAMES)}."
+            )
         self.base_config = base_config
         self.experiment_config_template = experiment_config_template
         self.seeds = list(seeds)
@@ -267,6 +284,7 @@ class CohortRunner:
         self.primary_endpoint = primary_endpoint
         self.planned_analysis = planned_analysis
         self.correction_method = correction_method
+        self.control_arms = tuple(control_arms)
 
     # ------------------------------------------------------------------
     # Public API
@@ -291,7 +309,7 @@ class CohortRunner:
         record_preregistration(
             self.output_dir,
             runner="CohortRunner",
-            arms=["evolution"],
+            arms=["evolution", *self.control_arms],
             seeds=self.seeds,
             primary_endpoint=self.primary_endpoint or getattr(fitness_metric, "value", fitness_metric),
             planned_analysis=self.planned_analysis,
@@ -306,6 +324,9 @@ class CohortRunner:
 
         cohort_start = time.time()
         seed_results: List[CohortSeedResult] = []
+        control_arm_results: Dict[str, List[CohortSeedResult]] = {
+            arm: [] for arm in self.control_arms
+        }
         learning_rate_lower_bound = _resolve_learning_rate_lower_bound(self.base_config)
 
         for seed in self.seeds:
@@ -325,21 +346,11 @@ class CohortRunner:
             )
             elapsed = time.time() - seed_start
 
-            occupancy = _lower_bound_occupancy(
+            seed_result = self._seed_result(
+                seed,
                 result,
-                learning_rate_lower_bound=learning_rate_lower_bound,
-            )
-            best_fitness = result.best_candidate.fitness
-
-            seed_result = CohortSeedResult(
-                seed=seed,
-                best_fitness=best_fitness,
-                num_generations_completed=len(result.generation_summaries),
-                converged=result.converged,
-                convergence_reason=result.convergence_reason,
-                generation_of_convergence=result.generation_of_convergence,
-                elapsed_seconds=round(elapsed, 3),
-                lower_bound_occupancy=occupancy,
+                elapsed,
+                learning_rate_lower_bound,
             )
             seed_results.append(seed_result)
             logger.info(
@@ -351,8 +362,41 @@ class CohortRunner:
                 elapsed_seconds=seed_result.elapsed_seconds,
             )
 
+            for arm in self.control_arms:
+                arm_output_dir = (
+                    os.path.join(self.output_dir, f"seed_{seed}", arm)
+                    if self.output_dir
+                    else None
+                )
+                arm_config = _replace_seed(
+                    self.experiment_config_template, seed, arm_output_dir
+                )
+                experiment = EvolutionExperiment(self.base_config, arm_config)
+                seed_start = time.time()
+                control_result = experiment.run(
+                    fitness_evaluator=self._control_fitness_evaluator(experiment, arm, seed),
+                    primary_endpoint=self.primary_endpoint,
+                    planned_analysis=self.planned_analysis,
+                    correction_method=self.correction_method,
+                )
+                control_elapsed = time.time() - seed_start
+                control_seed_result = self._seed_result(
+                    seed,
+                    control_result,
+                    control_elapsed,
+                    learning_rate_lower_bound,
+                )
+                control_arm_results[arm].append(control_seed_result)
+                logger.info(
+                    "cohort_control_arm_complete",
+                    seed=seed,
+                    arm=arm,
+                    best_fitness=control_seed_result.best_fitness,
+                    elapsed_seconds=control_seed_result.elapsed_seconds,
+                )
+
         total_elapsed = time.time() - cohort_start
-        aggregate = self._aggregate(seed_results, total_elapsed)
+        aggregate = self._aggregate(seed_results, total_elapsed, control_arm_results)
 
         if self.output_dir:
             os.makedirs(self.output_dir, exist_ok=True)
@@ -372,10 +416,67 @@ class CohortRunner:
     # Internal helpers
     # ------------------------------------------------------------------
 
+    @staticmethod
+    def _seed_result(
+        seed: int,
+        result: EvolutionExperimentResult,
+        elapsed: float,
+        learning_rate_lower_bound: Optional[float],
+    ) -> CohortSeedResult:
+        return CohortSeedResult(
+            seed=seed,
+            best_fitness=result.best_candidate.fitness,
+            num_generations_completed=len(result.generation_summaries),
+            converged=result.converged,
+            convergence_reason=result.convergence_reason,
+            generation_of_convergence=result.generation_of_convergence,
+            elapsed_seconds=round(elapsed, 3),
+            lower_bound_occupancy=_lower_bound_occupancy(
+                result,
+                learning_rate_lower_bound=learning_rate_lower_bound,
+            ),
+        )
+
+    def _control_fitness_evaluator(
+        self,
+        experiment: EvolutionExperiment,
+        arm: str,
+        cohort_seed: int,
+    ):
+        """Return the standard fitness evaluator with a per-simulation control."""
+
+        def evaluate(candidate, candidate_config, generation, member_index):
+            simulation_seed = (
+                cohort_seed
+                + generation * self.experiment_config_template.population_size
+                + member_index
+            )
+            run_dir = self.experiment_config_template.output_dir
+            if run_dir:
+                run_dir = os.path.join(
+                    run_dir, f"generation_{generation}", candidate.candidate_id
+                )
+            environment = run_simulation(
+                num_steps=self.experiment_config_template.num_steps_per_candidate,
+                config=candidate_config,
+                path=run_dir,
+                save_config=False,
+                seed=simulation_seed,
+                on_environment_ready=lambda env: _apply_control_arm(
+                    env, arm, simulation_seed
+                ),
+            )
+            fitness, metadata = experiment._fitness_from_environment(environment)
+            metadata["chromosome"] = candidate.chromosome
+            return fitness, metadata
+
+        return evaluate
+
     def _aggregate(
         self,
         seed_results: List[CohortSeedResult],
         total_elapsed: float,
+        control_arm_results: Optional[Dict[str, List[CohortSeedResult]]] = None,
     ) -> CohortAggregateResult:
         fitnesses = [sr.best_fitness for sr in seed_results]
         n = len(fitnesses)
@@ -409,6 +510,12 @@ class CohortRunner:
         elapsed_values = [sr.elapsed_seconds for sr in seed_results]
         mean_elapsed = sum(elapsed_values) / len(elapsed_values)
 
+        control_arm_results = control_arm_results or {}
+        control_comparisons = {
+            arm: _paired_fitness_comparison(seed_results, arm_results)
+            for arm, arm_results in control_arm_results.items()
+        }
+
         return CohortAggregateResult(
             config=_serialize_experiment_config(self.experiment_config_template),
             num_seeds=n,
@@ -434,6 +541,8 @@ class CohortRunner:
             ),
             mean_elapsed_seconds=round(mean_elapsed, 3),
             total_elapsed_seconds=round(total_elapsed, 3),
+            control_arm_results=control_arm_results,
+            control_comparisons=control_comparisons,
         )
 
     def _persist(self, aggregate: CohortAggregateResult) -> None:
@@ -461,6 +570,11 @@ class CohortRunner:
             "mean_elapsed_seconds": aggregate.mean_elapsed_seconds,
             "total_elapsed_seconds": aggregate.total_elapsed_seconds,
             "seed_results": [asdict(sr) for sr in aggregate.seed_results],
+            "control_arm_results": {
+                arm: [asdict(sr) for sr in results]
+                for arm, results in aggregate.control_arm_results.items()
+            },
+            "control_comparisons": aggregate.control_comparisons,
         }
         with open(json_path, "w", encoding="utf-8") as fp:
             json.dump(payload, fp, indent=2)
@@ -482,11 +596,24 @@ class CohortRunner:
             for sr in aggregate.seed_results:
                 writer.writerow(asdict(sr))
 
+        arm_csv_path = os.path.join(self.output_dir, "cohort_arm_results.csv")
+        with open(arm_csv_path, "w", newline="", encoding="utf-8") as fp:
+            fieldnames = ["arm", *CohortSeedResult.__dataclass_fields__]
+            writer = csv.DictWriter(fp, fieldnames=fieldnames)
+            writer.writeheader()
+            for arm, results in (
+                ("evolution", aggregate.seed_results),
+                *aggregate.control_arm_results.items(),
+            ):
+                for result in results:
+                    writer.writerow({"arm": arm, **asdict(result)})
+
         logger.info(
             "cohort_aggregate_persisted",
             output_dir=self.output_dir,
             json_path=json_path,
             csv_path=csv_path,
+            arm_csv_path=arm_csv_path,
             num_seeds=aggregate.num_seeds,
         )
 
@@ -506,6 +633,56 @@ def _replace_seed(
     import dataclasses
 
     return dataclasses.replace(template, seed=seed, output_dir=output_dir)
+
+
+def _apply_control_arm(environment: Any, arm: str, seed: int) -> None:
+    """Install the requested policy control on every agent in an environment."""
+    if arm == "random":
+        rng = random.Random(seed)
+        for agent in list(environment.alive_agent_objects):
+            behavior = getattr(agent, "behavior", None)
+            if behavior is None:
+                continue
+
+            def _random_action(_behavior, core, _state, enabled_actions=None):
+                available = enabled_actions or core.actions
+                return rng.choice(available)
+
+            behavior.decide_action = MethodType(_random_action, behavior)
+    elif arm == "no_learning":
+        for agent in list(environment.alive_agent_objects):
+            behavior = getattr(agent, "behavior", None)
+            decision_module = getattr(behavior, "decision_module", None)
+            if decision_module is not None:
+                decision_module.train_if_ready = lambda: False
+
+
+def _paired_fitness_comparison(
+    treatment_results: Sequence[CohortSeedResult],
+    control_results: Sequence[CohortSeedResult],
+) -> Dict[str, Any]:
+    """Summarize paired treatment-minus-control fitness differences."""
+    deltas = [
+        treatment.best_fitness - control.best_fitness
+        for treatment, control in zip(treatment_results, control_results)
+    ]
+    if not deltas:
+        return {"delta_mean": 0.0, "ci95": [0.0, 0.0], "n": 0}
+
+    mean_delta = sum(deltas) / len(deltas)
+    if len(deltas) > 1:
+        test = paired_ttest(
+            [result.best_fitness for result in treatment_results],
+            [result.best_fitness for result in control_results],
+        )
+        ci95 = [float(test.ci_low), float(test.ci_high)]
+    else:
+        ci95 = [mean_delta, mean_delta]
+    return {
+        "delta_mean": mean_delta,
+        "ci95": ci95,
+        "n": len(deltas),
+    }
 
 
 def _serialize_experiment_config(config: EvolutionExperimentConfig) -> Dict[str, Any]:
