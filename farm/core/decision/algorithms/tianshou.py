@@ -186,9 +186,7 @@ class TianshouWrapper(RLAlgorithm):
     def advance_epsilon(self) -> None:
         """Advance epsilon by one decision tick on demand.
 
-        Exposed as a small public hook so callers that route action selection
-        through ``predict_proba`` + weighted sampling can still advance the
-        exploration schedule exactly once per real decision.
+        Exposed for callers that manage selection separately.
         """
         self._decay_eps()
 
@@ -1309,6 +1307,8 @@ class TianshouWrapper(RLAlgorithm):
         action_mask: Optional[np.ndarray] = None,
         *,
         apply_epsilon_decay: bool = True,
+        action_weights: Optional[np.ndarray] = None,
+        prior_strength: float = 0.0,
     ) -> int:
         """Select an action using the Tianshou policy with action masking support."""
         if self.policy is None:
@@ -1320,11 +1320,17 @@ class TianshouWrapper(RLAlgorithm):
         else:
             valid_mask = np.asarray(action_mask, dtype=bool)
 
-        if self.algorithm_name == "DQN" and self._train_mode:
+        if self.algorithm_name == "DQN":
+            if prior_strength > 0 and action_weights is not None:
+                weights = np.asarray(action_weights, dtype=np.float64)
+                if weights.shape != (self.num_actions,) or not np.isfinite(weights).all() or (weights < 0).any():
+                    raise ValueError("action_weights must be finite non-negative weights for each action")
+                if weights.any():
+                    logits = logits + prior_strength * np.log(np.maximum(weights, 1e-12))
             valid_actions = np.where(valid_mask)[0]
             if valid_actions.size == 0:
                 action = 0
-            elif np.random.random() < self._eps_current:
+            elif np.random.random() < self.epsilon:
                 action = int(np.random.choice(valid_actions))
             else:
                 action = self._select_greedy_action(logits, valid_mask)

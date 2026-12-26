@@ -85,11 +85,19 @@ Training metrics expose replay diagnostics, including:
 
 ## Action Selection
 
-`DecisionModule.decide_action(...)` supports:
+For DQN, `DecisionModule.decide_action(...)` chooses the highest Q-value among
+enabled actions with probability `1 - epsilon`, and otherwise chooses uniformly
+among enabled actions. Training epsilon starts at `epsilon_start` and is
+multiplied by `epsilon_decay` after each decision, down to `epsilon_min`.
+Evaluation uses `eps_test` (defaulting to `epsilon_min`) without decaying the
+training schedule.
 
-- Action masks for curriculum constraints.
-- Optional per-action weight biasing (`action_weights`).
-- Algorithm probability paths when available (`predict_proba`), with fallback weighted-random behavior.
+Chromosome action weights are ignored by DQN by default. To opt in, set
+`DecisionConfig.prior_strength` above zero: greedy selection maximizes
+`Q + prior_strength * log(max(action_weight, 1e-12))`. An all-zero weight
+vector leaves Q unchanged. The prior does not affect uniform exploration.
+Other algorithms retain probability-times-weight sampling, and weights-only
+agents retain their separate weighted behavior.
 
 ## Standalone Legacy DQN Module (`BaseDQNModule`)
 
