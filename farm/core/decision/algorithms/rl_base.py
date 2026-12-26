@@ -83,7 +83,11 @@ class RLAlgorithm(ActionAlgorithm, ABC):
 
     @abstractmethod
     def should_train(self) -> bool:
-        """Check if the algorithm should train on the current step.
+        """Check if the algorithm should train on the current store.
+
+        Concrete wrappers decide warmup and cadence. The Tianshou path trains
+        on the first eligible pass once the replay buffer reaches
+        ``batch_size``, then every ``train_freq`` stored transitions.
 
         Returns:
             True if training should occur, False otherwise

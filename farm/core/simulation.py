@@ -66,6 +66,12 @@ logger = get_logger(__name__)
 def _run_deferred_learning_updates(environment: Environment, max_updates: int, rr_cursor: int) -> int:
     """Run up to ``max_updates`` deferred RL training calls in round-robin order.
 
+    Only currently alive agents are visited. Agents that die before their
+    replay buffer reaches ``batch_size``, or on the same step that fills the
+    buffer, leave the alive set before this loop and are excluded from
+    learning claims. Death still stores a terminal transition; that path is
+    separate from deferred training.
+
     Args:
         environment: Active simulation environment.
         max_updates: Maximum number of training calls to execute this step.
