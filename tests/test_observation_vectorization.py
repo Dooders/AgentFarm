@@ -181,6 +181,37 @@ def test_update_known_empty_does_not_rebuild_dense_tensor():
     assert observation.tensor()[Channel.KNOWN_EMPTY, 3, 3] == pytest.approx(1.0)
 
 
+def test_sparse_grid_store_during_perceive_updates_live_plane(monkeypatch):
+    """Custom handlers that still call ``_store_sparse_grid`` must refresh dense_cache."""
+    config = ObservationConfig(R=3, grid_sparsify_enabled=False)
+    observation = AgentObservation(config)
+    resources = torch.zeros(7, 7)
+    resources[3, 3] = 0.75
+
+    def sparse_process(self, observation, channel_idx, config, agent_world_pos, **kwargs):
+        world_layers = kwargs.get("world_layers", {})
+        if self.layer_key not in world_layers:
+            return
+        observation._store_sparse_grid(channel_idx, world_layers[self.layer_key])
+
+    monkeypatch.setattr(WorldLayerHandler, "process", sparse_process)
+    observation.perceive_world(
+        world_layers={
+            "RESOURCES": resources,
+            "OBSTACLES": torch.zeros(7, 7),
+            "TERRAIN_COST": torch.zeros(7, 7),
+        },
+        agent_world_pos=(3, 3),
+        self_hp01=1.0,
+        allies=[],
+        enemies=[],
+    )
+
+    tensor = observation.tensor()
+    assert tensor[Channel.RESOURCES, 3, 3] == pytest.approx(0.75)
+    assert tensor[Channel.KNOWN_EMPTY, 3, 3] == pytest.approx(0.0)
+
+
 def test_hybrid_grid_sparsify_and_sparse_metrics_still_work():
     config = ObservationConfig(
         R=2,

@@ -1313,6 +1313,9 @@ class AgentObservation:
             if store_obj is None:
                 store_obj = grid
             self.sparse_channels[channel_idx] = store_obj
+            # Keep the live dense plane current. Custom handlers still write
+            # grids through this API, and perceive_world marks the cache clean.
+            self._sync_channel_plane(channel_idx)
         self.cache_dirty = True
         if self.config.enable_metrics:
             try:
