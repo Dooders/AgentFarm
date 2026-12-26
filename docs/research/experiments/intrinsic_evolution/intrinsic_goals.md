@@ -57,8 +57,9 @@ Because these are ordinary genes, they:
 
 ## The experiment
 
-`farm/runners/intrinsic_goals_experiment.py` runs three arms with **identical
-seeds and configuration** so the *only* difference is the agents' objectives:
+`farm/runners/intrinsic_goals_experiment.py` runs three goal arms with
+**identical seeds and configuration** so the *only* difference is the agents'
+objectives:
 
 - **`uniform`** (control) — every agent shares the default reward function.
 - **`shared`** (homogeneous, off-default) — one reward function is sampled per
@@ -68,13 +69,25 @@ seeds and configuration** so the *only* difference is the agents' objectives:
   sampled reward function (each `reward_*` gene drawn uniformly within its
   bounds). Offspring inherit and mutate their parent's goal.
 
-The three arms decompose the effect of random goals into two components:
+The three goal arms decompose the effect of random goals into two components:
 `shared − uniform` is the **mean shift** off the tuned default, and
 `unique − shared` is **pure goal heterogeneity**; `unique − uniform` is their
 sum (the total effect). This matters because the default goal sits near the
 low end of most gene ranges, so a uniform draw is systematically "hotter" than
 the default — without the `shared` arm, that mean shift would be confounded
 with diversity itself.
+
+Two policy controls also run by default on each replicate seed:
+
+- **`random`** chooses uniformly from the currently enabled actions and
+  disables learning updates.
+- **`no_learning`** keeps normal action selection but disables learning
+  updates.
+
+Their per-arm summaries appear alongside the goal arms in the JSON output.
+For multiple replicates, the aggregate includes paired `unique − random` and
+`unique − no_learning` deltas with 95% confidence intervals. Set
+`control_arms=()` in `IntrinsicGoalsExperimentConfig` to omit these controls.
 
 To isolate the manipulated variable, platform-wide initial diversity is turned
 **off** in every arm (so learning hyperparameters and action priors stay at
@@ -93,8 +106,9 @@ It then writes:
 
 - `intrinsic_goals_summary.json` — per-arm summaries plus a `comparisons`
   block keyed by contrast (`unique_minus_uniform`, `shared_minus_uniform`,
-  `unique_minus_shared`), each with population deltas, action-mix deltas, and
-  start/end goal diversity; and
+  `unique_minus_shared`, `unique_minus_random`, `unique_minus_no_learning`),
+  each with population deltas, action-mix deltas, and start/end goal diversity;
+  and
 - `intrinsic_goals_comparison.png` — population trajectories, mean action mix,
   goal-gene drift, and goal-diversity (std) start-vs-end (when matplotlib is
   available).

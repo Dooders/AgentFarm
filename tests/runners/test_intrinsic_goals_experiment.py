@@ -25,6 +25,7 @@ from farm.runners.intrinsic_goals_experiment import (
     IntrinsicGoalsExperimentConfig,
     ReplicateResult,
     TRACKED_ACTIONS,
+    _apply_control_arm,
     assign_shared_goal,
     assign_unique_goals,
     sample_goal_chromosome,
@@ -136,6 +137,10 @@ class TestIntrinsicGoalsExperimentConfig(unittest.TestCase):
         with self.assertRaises(ValueError):
             IntrinsicGoalsExperimentConfig(num_replicates=0)
 
+    def test_rejects_unknown_control_arm(self) -> None:
+        with self.assertRaises(ValueError):
+            IntrinsicGoalsExperimentConfig(control_arms=("unknown",))
+
 
 class TestArmResult(unittest.TestCase):
     def test_summary_serializes_telemetry(self) -> None:
@@ -162,6 +167,21 @@ class TestArmResult(unittest.TestCase):
 
 
 class TestIntrinsicGoalsRunnerHelpers(unittest.TestCase):
+    def test_control_arms_install_random_and_no_learning_behaviors(self) -> None:
+        decision_module = SimpleNamespace(train_if_ready=lambda: True)
+        behavior = SimpleNamespace(decision_module=decision_module)
+        agent = SimpleNamespace(behavior=behavior, actions=["move", "gather"])
+        environment = SimpleNamespace(alive_agent_objects=[agent])
+
+        _apply_control_arm(environment, "no_learning", seed=3)
+        self.assertFalse(decision_module.train_if_ready())
+
+        _apply_control_arm(environment, "random", seed=3)
+        self.assertIn(
+            behavior.decide_action(agent, None, ["legal_action"]),
+            ["legal_action"],
+        )
+
     def test_record_action_mix_ignores_untracked_actions(self) -> None:
         arm = ArmResult(arm="unique")
         for action in TRACKED_ACTIONS:
@@ -246,14 +266,21 @@ class TestIntrinsicGoalsRunnerOrchestration(unittest.TestCase):
             result = IntrinsicGoalsExperiment(SimulationConfig(), cfg).run()
 
             self.assertEqual(run_mock.call_count, len(ARM_NAMES))
+            self.assertEqual(
+                [call.kwargs["seed"] for call in run_mock.call_args_list],
+                [9] * len(ARM_NAMES),
+            )
             self.assertTrue(os.path.exists(result.summary_path))
             with open(result.summary_path, encoding="utf-8") as handle:
                 payload = json.load(handle)
             for arm in ARM_NAMES:
                 self.assertIn(arm, payload)
+            self.assertEqual(payload["config"]["control_arms"], ["random", "no_learning"])
             self.assertIn("comparisons", payload)
             self.assertIn("unique_minus_uniform", payload["comparisons"])
             self.assertIn("shared_minus_uniform", payload["comparisons"])
+            self.assertIn("unique_minus_random", payload["comparisons"])
+            self.assertIn("unique_minus_no_learning", payload["comparisons"])
             self.assertIsNone(result.aggregate)
             self.assertEqual(len(result.replicates), 1)
             self.assertTrue(result.figure_path and os.path.exists(result.figure_path))
@@ -268,10 +295,11 @@ class TestIntrinsicGoalsRunnerOrchestration(unittest.TestCase):
             env = _FakeEnvironment(agents)
             if on_ready is not None:
                 on_ready(env)
-            captured["share_values"] = [
-                a.hyperparameter_chromosome.get_value("reward_share_bonus")
-                for a in env.alive_agent_objects
-            ]
+            if os.path.basename(_kwargs.get("path", "")) == "unique":
+                captured["share_values"] = [
+                    a.hyperparameter_chromosome.get_value("reward_share_bonus")
+                    for a in env.alive_agent_objects
+                ]
             if on_step_end is not None:
                 on_step_end(env, 0)
             return env
@@ -333,6 +361,7 @@ class TestIntrinsicGoalsRunnerOrchestration(unittest.TestCase):
             for contrast in ARM_CONTRASTS:
                 self.assertIn(contrast, paired)
                 self.assertIn("mean_population", paired[contrast])
+                self.assertIn("ci95", paired[contrast]["mean_population"])
             for arm in ARM_NAMES:
                 self.assertIn(arm, result.aggregate["per_arm"])
             self.assertTrue(

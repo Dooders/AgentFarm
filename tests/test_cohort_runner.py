@@ -9,6 +9,7 @@ import os
 import sys
 import tempfile
 import unittest
+from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 # ---------------------------------------------------------------------------
@@ -28,6 +29,8 @@ from farm.runners import (  # noqa: E402
     EvolutionExperimentConfig,
 )
 from farm.runners.cohort_runner import (  # noqa: E402
+    CONTROL_ARM_NAMES,
+    _apply_control_arm,
     _lower_bound_occupancy,
     _replace_seed,
     _safe_stdev,
@@ -235,6 +238,15 @@ class TestCohortRunnerConstructor(unittest.TestCase):
         )
         self.assertIsNone(runner.output_dir)
 
+    def test_rejects_unknown_control_arms(self):
+        with self.assertRaises(ValueError):
+            CohortRunner(
+                base_config=_make_base_config(),
+                experiment_config_template=_make_experiment_config(),
+                seeds=[1],
+                control_arms=("unknown",),
+            )
+
 
 # ---------------------------------------------------------------------------
 # Integration / smoke tests: CohortRunner.run
@@ -246,6 +258,7 @@ class TestCohortRunnerRun(unittest.TestCase):
         seeds,
         fake_results=None,
         output_dir=None,
+        control_arms=(),
     ) -> CohortAggregateResult:
         if fake_results is None:
             fake_results = [_make_fake_result(best_fitness=float(5 + i)) for i in range(len(seeds))]
@@ -266,6 +279,7 @@ class TestCohortRunnerRun(unittest.TestCase):
             experiment_config_template=_make_experiment_config(),
             seeds=seeds,
             output_dir=output_dir,
+            control_arms=control_arms,
         )
         with patch.object(
             EvolutionExperiment, "__init__", fake_experiment_init
@@ -425,6 +439,94 @@ class TestCohortRunnerRun(unittest.TestCase):
         r2 = self._run_with_fake_results(seeds)
         self.assertAlmostEqual(r1.best_fitness_mean, r2.best_fitness_mean)
         self.assertAlmostEqual(r1.best_fitness_std, r2.best_fitness_std)
+
+    def test_control_policy_hooks_randomize_actions_and_disable_learning(self):
+        decision_module = SimpleNamespace(train_if_ready=lambda: True)
+        behavior = SimpleNamespace(decision_module=decision_module)
+        agent = SimpleNamespace(behavior=behavior, actions=["move", "gather"])
+        environment = SimpleNamespace(alive_agent_objects=[agent])
+
+        _apply_control_arm(environment, "random", seed=17)
+        action = behavior.decide_action(agent, None, ["legal"])
+        self.assertEqual(action, "legal")
+        self.assertFalse(decision_module.train_if_ready())
+
+        second_decision_module = SimpleNamespace(train_if_ready=lambda: True)
+        second_agent = SimpleNamespace(
+            behavior=SimpleNamespace(decision_module=second_decision_module)
+        )
+        environment.alive_agent_objects = [second_agent]
+        _apply_control_arm(environment, "no_learning", seed=17)
+        self.assertFalse(second_decision_module.train_if_ready())
+
+    def test_control_arms_share_seeds_and_persist_paired_confidence_intervals(self):
+        seeds = [10, 11, 12]
+        arm_fitness = {
+            ("evolution", 10): 10.0,
+            ("evolution", 11): 12.0,
+            ("evolution", 12): 14.0,
+            ("random", 10): 4.0,
+            ("random", 11): 5.0,
+            ("random", 12): 6.0,
+            ("no_learning", 10): 5.0,
+            ("no_learning", 11): 7.0,
+            ("no_learning", 12): 7.0,
+        }
+        calls = []
+
+        def fake_init(self_inner, base_config, config):
+            self_inner.base_config = base_config
+            self_inner.config = config
+
+        def fake_run(self_inner, **_kwargs):
+            config = self_inner.config
+            arm = os.path.basename(config.output_dir)
+            arm = "evolution" if arm.startswith("seed_") else arm
+            calls.append((config.seed, arm))
+            return _make_fake_result(
+                best_fitness=arm_fitness[(arm, config.seed)]
+            )
+
+        with tempfile.TemporaryDirectory() as output_dir:
+            runner = CohortRunner(
+                base_config=_make_base_config(),
+                experiment_config_template=_make_experiment_config(),
+                seeds=seeds,
+                output_dir=output_dir,
+                control_arms=CONTROL_ARM_NAMES,
+            )
+            with patch.object(EvolutionExperiment, "__init__", fake_init), patch.object(
+                EvolutionExperiment, "run", fake_run
+            ):
+                aggregate = runner.run()
+
+            self.assertEqual(
+                calls,
+                [(seed, arm) for seed in seeds for arm in ("evolution", *CONTROL_ARM_NAMES)],
+            )
+            self.assertEqual(set(aggregate.control_arm_results), set(CONTROL_ARM_NAMES))
+            self.assertEqual(aggregate.control_comparisons["random"]["delta_mean"], 7.0)
+            self.assertEqual(aggregate.control_comparisons["no_learning"]["delta_mean"], 17 / 3)
+            for comparison in aggregate.control_comparisons.values():
+                self.assertEqual(comparison["n"], len(seeds))
+                self.assertEqual(len(comparison["ci95"]), 2)
+                self.assertLess(
+                    comparison["ci95"][0], comparison["delta_mean"]
+                )
+                self.assertGreater(
+                    comparison["ci95"][1], comparison["delta_mean"]
+                )
+
+            with open(os.path.join(output_dir, "cohort_aggregate.json"), encoding="utf-8") as handle:
+                payload = json.load(handle)
+            self.assertEqual(payload["control_arms"], list(CONTROL_ARM_NAMES))
+            self.assertEqual(len(payload["control_arm_results"]["random"]), len(seeds))
+            self.assertIn("ci95", payload["control_comparisons"]["random"])
+
+            with open(os.path.join(output_dir, "cohort_arm_results.csv"), newline="", encoding="utf-8") as handle:
+                rows = list(csv.DictReader(handle))
+            self.assertEqual(len(rows), len(seeds) * 3)
+            self.assertEqual({row["arm"] for row in rows}, {"evolution", *CONTROL_ARM_NAMES})
 
 
 # ---------------------------------------------------------------------------
