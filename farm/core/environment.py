@@ -48,12 +48,16 @@ from farm.config import ResourceConfig, SimulationConfig
 
 # Use action registry for cleaner action management
 from farm.core.action import ActionType, action_registry
-from farm.core.channels import NUM_CHANNELS
+from farm.core.channels import (
+    build_channel_registry,
+    get_channel_registry,
+    resolve_observation_channels,
+)
 from farm.core.geometry import discretize_position_continuous
 from farm.core.interfaces import DatabaseFactoryProtocol, DatabaseProtocol
 from farm.core.environment_grids import EnvironmentalGridManager
 from farm.core.metrics_tracker import MetricsTracker
-from farm.core.observations import AgentObservation, resolve_observation_config
+from farm.core.observations import AgentObservation, ObservationConfig, resolve_observation_config
 from farm.core.resource_manager import ResourceManager
 from farm.core.temporal_grids import TemporalGridManager
 from farm.core.services.implementations import (
@@ -294,6 +298,11 @@ class Environment(AECEnv):
         # Store simulation ID
         self.simulation_id = simulation_id or self.identity.simulation_id()
 
+        # Resolve the run's observation channels before persisting config so
+        # config.json / DB config_data record the exact list used by the run.
+        if config is not None:
+            self._record_resolved_observation_channels(config)
+
         # Setup database and get initialized database instance
         if db_factory is not None:
             self.db = db_factory.setup_db(db_path, self.simulation_id, config.to_dict() if config else None)
@@ -487,7 +496,7 @@ class Environment(AECEnv):
             seed=self.seed_value,
             max_steps=self.max_steps,
             database_path=self.db.db_path if self.db else None,
-            observation_channels=getattr(self, "NUM_CHANNELS", None),
+            observation_channels=getattr(self, "num_observation_channels", None),
             action_count=(len(self._action_mapping) if hasattr(self, "_action_mapping") else None),
         )
 
@@ -1520,7 +1529,9 @@ class Environment(AECEnv):
             if flush_immediately:
                 self.db.logger.flush_all_buffers()
 
-        self.agent_observations[agent.agent_id] = AgentObservation(self.observation_config)
+        self.agent_observations[agent.agent_id] = AgentObservation(
+            self.observation_config, self.channel_registry
+        )
 
         # Record birth in metrics tracker (only for agents created during simulation, not initial population)
         if self.time > 0:  # Only record births for agents created after simulation starts
@@ -1785,8 +1796,9 @@ class Environment(AECEnv):
         -------
         gymnasium.spaces.Box
             The observation space defining the shape and bounds of observations.
-            Shape is (NUM_CHANNELS, S, S) where S = 2*R + 1 and R is the
-            observation radius. Values are normalized to [0, 1] range.
+            Shape is (C, S, S) where C is the run's resolved channel count,
+            S = 2*R + 1, and R is the observation radius. Values are
+            normalized to [0, 1] range.
 
         Notes
         -----
@@ -1817,6 +1829,30 @@ class Environment(AECEnv):
         """
         return self._get_observation(agent)
 
+    @staticmethod
+    def _record_resolved_observation_channels(config: Any) -> List[str]:
+        """Resolve ``observation.channels`` and persist the list on ``config``."""
+        observation_config = resolve_observation_config(config)
+        resolved = resolve_observation_channels(observation_config.channels)
+        if getattr(config, "observation", None) is None:
+            config.observation = ObservationConfig(channels=list(resolved))
+        else:
+            config.observation.channels = list(resolved)
+        return resolved
+
+    def _require_enabled_observation_channel(self, name: str) -> None:
+        """Raise when ``name`` is a registered channel disabled for this run."""
+        enabled = getattr(self, "resolved_observation_channels", None)
+        if not enabled or name in enabled:
+            return
+        try:
+            get_channel_registry().get_handler(name)
+        except KeyError:
+            return
+        raise ValueError(
+            f"Channel '{name}' is disabled for this run; enabled channels: {list(enabled)}"
+        )
+
     def _setup_observation_space(self, config: Optional[Any]) -> None:
         """Setup the observation space based on configuration.
 
@@ -1826,17 +1862,21 @@ class Environment(AECEnv):
             Configuration object containing observation settings.
         """
         observation_config = resolve_observation_config(config)
+        resolved_channels = resolve_observation_channels(observation_config.channels)
         # ``enable_metrics`` only drives benchmarking instrumentation
         # (per-store ``.item()`` syncs and non-zero counts) that is never
         # consumed during a live simulation. It is a measurable cost on the hot
         # observation path, so force it off for the environment-owned config.
         # Benchmarks/tests that need these metrics construct ``AgentObservation``
         # directly with their own config and are unaffected.
+        observation_updates = {"channels": list(resolved_channels)}
         if observation_config.enable_metrics:
-            observation_config = observation_config.model_copy(
-                update={"enable_metrics": False}
-            )
+            observation_updates["enable_metrics"] = False
+        observation_config = observation_config.model_copy(update=observation_updates)
         self.observation_config = observation_config
+        self.resolved_observation_channels = list(resolved_channels)
+        self.channel_registry = build_channel_registry(resolved_channels)
+        self.num_observation_channels = self.channel_registry.num_channels
         self._zero_observation_windows: Dict[tuple, torch.Tensor] = {}
         S = 2 * self.observation_config.R + 1
         # Robust numpy dtype mapping from torch dtype or string
@@ -1856,7 +1896,9 @@ class Environment(AECEnv):
             np_dtype = np.float32
         else:
             np_dtype = np.float32
-        self._observation_space = spaces.Box(low=0.0, high=1.0, shape=(NUM_CHANNELS, S, S), dtype=np_dtype)
+        self._observation_space = spaces.Box(
+            low=0.0, high=1.0, shape=(self.num_observation_channels, S, S), dtype=np_dtype
+        )
 
     def _setup_action_space(self) -> None:
         """Setup the action space with all available actions."""
@@ -1959,6 +2001,7 @@ class Environment(AECEnv):
 
         if not hasattr(self, "environmental_grids"):
             raise RuntimeError("Environmental grids are not initialized")
+        self._require_enabled_observation_channel(name)
         self.environmental_grids.set(name, grid)
 
     def deposit_temporal_events(
@@ -1980,6 +2023,7 @@ class Environment(AECEnv):
             return
         if channel not in self.temporal_grids:
             return
+        self._require_enabled_observation_channel(channel)
         self.temporal_grids.deposit(
             channel, events, accumulate=accumulate, clip_max=clip_max
         )
@@ -2611,7 +2655,9 @@ class Environment(AECEnv):
             # Preserve existing agents and refresh observations
             self.agent_observations = {}
             for agent in self._agent_objects.values():
-                self.agent_observations[agent.agent_id] = AgentObservation(self.observation_config)
+                self.agent_observations[agent.agent_id] = AgentObservation(
+                    self.observation_config, self.channel_registry
+                )
 
         self.spatial_index.set_references(list(self._agent_objects.values()), self.resources)
         self.spatial_index.update()

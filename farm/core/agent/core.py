@@ -30,6 +30,7 @@ from farm.core.hyperparameter_chromosome import (
     crossover_chromosomes,
     default_reward_weights,
     mutate_chromosome,
+    observation_num_channels_from_sources,
     observation_radius_from_sources,
     reward_weights_from_chromosome,
 )
@@ -303,11 +304,13 @@ class AgentCore:
         # Maintain a typed hyperparameter track in parallel with action/module genome data.
         self._validate_decision_config_for_hyperparameters()
         observation_radius = observation_radius_from_sources(environment=self.environment)
-        self._clamp_decision_memory_to_gene_bound(observation_radius)
+        observation_channels = observation_num_channels_from_sources(environment=self.environment)
+        self._clamp_decision_memory_to_gene_bound(observation_radius, observation_channels)
         try:
             self.hyperparameter_chromosome = chromosome_from_learning_config(
                 self.config.decision,
                 observation_radius=observation_radius,
+                num_channels=observation_channels,
             )
         except ValueError as exc:
             raise ValueError(
@@ -315,7 +318,9 @@ class AgentCore:
                 f"{exc}"
             ) from exc
 
-    def _clamp_decision_memory_to_gene_bound(self, observation_radius: int) -> None:
+    def _clamp_decision_memory_to_gene_bound(
+        self, observation_radius: int, num_channels: Optional[int] = None
+    ) -> None:
         """Keep live replay-buffer sizes inside the R-scaled ``memory_size`` cap.
 
         When the observation-radius cap lowers ``rl_buffer_size`` below
@@ -332,6 +337,7 @@ class AgentCore:
                 clamp_memory_size_to_gene_bounds(
                     memory_size,
                     observation_radius=observation_radius,
+                    num_channels=num_channels,
                 )
             )
             if int(memory_size) != clamped:
@@ -342,6 +348,7 @@ class AgentCore:
                 clamp_memory_size_to_gene_bounds(
                     rl_buffer_size,
                     observation_radius=observation_radius,
+                    num_channels=num_channels,
                 )
             )
             if int(rl_buffer_size) != clamped_buffer:
@@ -1655,6 +1662,9 @@ class AgentCore:
                 parent_chromosome = chromosome_from_learning_config(
                     self.config.decision,
                     observation_radius=observation_radius_from_sources(
+                        environment=self.environment,
+                    ),
+                    num_channels=observation_num_channels_from_sources(
                         environment=self.environment,
                     ),
                 )

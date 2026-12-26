@@ -82,7 +82,7 @@ import torch.nn.functional as F
 
 from pydantic import BaseModel, Field, field_validator
 
-from farm.core.channels import ChannelBehavior, get_channel_registry
+from farm.core.channels import ChannelBehavior, ChannelRegistry, get_channel_registry
 from farm.core.observation_render import ObservationRenderer
 from farm.core.spatial import SpatialIndex
 from farm.utils.logging import get_logger
@@ -379,6 +379,14 @@ class ObservationConfig(BaseModel):
     high_frequency_channels: List[str] = Field(
         default_factory=list,
         description="Channel names to prebuild densely for frequent access",
+    )
+    channels: Optional[List[str]] = Field(
+        default=None,
+        description=(
+            "Observation channels enabled for a run. None uses every registered "
+            "channel in registry order. Resolved at environment creation and fixed "
+            "for the whole run."
+        ),
     )
     gamma_dmg: float = Field(
         default=0.85, ge=0.0, le=1.0, description="Decay rate for damage heat"
@@ -880,9 +888,13 @@ class AgentObservation:
         >>> observation = agent_obs.tensor()  # (num_channels, 2R+1, 2R+1)
     """
 
-    def __init__(self, config: ObservationConfig):
+    def __init__(
+        self,
+        config: ObservationConfig,
+        channel_registry: Optional[ChannelRegistry] = None,
+    ):
         self.config = config
-        self.registry = get_channel_registry()
+        self.registry = channel_registry if channel_registry is not None else get_channel_registry()
         S = 2 * config.R + 1
 
         # Sparse storage: only allocate when needed
@@ -1685,32 +1697,35 @@ class AgentObservation:
         """
         # known_empty = known_empty ∪ (visible & empty_of_all_entities)
         try:
-            visibility_idx = self.registry.get_index("VISIBILITY")
             known_empty_idx = self.registry.get_index("KNOWN_EMPTY")
-            allies_idx = self.registry.get_index("ALLIES_HP")
-            enemies_idx = self.registry.get_index("ENEMIES_HP")
-            resources_idx = self.registry.get_index("RESOURCES")
-            obstacles_idx = self.registry.get_index("OBSTACLES")
-
-            # Operate on the live dense planes. Handlers have already written
-            # this tick's INSTANT channels, and decay has already been applied
-            # to KNOWN_EMPTY, so a full dense rebuild is unnecessary.
-            self._ensure_dense_cache()
-            visible = self.dense_cache[visibility_idx]
-            # Cells considered "non-empty" if any of these layers have mass at that cell:
-            entity_like = (
-                self.dense_cache[allies_idx]
-                + self.dense_cache[enemies_idx]
-                + self.dense_cache[resources_idx]
-                + self.dense_cache[obstacles_idx]
-            )
-            empty_visible = (visible > 0.5) & (entity_like <= 1e-6)
-            known_empty = self.dense_cache[known_empty_idx]
-            known_empty[empty_visible] = 1.0
-            self._store_dense_plane(known_empty_idx, known_empty)
         except KeyError:
-            # If any required channels are missing, skip the update
-            pass
+            return
+
+        # Operate on the live dense planes. Handlers have already written
+        # this tick's INSTANT channels, and decay has already been applied
+        # to KNOWN_EMPTY, so a full dense rebuild is unnecessary.
+        self._ensure_dense_cache()
+        try:
+            visible = self.dense_cache[self.registry.get_index("VISIBILITY")]
+        except KeyError:
+            size = 2 * self.config.R + 1
+            visible = make_disk_mask(
+                size,
+                min(self.config.fov_radius, self.config.R),
+                device=self.config.device,
+                dtype=self.config.torch_dtype,
+            )
+
+        entity_like = torch.zeros_like(visible)
+        for name in ("ALLIES_HP", "ENEMIES_HP", "RESOURCES", "OBSTACLES"):
+            try:
+                entity_like = entity_like + self.dense_cache[self.registry.get_index(name)]
+            except KeyError:
+                continue
+        empty_visible = (visible > 0.5) & (entity_like <= 1e-6)
+        known_empty = self.dense_cache[known_empty_idx]
+        known_empty[empty_visible] = 1.0
+        self._store_dense_plane(known_empty_idx, known_empty)
 
     # ------------------------
     # World → local pass
