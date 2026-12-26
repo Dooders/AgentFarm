@@ -20,6 +20,7 @@ from farm.core.channels import (
 from farm.core.environment import Environment
 from farm.core.observations import AgentObservation, ObservationConfig
 from farm.core.policy_inheritance import apply_lamarckian_policy_warmstart
+from farm.runners.intrinsic_evolution_checkpoint import restore_environment_from_checkpoint
 
 ACTIVE_CHANNELS = [
     "SELF_HP",
@@ -279,10 +280,15 @@ def test_resolved_channel_list_is_recorded_in_saved_config():
     )
     try:
         expected = registered_channel_names()
-        assert default_config.observation is not None
-        assert default_config.observation.channels == expected
-        saved = default_config.to_dict()
+        assert default_config.observation is None
+        assert env.config.observation is not None
+        assert env.config.observation.channels == expected
+        saved = env.config.to_dict()
         assert saved["observation"]["channels"] == expected
+        restored = SimulationConfig.from_dict(saved)
+        saved_again = restored.to_dict()
+        assert saved_again["observation"]["dtype"] == "float32"
+        SimulationConfig.from_dict(saved_again)
         if env.db is not None:
             env.db.save_configuration(saved)
     finally:
@@ -292,6 +298,55 @@ def test_resolved_channel_list_is_recorded_in_saved_config():
     env = _make_env(custom)
     try:
         assert custom.observation.channels == CUSTOM_SUBSET
-        assert custom.to_dict()["observation"]["channels"] == CUSTOM_SUBSET
+        assert env.config.observation.channels == CUSTOM_SUBSET
+        assert env.config.to_dict()["observation"]["channels"] == CUSTOM_SUBSET
     finally:
         env.cleanup()
+
+
+@pytest.mark.unit
+def test_shared_config_does_not_rewrite_another_environments_channels():
+    shared = _sim_config(channels=ACTIVE_CHANNELS)
+    env_first = _make_env(shared)
+    shared.observation.channels = list(CUSTOM_SUBSET)
+    env_second = _make_env(shared)
+    try:
+        assert env_first.config.observation.channels == ACTIVE_CHANNELS
+        assert env_second.config.observation.channels == CUSTOM_SUBSET
+        assert env_first.observation_space().shape[0] == len(ACTIVE_CHANNELS)
+        assert env_second.observation_space().shape[0] == len(CUSTOM_SUBSET)
+    finally:
+        env_first.cleanup()
+        env_second.cleanup()
+
+
+@pytest.mark.unit
+def test_add_agent_rejects_incompatible_observation_layout():
+    env_small = _make_env(_sim_config(channels=ACTIVE_CHANNELS, seed=21))
+    env_full = _make_env(_sim_config(channels=None, seed=22))
+    try:
+        agent = _add_learning_agent(env_small, "migrant")
+        with pytest.raises(ValueError, match="do not match this run's channels"):
+            env_full.add_agent(agent)
+    finally:
+        env_small.cleanup()
+        env_full.cleanup()
+
+
+@pytest.mark.unit
+def test_checkpoint_restore_rejects_mismatched_channel_order():
+    config = _sim_config(channels=CUSTOM_SUBSET)
+    payload = {
+        "simulation_id": "channel-resume",
+        "observation_channels": list(reversed(CUSTOM_SUBSET)),
+        "resources": [],
+        "agents": [],
+    }
+    with pytest.raises(ValueError, match="do not match restore config channels"):
+        restore_environment_from_checkpoint(
+            payload,
+            config=config,
+            path=None,
+            policy=None,
+            policy_rng=None,
+        )

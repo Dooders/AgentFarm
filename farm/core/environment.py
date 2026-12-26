@@ -51,6 +51,7 @@ from farm.core.action import ActionType, action_registry
 from farm.core.channels import (
     build_channel_registry,
     get_channel_registry,
+    registered_channel_names,
     resolve_observation_channels,
 )
 from farm.core.geometry import discretize_position_continuous
@@ -298,9 +299,11 @@ class Environment(AECEnv):
         # Store simulation ID
         self.simulation_id = simulation_id or self.identity.simulation_id()
 
-        # Resolve the run's observation channels before persisting config so
-        # config.json / DB config_data record the exact list used by the run.
+        # Keep a per-environment config copy so two runs that start from one
+        # SimulationConfig cannot rewrite each other's resolved channel list.
         if config is not None:
+            copy_config = getattr(config, "copy", None)
+            config = copy_config() if callable(copy_config) else config
             self._record_resolved_observation_channels(config)
 
         # Setup database and get initialized database instance
@@ -1417,6 +1420,8 @@ class Environment(AECEnv):
             )
             raise
 
+        self._require_compatible_agent_observation_layout(agent)
+
         # Generate and set genome_id if not already set
         if not agent.genome_id or agent.genome_id == "":
             parent_ids = agent.state.parent_ids
@@ -1839,6 +1844,24 @@ class Environment(AECEnv):
         else:
             config.observation.channels = list(resolved)
         return resolved
+
+    def _require_compatible_agent_observation_layout(self, agent: Any) -> None:
+        """Reject agents whose perception layout disagrees with this run."""
+        get_component = getattr(agent, "get_component", None)
+        if not callable(get_component):
+            return
+        perception = get_component("perception")
+        observation = getattr(perception, "agent_observation", None) if perception is not None else None
+        registry = getattr(observation, "registry", None)
+        if registry is None:
+            return
+        agent_channels = registered_channel_names(registry)
+        expected = list(getattr(self, "resolved_observation_channels", []) or [])
+        if expected and agent_channels != expected:
+            raise ValueError(
+                "Agent observation channels "
+                f"{agent_channels} do not match this run's channels {expected}"
+            )
 
     def _require_enabled_observation_channel(self, name: str) -> None:
         """Raise when ``name`` is a registered channel disabled for this run."""

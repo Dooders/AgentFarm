@@ -458,7 +458,11 @@ class ObservationConfig(BaseModel):
     def validate_dtype(cls, v):
         """Convert string dtype to torch.dtype."""
         if isinstance(v, str):
-            return getattr(torch, v)
+            name = v.rsplit(".", 1)[-1]
+            dtype = getattr(torch, name, None)
+            if dtype is None:
+                raise ValueError(f"Unsupported observation dtype '{v}'")
+            return dtype
         return v
 
     @property
