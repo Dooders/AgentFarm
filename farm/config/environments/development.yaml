@@ -5,6 +5,10 @@
 width: 50
 height: 50
 
+# Local foraging on the 50x50 learning map. Matches ObservationConfig.R (6).
+# The global default remains gathering_range: 30 in farm/config/default.yaml.
+gathering_range: 6
+
 # Fewer agents for quicker testing
 system_agents: 10
 independent_agents: 10
