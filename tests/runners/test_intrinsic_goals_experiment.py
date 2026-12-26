@@ -295,10 +295,11 @@ class TestIntrinsicGoalsRunnerOrchestration(unittest.TestCase):
             env = _FakeEnvironment(agents)
             if on_ready is not None:
                 on_ready(env)
-            captured["share_values"] = [
-                a.hyperparameter_chromosome.get_value("reward_share_bonus")
-                for a in env.alive_agent_objects
-            ]
+            if os.path.basename(_kwargs.get("path", "")) == "unique":
+                captured["share_values"] = [
+                    a.hyperparameter_chromosome.get_value("reward_share_bonus")
+                    for a in env.alive_agent_objects
+                ]
             if on_step_end is not None:
                 on_step_end(env, 0)
             return env
