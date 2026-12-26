@@ -150,6 +150,13 @@ class DecisionConfig(BaseDQNConfig):
     Extends BaseDQNConfig with selection-specific parameters for action prioritization.
     """
 
+    prior_strength: float = Field(
+        default=0.0,
+        ge=0.0,
+        allow_inf_nan=False,
+        description="DQN greedy score bonus: prior_strength * log(action weight); 0 disables the prior",
+    )
+
     # Base action weights
     move_weight: float = Field(
         default=0.3, description="Base probability weight for move actions"

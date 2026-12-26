@@ -447,13 +447,23 @@ class DecisionModule:
     ) -> int:
         """Decide which action to take given the current state.
 
-        Combines policy probabilities with optional chromosome action weights
-        and curriculum restrictions multiplicatively, then samples once.
+        DQN uses masked epsilon-greedy selection. Its optional chromosome prior
+        affects greedy scores only; exploration is uniform over enabled actions.
+        Other algorithms sample their policy probabilities times action weights.
         """
         state_np = self._normalize_state_for_algorithm(state)
-        policy_probs = self._policy_probs(state_np)
         mask = self._create_action_mask(enabled_actions)
 
+        if getattr(self.algorithm, "algorithm_name", None) == "DQN":
+            chosen = self.algorithm.select_action_with_mask(
+                state_np,
+                mask,
+                action_weights=action_weights,
+                prior_strength=self.config.prior_strength,
+            )
+            return self._map_to_enabled_index(chosen, enabled_actions)
+
+        policy_probs = self._policy_probs(state_np)
         if action_weights is not None and len(action_weights) == self.num_actions:
             weights = np.asarray(action_weights, dtype=np.float64)
         else:
