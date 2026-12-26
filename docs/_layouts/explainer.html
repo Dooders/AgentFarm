@@ -1,0 +1,38 @@
+---
+layout: default
+---
+
+<div class="container explainer">
+  <header class="explainer__head">
+    {% if page.url != "/how-it-works/" %}
+    <a class="explainer__back" href="{{ '/how-it-works/' | relative_url }}">Back to the map</a>
+    {% endif %}
+    <h1 class="explainer__title">{{ page.title }}</h1>
+    <p class="explainer__lede">{{ page.lede }}</p>
+  </header>
+
+  {{ content }}
+
+  {% if page.deeper or page.previous or page.next %}
+  <div class="explainer__foot">
+    {% if page.deeper %}
+    <section>
+      <h2 class="explainer__h3">Go deeper</h2>
+      <ul class="explainer__links">
+        {% for link in page.deeper %}
+        <li><a href="{{ link.url | relative_url }}">{{ link.title }}</a></li>
+        {% endfor %}
+      </ul>
+    </section>
+    {% endif %}
+    <nav class="explainer__pager" aria-label="More questions">
+      {% if page.previous %}
+      <a class="explainer__page-link" href="{{ page.previous.url | relative_url }}"><span>Previous question</span><strong>{{ page.previous.title }}</strong></a>
+      {% endif %}
+      {% if page.next %}
+      <a class="explainer__page-link" href="{{ page.next.url | relative_url }}"><span>Next question</span><strong>{{ page.next.title }}</strong></a>
+      {% endif %}
+    </nav>
+  </div>
+  {% endif %}
+</div>

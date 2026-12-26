@@ -58,6 +58,8 @@ collections:
 nav_links:
   - title: Getting Started
     url: /getting-started/installation/
+  - title: How it works
+    url: /how-it-works/
   - title: Guides
     url: /guides/development-setup/
   - title: Reference
