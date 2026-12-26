@@ -552,17 +552,27 @@ def observation_num_channels_from_sources(
         if isinstance(count, int) and not isinstance(count, bool) and count > 0:
             return count
         observation_config = getattr(environment, "observation_config", None)
-        channels = getattr(observation_config, "channels", None)
-        if channels:
-            return len(channels)
+        resolved = _channel_count_from_observation(observation_config)
+        if resolved is not None:
+            return resolved
     if config is not None:
-        observation = getattr(config, "observation", None)
-        channels = getattr(observation, "channels", None)
-        try:
-            return len(resolve_observation_channels(channels))
-        except ValueError:
-            pass
+        resolved = _channel_count_from_observation(getattr(config, "observation", None))
+        if resolved is not None:
+            return resolved
     return NUM_CHANNELS
+
+
+def _channel_count_from_observation(observation: Any) -> Optional[int]:
+    """Return a usable channel count from an observation config, if present."""
+    channels = getattr(observation, "channels", None)
+    if channels is None:
+        return None
+    if isinstance(channels, (str, bytes)) or not isinstance(channels, (list, tuple)):
+        return None
+    try:
+        return len(resolve_observation_channels(channels))
+    except (TypeError, ValueError):
+        return None
 
 
 
