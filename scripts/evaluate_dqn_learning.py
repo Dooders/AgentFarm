@@ -140,6 +140,8 @@ class ArmRecorder:
                 if module is None:
                     continue
                 chosen.extend(masked_argmax(_q_values(module, probe)) for probe in self.probes)
+        if not chosen:
+            return {"n_evals": 0, "defend_share": None, "action_distribution": {}}
         dist = action_share(chosen, self.n_actions, names)
         return {"n_evals": len(chosen), "defend_share": float(dist.get("defend", 0.0)), "action_distribution": dist}
 
@@ -205,7 +207,8 @@ def _patched_train_on_batch(self, batch, **kwargs):
     if _RECORDER is not None and _RECORDER.arm == "no_learning":
         return {"loss": 0.0}
     result = _ORIG_TRAIN_BATCH(self, batch, **kwargs)
-    if _RECORDER is not None:
+    # Successful updates attach replay diagnostics; no-ops/failures return {"loss": 0.0}.
+    if _RECORDER is not None and isinstance(result, dict) and "replay_beta" in result:
         _RECORDER.learn_steps += 1
         agent_id = getattr(self, "_eval_agent_id", None)
         if agent_id:
@@ -251,7 +254,7 @@ def collect_run_metrics(env: Any, recorder: ArmRecorder, steps: int) -> dict[str
     alive = list(getattr(env, "alive_agent_objects", []) or [])
     seen = recorder.seen_agents or {str(getattr(a, "agent_id", "")) for a in agents}
     late = recorder.probe_late or recorder.score_probes(env)
-    early = recorder.probe_early or late
+    early = recorder.probe_early
     n_actions = recorder.n_actions
     return {
         "greedy_agreement": _mean(recorder.agreements),
@@ -260,9 +263,11 @@ def collect_run_metrics(env: Any, recorder: ArmRecorder, steps: int) -> dict[str
         "n_actions": n_actions,
         "n_decisions": len(recorder.agreements),
         "probe_n": len(recorder.probes),
-        "probe_greedy_defend_share_early": float(early.get("defend_share", 0.0)),
-        "probe_greedy_defend_share_late": float(late.get("defend_share", 0.0)),
-        "probe_greedy_action_distribution_early": early.get("action_distribution", {}),
+        "probe_n_evals_early": int(early.get("n_evals", 0)) if early else 0,
+        "probe_n_evals_late": int(late.get("n_evals", 0)),
+        "probe_greedy_defend_share_early": None if not early else early.get("defend_share"),
+        "probe_greedy_defend_share_late": late.get("defend_share"),
+        "probe_greedy_action_distribution_early": early.get("action_distribution", {}) if early else {},
         "probe_greedy_action_distribution_late": late.get("action_distribution", {}),
         "replay_stores": int(recorder.stores),
         "learn_steps": int(recorder.learn_steps),
@@ -303,8 +308,8 @@ def run_arm(arm: str, seed: int, steps: int, environment: str, output_dir: str, 
     return {"seed": int(seed), "arm": arm, "metrics": metrics}
 
 
-def _summarize_metric(values: Sequence[float]) -> dict[str, float]:
-    arr = [float(v) for v in values]
+def _summarize_metric(values: Sequence[float | None]) -> dict[str, float]:
+    arr = [float(v) for v in values if v is not None]
     if not arr:
         return {"mean": 0.0, "ci_low": 0.0, "ci_high": 0.0, "n": 0}
     ci = bootstrap_ci(arr, rng=0, n_bootstrap=500)
@@ -317,7 +322,7 @@ def aggregate_runs(runs: Sequence[dict[str, Any]]) -> dict[str, Any]:
         rows = [run["metrics"] for run in runs if run["arm"] == arm]
         if not rows:
             continue
-        summary[arm] = {key: _summarize_metric([float(row[key]) for row in rows]) for key in SUMMARY_KEYS}
+        summary[arm] = {key: _summarize_metric([row[key] for row in rows]) for key in SUMMARY_KEYS}
         summary[arm]["uniform_entropy"] = float(rows[0]["uniform_entropy"])
     return summary
 

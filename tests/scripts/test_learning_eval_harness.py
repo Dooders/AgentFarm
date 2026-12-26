@@ -10,7 +10,9 @@ from unittest.mock import Mock
 import numpy as np
 import pytest
 
+from farm.core.decision.algorithms.tianshou import TianshouWrapper
 from farm.core.decision.decision import DecisionModule
+from scripts import evaluate_dqn_learning as harness
 from scripts.evaluate_dqn_learning import (
     ARMS,
     PREREGISTERED_SEEDS,
@@ -180,3 +182,64 @@ def test_harness_is_deterministic_for_same_seed():
     second = run_harness(**kwargs)
     assert first["runs"] == second["runs"]
     assert DecisionModule.decide_action.__name__ == "decide_action"
+
+
+def test_score_probes_without_alive_agents_is_missing_not_zero():
+    recorder = ArmRecorder(arm="learning")
+    recorder.probes = [np.zeros((1, 4), dtype=np.float32)]
+    env = Mock()
+    env.alive_agent_objects = []
+    scored = recorder.score_probes(env)
+    assert scored["n_evals"] == 0
+    assert scored["defend_share"] is None
+
+
+def test_missing_early_checkpoint_is_not_filled_from_late():
+    recorder = ArmRecorder(arm="learning")
+    recorder.probe_late = {"n_evals": 4, "defend_share": 0.5, "action_distribution": {"defend": 0.5}}
+    env = Mock()
+    env.agent_objects = []
+    env.alive_agent_objects = []
+    metrics = harness.collect_run_metrics(env, recorder, steps=8)
+    assert metrics["probe_greedy_defend_share_early"] is None
+    assert metrics["probe_greedy_defend_share_late"] == 0.5
+    summary = aggregate_runs([{"seed": 1, "arm": "learning", "metrics": {**_metric_row(), **metrics}}])
+    assert summary["learning"]["probe_greedy_defend_share_early"]["n"] == 0
+
+
+def test_failed_train_on_batch_does_not_count_as_learning():
+    recorder = ArmRecorder(arm="learning")
+    original = harness._ORIG_TRAIN_BATCH
+
+    def _fail(self, batch, **kwargs):
+        return {"loss": 0.0}
+
+    harness._ORIG_TRAIN_BATCH = _fail
+    try:
+        wrapper = Mock()
+        wrapper._eval_agent_id = "a1"
+        with installed_arm("learning", recorder):
+            TianshouWrapper.train_on_batch(wrapper, {})
+        assert recorder.learn_steps == 0
+        assert recorder.trained_agents == set()
+    finally:
+        harness._ORIG_TRAIN_BATCH = original
+
+
+def test_successful_train_on_batch_counts_gradient_step():
+    recorder = ArmRecorder(arm="learning")
+    original = harness._ORIG_TRAIN_BATCH
+
+    def _ok(self, batch, **kwargs):
+        return {"loss": 0.2, "replay_beta": 0.4}
+
+    harness._ORIG_TRAIN_BATCH = _ok
+    try:
+        wrapper = Mock()
+        wrapper._eval_agent_id = "a1"
+        with installed_arm("learning", recorder):
+            TianshouWrapper.train_on_batch(wrapper, {})
+        assert recorder.learn_steps == 1
+        assert recorder.trained_agents == {"a1"}
+    finally:
+        harness._ORIG_TRAIN_BATCH = original
