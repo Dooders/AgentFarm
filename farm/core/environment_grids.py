@@ -164,6 +164,19 @@ class EnvironmentalGridManager:
 
         return tuple(self.layer_names)
 
+    def is_untouched(self, name: str) -> bool:
+        """Return True when ``name`` has never been allocated or written.
+
+        RAM-backed layers stay unallocated until the first write or full-array
+        read, so an untouched layer can be served as a shared zero window.
+        Memmap layers are provisioned up front and are treated as touched.
+        """
+        if name not in self.layer_names:
+            return False
+        if self.has_memmap:
+            return False
+        return name not in self._arrays
+
     def set(self, name: str, data: np.ndarray) -> None:
         """Replace the contents of layer ``name`` with ``data``."""
 

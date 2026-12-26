@@ -23,7 +23,7 @@ python scripts/run_cohort_experiment.py \
   --output-dir experiments/cohort_smoke
 ```
 
-This runs 5 seeds (0, 1, 2, 3, 4) and writes four artifact types to
+This runs 5 seeds (0, 1, 2, 3, 4) and writes five artifact types to
 `experiments/cohort_smoke/`:
 
 | File | Contents |
@@ -31,7 +31,14 @@ This runs 5 seeds (0, 1, 2, 3, 4) and writes four artifact types to
 | `cohort_manifest.json` | Resolved configuration snapshot (written before the run) |
 | `cohort_aggregate.json` | Per-seed detail + aggregate statistics |
 | `cohort_aggregate.csv` | One row per seed (notebook-ready) |
+| `cohort_arm_results.csv` | One row per seed and arm, including controls |
 | `seed_<N>/` | Full per-seed evolution artifacts (same layout as `run_evolution_experiment.py`) |
+
+Each seed also runs `random` and `no_learning` policy controls by default.
+They use the same per-candidate simulation seeds as the evolution treatment.
+The aggregate JSON includes per-control seed results and paired
+`evolution - control` fitness deltas with 95% confidence intervals. Pass
+`control_arms=()` to `CohortRunner` to disable the controls.
 
 ---
 
@@ -89,7 +96,12 @@ convergence, etc.) applies identically to each seed run.
       "elapsed_seconds": 11.9,
       "lower_bound_occupancy": 0.125
     }
-  ]
+  ],
+  "control_arms": ["random", "no_learning"],
+  "control_arm_results": { ... },
+  "control_comparisons": {
+    "random": { "delta_mean": 1.2, "ci95": [0.3, 2.1], "n": 5 }
+  }
 }
 ```
 

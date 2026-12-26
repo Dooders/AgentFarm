@@ -275,6 +275,18 @@ class ChannelHandler(ABC):
                     else:
                         observation[channel_idx, y, x] = value
 
+    def _store_layer_plane(self, observation, channel_idx: int, grid: torch.Tensor) -> None:
+        """Write a local world-layer window into the observation channel.
+
+        Prefers the live dense-plane API so already-local ``(S, S)`` tensors are
+        copied once. Falls back to the sparse-grid / raw-tensor paths so custom
+        observation objects and unit-test doubles keep working.
+        """
+        if hasattr(observation, "_store_dense_plane"):
+            observation._store_dense_plane(channel_idx, grid)
+            return
+        self._safe_store_sparse_grid(observation, channel_idx, grid)
+
     def _safe_store_sparse_grid(self, observation, channel_idx: int, grid: torch.Tensor) -> None:
         """
         Safely store a full grid using sparse storage with fallback to direct tensor access.
@@ -926,17 +938,27 @@ class WorldLayerHandler(ChannelHandler):
         if self.layer_key not in world_layers:
             return
 
+        layer = world_layers[self.layer_key]
+        local_shape = tuple(config.get_local_observation_size())
+        angle = float(kwargs.get("agent_orientation", 0.0) or 0.0) % 360.0
+        # Fast path: already-local windows skip crop/rotate/sparsify and copy
+        # straight into the destination plane.
+        if isinstance(layer, torch.Tensor) and tuple(layer.shape[-2:]) == local_shape and angle == 0.0:
+            final_layer = layer
+            if layer.device != config.device or layer.dtype != config.torch_dtype:
+                final_layer = layer.to(device=config.device, dtype=config.torch_dtype)
+            self._store_layer_plane(observation, channel_idx, final_layer)
+            return
+
         final_layer = _localize_world_layer(
-            world_layers[self.layer_key],
+            layer,
             self.layer_key,
             config,
             agent_world_pos,
             agent_orientation=kwargs.get("agent_orientation", 0.0),
             world_shape=kwargs.get("world_shape"),
         )
-
-        # Use sparse storage utility method for consistent handling
-        self._safe_store_sparse_grid(observation, channel_idx, final_layer)
+        self._store_layer_plane(observation, channel_idx, final_layer)
 
 
 class VisibilityHandler(ChannelHandler):
@@ -988,8 +1010,8 @@ class VisibilityHandler(ChannelHandler):
             dtype=config.torch_dtype,
         )
 
-        # Use sparse storage utility method for consistent handling
-        self._safe_store_sparse_grid(observation, channel_idx, vis)
+        # Visibility is a dense local mask; write the plane directly.
+        self._store_layer_plane(observation, channel_idx, vis)
 
 
 class KnownEmptyHandler(ChannelHandler):
@@ -1137,15 +1159,23 @@ class TransientEventHandler(ChannelHandler):
             # Dense path: identical to WorldLayerHandler.process. The world
             # grid was already decayed at world level, so AgentObservation
             # marks this channel ``world_driven`` and skips per-agent decay.
-            final_layer = _localize_world_layer(
-                world_layers[self.name],
-                self.name,
-                config,
-                agent_world_pos,
-                agent_orientation=kwargs.get("agent_orientation", 0.0),
-                world_shape=kwargs.get("world_shape"),
-            )
-            self._safe_store_sparse_grid(observation, channel_idx, final_layer)
+            layer = world_layers[self.name]
+            local_shape = tuple(config.get_local_observation_size())
+            angle = float(kwargs.get("agent_orientation", 0.0) or 0.0) % 360.0
+            if isinstance(layer, torch.Tensor) and tuple(layer.shape[-2:]) == local_shape and angle == 0.0:
+                final_layer = layer
+                if layer.device != config.device or layer.dtype != config.torch_dtype:
+                    final_layer = layer.to(device=config.device, dtype=config.torch_dtype)
+            else:
+                final_layer = _localize_world_layer(
+                    layer,
+                    self.name,
+                    config,
+                    agent_world_pos,
+                    agent_orientation=kwargs.get("agent_orientation", 0.0),
+                    world_shape=kwargs.get("world_shape"),
+                )
+            self._store_layer_plane(observation, channel_idx, final_layer)
             return
 
         events = kwargs.get(self.data_key, [])
