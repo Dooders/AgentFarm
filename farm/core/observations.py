@@ -1032,13 +1032,45 @@ class AgentObservation:
                     plane[ys_t[mask], xs_t[mask]] = vals_t[mask]
             return
         if isinstance(data, SparsePoints):
+            before_calls = data._apply_calls
+            before_time = data._apply_time_s_total
             data.apply_to_dense(
                 plane,
                 reduction=self._channel_reduction(channel_idx, data),
                 backend=self.config.sparse_backend,
             )
+            delta_calls = data._apply_calls - before_calls
+            delta_time = data._apply_time_s_total - before_time
+            self._metrics["sparse_apply_calls"] += int(delta_calls)
+            self._metrics["sparse_apply_time_s_total"] += float(delta_time)
+            self._metrics["sparse_apply_calls_per_channel"].setdefault(channel_idx, 0)
+            self._metrics["sparse_apply_time_s_total_per_channel"].setdefault(channel_idx, 0.0)
+            self._metrics["sparse_apply_calls_per_channel"][channel_idx] += int(delta_calls)
+            self._metrics["sparse_apply_time_s_total_per_channel"][channel_idx] += float(delta_time)
             return
         plane.copy_(data)
+
+    def _sparsify_grid(self, grid: torch.Tensor) -> Optional[SparsePoints]:
+        """Return SparsePoints when HYBRID sparsification would have stored this grid sparsely."""
+        if self._dense_storage or not bool(getattr(self.config, "grid_sparsify_enabled", True)):
+            return None
+        size = 2 * int(self.config.R) + 1
+        total = max(1, size * size)
+        eps = float(getattr(self.config, "grid_zero_epsilon", 1e-12))
+        nnz = int((grid.abs() > eps).sum().item())
+        if nnz <= 0 or (nnz / float(total)) >= float(getattr(self.config, "grid_sparsify_threshold", 0.5)):
+            return None
+        nz_idx = torch.nonzero(grid.abs() > eps, as_tuple=False)
+        sparse = SparsePoints(self.config.device, self.config.torch_dtype)
+        sparse.indices = nz_idx.t().to(device=self.config.device, dtype=torch.long)
+        sparse.values = grid[nz_idx[:, 0], nz_idx[:, 1]].to(
+            device=self.config.device, dtype=self.config.torch_dtype
+        )
+        try:
+            sparse._reduction = str(getattr(self.config, "grid_sparse_reduction", "overwrite"))
+        except Exception:
+            sparse._reduction = "overwrite"
+        return sparse
 
     def _mirror_dense_plane(self, channel_idx: int) -> None:
         """Keep the HYBRID sparse mirror aligned with the live dense plane."""
@@ -1067,11 +1099,21 @@ class AgentObservation:
                 f"got {tuple(src.shape)}"
             )
         plane.copy_(src)
-        if channel_idx in self._high_freq_indices:
+        if self._dense_storage:
+            pass
+        elif channel_idx in self._high_freq_indices:
             self._prebuilt_dense[channel_idx] = plane.clone()
             self.sparse_channels.pop(channel_idx, None)
         else:
-            self._mirror_dense_plane(channel_idx)
+            sparse = self._sparsify_grid(plane)
+            if sparse is not None:
+                # Match the previous HYBRID rebuild: values at or below epsilon
+                # were dropped before the dense tensor was materialized.
+                eps = float(getattr(self.config, "grid_zero_epsilon", 1e-12))
+                plane.masked_fill_(plane.abs() <= eps, 0)
+                self.sparse_channels[channel_idx] = sparse
+            else:
+                self._mirror_dense_plane(channel_idx)
         self.cache_dirty = True
         if self.config.enable_metrics:
             try:

@@ -212,6 +212,134 @@ def test_sparse_grid_store_during_perceive_updates_live_plane(monkeypatch):
     assert tensor[Channel.KNOWN_EMPTY, 3, 3] == pytest.approx(0.0)
 
 
+def test_sparsified_dynamic_grid_keeps_reduction_and_pruning():
+    config = ObservationConfig(
+        R=2,
+        grid_sparsify_enabled=True,
+        grid_sparsify_threshold=0.5,
+        grid_sparse_reduction="max",
+        gamma_dmg=0.85,
+    )
+    observation = AgentObservation(config)
+    damage = torch.zeros(5, 5)
+    damage[2, 2] = 0.8
+    observation.perceive_world(
+        world_layers={
+            "RESOURCES": torch.zeros(5, 5),
+            "OBSTACLES": torch.zeros(5, 5),
+            "DAMAGE_HEAT": damage,
+        },
+        agent_world_pos=(2, 2),
+        self_hp01=1.0,
+        allies=[],
+        enemies=[],
+    )
+    observation.perceive_world(
+        world_layers={"RESOURCES": torch.zeros(5, 5), "OBSTACLES": torch.zeros(5, 5)},
+        agent_world_pos=(2, 2),
+        self_hp01=1.0,
+        allies=[],
+        enemies=[],
+        recent_damage_world=[(2, 2, 0.1)],
+    )
+    assert observation.tensor()[Channel.DAMAGE_HEAT, 2, 2] == pytest.approx(0.68)
+
+    sparse_known = ObservationConfig(R=3, fov_radius=1, gamma_known=0.1)
+    known = AgentObservation(sparse_known)
+    empty = {"RESOURCES": torch.zeros(7, 7), "OBSTACLES": torch.zeros(7, 7)}
+    known.perceive_world(
+        world_layers=empty,
+        agent_world_pos=(3, 3),
+        self_hp01=1.0,
+        allies=[],
+        enemies=[],
+    )
+    occupied = {"RESOURCES": torch.ones(7, 7), "OBSTACLES": torch.zeros(7, 7)}
+    for _ in range(8):
+        known.perceive_world(
+            world_layers=occupied,
+            agent_world_pos=(3, 3),
+            self_hp01=1.0,
+            allies=[],
+            enemies=[],
+        )
+    assert torch.count_nonzero(known.tensor()[Channel.KNOWN_EMPTY]) == 0
+
+
+def test_dense_high_frequency_events_survive_later_decay():
+    config = ObservationConfig(
+        R=2,
+        storage_mode=StorageMode.DENSE,
+        high_frequency_channels=["DAMAGE_HEAT"],
+        gamma_dmg=0.85,
+    )
+    observation = AgentObservation(config)
+    damage = torch.zeros(5, 5)
+    damage[2, 2] = 0.8
+    observation.perceive_world(
+        world_layers={
+            "RESOURCES": torch.zeros(5, 5),
+            "OBSTACLES": torch.zeros(5, 5),
+            "DAMAGE_HEAT": damage,
+        },
+        agent_world_pos=(2, 2),
+        self_hp01=1.0,
+        allies=[],
+        enemies=[],
+    )
+    observation.perceive_world(
+        world_layers={"RESOURCES": torch.zeros(5, 5), "OBSTACLES": torch.zeros(5, 5)},
+        agent_world_pos=(2, 2),
+        self_hp01=1.0,
+        allies=[],
+        enemies=[],
+        recent_damage_world=[(2, 2, 0.1)],
+    )
+    observation.perceive_world(
+        world_layers={"RESOURCES": torch.zeros(5, 5), "OBSTACLES": torch.zeros(5, 5)},
+        agent_world_pos=(2, 2),
+        self_hp01=1.0,
+        allies=[],
+        enemies=[],
+        recent_damage_world=[],
+    )
+    assert observation.tensor()[Channel.DAMAGE_HEAT, 2, 2] == pytest.approx(0.085)
+    assert Channel.DAMAGE_HEAT not in observation._prebuilt_dense
+
+
+def test_sparsify_drops_effective_zero_resource_values():
+    config = ObservationConfig(R=2, grid_sparsify_enabled=True, grid_sparsify_threshold=0.5)
+    observation = AgentObservation(config)
+    resources = torch.zeros(5, 5)
+    resources[0, 0] = 0.5
+    resources[0, 1] = 5e-13
+    observation.perceive_world(
+        world_layers={"RESOURCES": resources, "OBSTACLES": torch.zeros(5, 5)},
+        agent_world_pos=(2, 2),
+        self_hp01=1.0,
+        allies=[],
+        enemies=[],
+    )
+    tensor = observation.tensor()
+    assert tensor[Channel.RESOURCES, 0, 0] == pytest.approx(0.5)
+    assert tensor[Channel.RESOURCES, 0, 1] == pytest.approx(0.0)
+
+
+def test_perceive_world_records_sparse_apply_metrics():
+    config = ObservationConfig(R=2, enable_metrics=True)
+    observation = AgentObservation(config)
+    observation.perceive_world(
+        world_layers={"RESOURCES": torch.zeros(5, 5), "OBSTACLES": torch.zeros(5, 5)},
+        agent_world_pos=(2, 2),
+        self_hp01=1.0,
+        allies=[(2, 2, 0.5)],
+        enemies=[],
+    )
+    metrics = observation.get_metrics()
+    assert metrics["sparse_apply_calls"] >= 1
+    assert metrics["dense_rebuilds"] == 0
+
+
 def test_hybrid_grid_sparsify_and_sparse_metrics_still_work():
     config = ObservationConfig(
         R=2,
