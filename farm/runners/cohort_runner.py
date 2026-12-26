@@ -137,6 +137,10 @@ class CohortAggregateResult:
         Total wall-clock time for the whole cohort.
     ``seed_results``
         Per-seed detail as a list of :class:`CohortSeedResult` mappings.
+    ``control_arm_results``
+        Per-seed detail for each configured policy-control arm.
+    ``control_comparisons``
+        Paired ``evolution - control`` fitness mean differences and 95 % CIs.
     ``config``
         Serialised :class:`~farm.runners.EvolutionExperimentConfig`
         template (seed field reflects the template value, *not* individual
@@ -256,6 +260,9 @@ class CohortRunner:
         Root directory for artifacts.  A ``seed_<N>/`` sub-directory is
         created for each run, and the aggregate artifacts are written to
         the root.  When ``None`` no artifacts are persisted.
+    control_arms:
+        Policy controls to run on the same candidate seeds as evolution.
+        Supported values are ``"random"`` and ``"no_learning"``.
     """
 
     def __init__(
@@ -271,6 +278,8 @@ class CohortRunner:
     ) -> None:
         if not seeds:
             raise ValueError("seeds must be a non-empty list.")
+        if len(set(control_arms)) != len(control_arms):
+            raise ValueError("control_arms must not contain duplicates.")
         invalid_control_arms = set(control_arms) - set(CONTROL_ARM_NAMES)
         if invalid_control_arms:
             raise ValueError(
@@ -356,7 +365,7 @@ class CohortRunner:
             logger.info(
                 "cohort_seed_complete",
                 seed=seed,
-                best_fitness=best_fitness,
+                best_fitness=seed_result.best_fitness,
                 converged=result.converged,
                 convergence_reason=result.convergence_reason,
                 elapsed_seconds=seed_result.elapsed_seconds,
@@ -451,7 +460,7 @@ class CohortRunner:
                 + generation * self.experiment_config_template.population_size
                 + member_index
             )
-            run_dir = self.experiment_config_template.output_dir
+            run_dir = experiment.config.output_dir
             if run_dir:
                 run_dir = os.path.join(
                     run_dir, f"generation_{generation}", candidate.candidate_id
@@ -463,6 +472,9 @@ class CohortRunner:
                 save_config=False,
                 seed=simulation_seed,
                 on_environment_ready=lambda env: _apply_control_arm(
+                    env, arm, simulation_seed
+                ),
+                on_step_end=lambda env, _step: _apply_control_arm(
                     env, arm, simulation_seed
                 ),
             )
@@ -570,6 +582,7 @@ class CohortRunner:
             "mean_elapsed_seconds": aggregate.mean_elapsed_seconds,
             "total_elapsed_seconds": aggregate.total_elapsed_seconds,
             "seed_results": [asdict(sr) for sr in aggregate.seed_results],
+            "control_arms": list(aggregate.control_arm_results),
             "control_arm_results": {
                 arm: [asdict(sr) for sr in results]
                 for arm, results in aggregate.control_arm_results.items()
@@ -638,23 +651,35 @@ def _replace_seed(
 def _apply_control_arm(environment: Any, arm: str, seed: int) -> None:
     """Install the requested policy control on every agent in an environment."""
     if arm == "random":
-        rng = random.Random(seed)
-        for agent in list(environment.alive_agent_objects):
+        for index, agent in enumerate(list(environment.alive_agent_objects)):
             behavior = getattr(agent, "behavior", None)
             if behavior is None:
                 continue
+            if getattr(behavior, "_control_arm", None) != arm:
+                rng = random.Random(seed + index)
 
-            def _random_action(_behavior, core, _state, enabled_actions=None):
-                available = enabled_actions or core.actions
-                return rng.choice(available)
+                def _random_action(
+                    _behavior, core, _state, enabled_actions=None, _rng=rng
+                ):
+                    available = enabled_actions or core.actions
+                    return _rng.choice(available)
 
-            behavior.decide_action = MethodType(_random_action, behavior)
+                behavior.decide_action = MethodType(_random_action, behavior)
+                behavior._control_arm = arm
+            _disable_learning(agent)
     elif arm == "no_learning":
         for agent in list(environment.alive_agent_objects):
-            behavior = getattr(agent, "behavior", None)
-            decision_module = getattr(behavior, "decision_module", None)
-            if decision_module is not None:
-                decision_module.train_if_ready = lambda: False
+            _disable_learning(agent)
+
+
+def _disable_learning(agent: Any) -> None:
+    behavior = getattr(agent, "behavior", None)
+    decision_module = getattr(behavior, "decision_module", None)
+    if decision_module is not None and not getattr(
+        decision_module, "_control_learning_disabled", False
+    ):
+        decision_module.train_if_ready = lambda: False
+        decision_module._control_learning_disabled = True
 
 
 def _paired_fitness_comparison(

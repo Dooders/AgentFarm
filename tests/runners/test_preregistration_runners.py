@@ -317,7 +317,13 @@ def test_intrinsic_goals_writes_manifest_before_simulation():
         manifest = _load_manifest(output_dir)
         assert manifest["runner"] == "IntrinsicGoalsExperiment"
         assert manifest["planned_analysis"] == "paired_ttest"
-        assert manifest["arms"] == ["uniform", "shared", "unique"]
+        assert manifest["arms"] == [
+            "uniform",
+            "shared",
+            "unique",
+            "random",
+            "no_learning",
+        ]
         assert manifest["seeds"] == [2]
 
 

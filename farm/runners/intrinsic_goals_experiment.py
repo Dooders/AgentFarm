@@ -12,14 +12,18 @@ by :meth:`farm.core.agent.core.AgentCore._calculate_reward`.  Those genes are
 heritable and mutate on reproduction just like every other gene, so a diverse
 set of goals seeded at *t=0* co-evolves with survival.
 
-The experiment runs two arms with *identical* seeds and configuration so the
-only difference is the agents' objectives:
+The experiment runs three goal arms with *identical* seeds and configuration:
 
 - ``uniform``  — every agent shares the default reward function (the historical
   AgentFarm reward).  This is the control.
+- ``shared``   — every agent shares one sampled reward function.
 - ``unique``   — every initial agent is given an independently sampled reward
   function, so each one optimizes for a genuinely different goal.  Offspring
   inherit and mutate their parent's goal.
+
+By default, each replicate also runs ``random`` and ``no_learning`` policy
+controls with the same seed.  The random control chooses uniformly among
+enabled actions; both controls disable policy-learning updates.
 
 For each arm the runner records per-step population, action-mix, and goal-gene
 trajectories, then writes a JSON summary and (when matplotlib is available) a
@@ -38,6 +42,7 @@ import random
 import statistics
 from collections import Counter
 from dataclasses import dataclass, field
+from types import MethodType
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 import numpy as np
@@ -83,7 +88,9 @@ TRACKED_ACTIONS: Tuple[str, ...] = (
 # population-mean objective off the tuned default (the "mean shift"); comparing
 # ``unique`` to ``shared`` isolates pure goal heterogeneity.
 BASELINE_ARM: str = "uniform"
-ARM_NAMES: Tuple[str, ...] = ("uniform", "shared", "unique")
+GOAL_ARM_NAMES: Tuple[str, ...] = ("uniform", "shared", "unique")
+CONTROL_ARM_NAMES: Tuple[str, ...] = ("random", "no_learning")
+ARM_NAMES: Tuple[str, ...] = (*GOAL_ARM_NAMES, *CONTROL_ARM_NAMES)
 
 # Paired contrasts computed during aggregation, mapping a contrast name to its
 # ``(baseline, treatment)`` arm pair.  Each delta is ``treatment - baseline``.
@@ -91,6 +98,8 @@ ARM_CONTRASTS: Dict[str, Tuple[str, str]] = {
     "unique_minus_uniform": ("uniform", "unique"),
     "shared_minus_uniform": ("uniform", "shared"),
     "unique_minus_shared": ("shared", "unique"),
+    "unique_minus_random": ("random", "unique"),
+    "unique_minus_no_learning": ("no_learning", "unique"),
 }
 
 
@@ -187,6 +196,39 @@ def assign_shared_goal(
     return count
 
 
+def _apply_control_arm(environment: Any, arm: str, seed: int) -> None:
+    """Install the requested policy control on every agent in an environment."""
+    if arm == "random":
+        for index, agent in enumerate(list(environment.alive_agent_objects)):
+            behavior = getattr(agent, "behavior", None)
+            if behavior is None:
+                continue
+            if getattr(behavior, "_control_arm", None) != arm:
+                rng = random.Random(seed + index)
+
+                def _random_action(
+                    _behavior, core, _state, enabled_actions=None, _rng=rng
+                ):
+                    return _rng.choice(enabled_actions or core.actions)
+
+                behavior.decide_action = MethodType(_random_action, behavior)
+                behavior._control_arm = arm
+            _disable_learning(agent)
+    elif arm == "no_learning":
+        for agent in list(environment.alive_agent_objects):
+            _disable_learning(agent)
+
+
+def _disable_learning(agent: Any) -> None:
+    behavior = getattr(agent, "behavior", None)
+    decision_module = getattr(behavior, "decision_module", None)
+    if decision_module is not None and not getattr(
+        decision_module, "_control_learning_disabled", False
+    ):
+        decision_module.train_if_ready = lambda: False
+        decision_module._control_learning_disabled = True
+
+
 @dataclass(frozen=True)
 class IntrinsicGoalsExperimentConfig:
     """Configuration for :class:`IntrinsicGoalsExperiment`."""
@@ -228,6 +270,7 @@ class IntrinsicGoalsExperimentConfig:
     # ceiling and masks the population-suppression effect; raising it restores
     # the boom/bust regime in which that effect was originally characterized.
     max_population: Optional[int] = None
+    control_arms: Tuple[str, ...] = CONTROL_ARM_NAMES
 
     def __post_init__(self) -> None:
         if self.num_steps <= 0:
@@ -236,6 +279,14 @@ class IntrinsicGoalsExperimentConfig:
             raise ValueError("record_interval must be positive.")
         if self.num_replicates <= 0:
             raise ValueError("num_replicates must be positive.")
+        if len(set(self.control_arms)) != len(self.control_arms):
+            raise ValueError("control_arms must not contain duplicates.")
+        invalid_control_arms = set(self.control_arms) - set(CONTROL_ARM_NAMES)
+        if invalid_control_arms:
+            raise ValueError(
+                f"Unsupported control arms: {sorted(invalid_control_arms)}. "
+                f"Choose from {list(CONTROL_ARM_NAMES)}."
+            )
         object.__setattr__(self, "mutation_mode", MutationMode(self.mutation_mode))
         object.__setattr__(self, "boundary_mode", BoundaryMode(self.boundary_mode))
 
@@ -355,10 +406,12 @@ class IntrinsicGoalsExperiment:
         """Run every paired replicate and write the summary + figure(s)."""
         os.makedirs(self.config.output_dir, exist_ok=True)
         seeds = [self.config.seed + index for index in range(self.config.num_replicates)]
+        arm_names = (*GOAL_ARM_NAMES, *self.config.control_arms)
+        contrasts = self._active_contrasts(arm_names)
         record_preregistration(
             self.config.output_dir,
             runner="IntrinsicGoalsExperiment",
-            arms=list(ARM_NAMES),
+            arms=list(arm_names),
             seeds=seeds,
             primary_endpoint=primary_endpoint or "final_population",
             planned_analysis=planned_analysis or "paired_ttest",
@@ -367,6 +420,7 @@ class IntrinsicGoalsExperiment:
                 "num_steps": self.config.num_steps,
                 "num_replicates": self.config.num_replicates,
                 "goal_genes": list(self.config.goal_genes),
+                "control_arms": list(self.config.control_arms),
             },
         )
 
@@ -379,7 +433,7 @@ class IntrinsicGoalsExperiment:
                 seed=seed,
                 total=self.config.num_replicates,
             )
-            replicates.append(self._run_replicate(index, seed))
+            replicates.append(self._run_replicate(index, seed, arm_names, contrasts))
 
         first = replicates[0]
         aggregate = (
@@ -398,7 +452,8 @@ class IntrinsicGoalsExperiment:
                 "num_steps": self.config.num_steps,
                 "seed": self.config.seed,
                 "num_replicates": self.config.num_replicates,
-                "arms": list(ARM_NAMES),
+                "arms": list(arm_names),
+                "control_arms": list(self.config.control_arms),
                 "goal_genes": list(self.config.goal_genes),
                 "mutation_rate": self.config.mutation_rate,
                 "mutation_scale": self.config.mutation_scale,
@@ -409,14 +464,14 @@ class IntrinsicGoalsExperiment:
                 {
                     "index": rep.index,
                     "seed": rep.seed,
-                    **{arm: rep.arms[arm].summary() for arm in ARM_NAMES},
+                    **{arm: rep.arms[arm].summary() for arm in arm_names},
                     "comparisons": rep.comparisons,
                 }
                 for rep in replicates
             ],
             "aggregate": aggregate,
             # Top-level convenience mirror of the first replicate.
-            **{arm: first.arms[arm].summary() for arm in ARM_NAMES},
+            **{arm: first.arms[arm].summary() for arm in arm_names},
             "comparisons": first.comparisons,
         }
         result.summary_path = os.path.join(
@@ -438,21 +493,31 @@ class IntrinsicGoalsExperiment:
         )
         return result
 
-    def _run_replicate(self, index: int, seed: int) -> ReplicateResult:
+    def _run_replicate(
+        self,
+        index: int,
+        seed: int,
+        arm_names: Optional[Sequence[str]] = None,
+        contrasts: Optional[Dict[str, Tuple[str, str]]] = None,
+    ) -> ReplicateResult:
         """Run every arm with a single shared seed and pair their results."""
+        if arm_names is None:
+            arm_names = (*GOAL_ARM_NAMES, *self.config.control_arms)
+        if contrasts is None:
+            contrasts = self._active_contrasts(arm_names)
         if self.config.num_replicates > 1:
             rep_dir = os.path.join(self.config.output_dir, f"rep_{index:02d}")
         else:
             rep_dir = self.config.output_dir
         os.makedirs(rep_dir, exist_ok=True)
 
-        arms = {
-            arm_name: self._run_arm(arm_name, arm_name, seed, rep_dir)
-            for arm_name in ARM_NAMES
-        }
+        arms = {}
+        for arm_name in arm_names:
+            goal_mode = arm_name if arm_name in GOAL_ARM_NAMES else BASELINE_ARM
+            arms[arm_name] = self._run_arm(arm_name, goal_mode, seed, rep_dir)
         comparisons = {
             contrast: self._build_comparison(arms[baseline], arms[treatment])
-            for contrast, (baseline, treatment) in ARM_CONTRASTS.items()
+            for contrast, (baseline, treatment) in contrasts.items()
         }
         return ReplicateResult(
             index=index,
@@ -460,6 +525,17 @@ class IntrinsicGoalsExperiment:
             arms=arms,
             comparisons=comparisons,
         )
+
+    @staticmethod
+    def _active_contrasts(
+        arm_names: Sequence[str],
+    ) -> Dict[str, Tuple[str, str]]:
+        available = set(arm_names)
+        return {
+            name: pair
+            for name, pair in ARM_CONTRASTS.items()
+            if set(pair).issubset(available)
+        }
 
     # ------------------------------------------------------------------
     # Internals
@@ -522,6 +598,8 @@ class IntrinsicGoalsExperiment:
             nonlocal prev_ids
             environment.intrinsic_evolution_policy = policy
             environment.intrinsic_evolution_rng = random.Random(seed)
+            if arm_name in CONTROL_ARM_NAMES:
+                _apply_control_arm(environment, arm_name, seed)
             if goal_mode == "unique":
                 n = assign_unique_goals(environment, goal_rng, self.config.goal_genes)
                 logger.info(
@@ -537,6 +615,8 @@ class IntrinsicGoalsExperiment:
 
         def _on_step_end(environment: Any, step: int) -> None:
             nonlocal prev_ids
+            if arm_name in CONTROL_ARM_NAMES:
+                _apply_control_arm(environment, arm_name, seed)
             if step % self.config.record_interval != 0:
                 return
             alive = list(environment.alive_agent_objects)
@@ -710,7 +790,7 @@ class IntrinsicGoalsExperiment:
         """
         arm_metrics: Dict[str, List[Dict[str, float]]] = {
             arm: [self._scalar_metrics(rep.arms[arm].summary()) for rep in replicates]
-            for arm in ARM_NAMES
+            for arm in replicates[0].arms
         }
         metric_names = list(next(iter(arm_metrics.values()))[0].keys())
         n = len(replicates)
@@ -731,16 +811,17 @@ class IntrinsicGoalsExperiment:
                 name: np.array([m[name] for m in arm_metrics[arm]], dtype=float)
                 for name in metric_names
             }
-            for arm in ARM_NAMES
+            for arm in arm_metrics
         }
 
         per_arm: Dict[str, Dict[str, Any]] = {
             arm: {name: _describe(arm_vals[arm][name]) for name in metric_names}
-            for arm in ARM_NAMES
+            for arm in arm_vals
         }
 
         paired: Dict[str, Dict[str, Any]] = {}
-        for contrast, (baseline, treatment) in ARM_CONTRASTS.items():
+        contrasts = self._active_contrasts(tuple(arm_vals))
+        for contrast, (baseline, treatment) in contrasts.items():
             paired[contrast] = {
                 name: self._paired_record(
                     arm_vals[baseline][name], arm_vals[treatment][name], n
@@ -751,8 +832,8 @@ class IntrinsicGoalsExperiment:
         return {
             "num_replicates": n,
             "seeds": [rep.seed for rep in replicates],
-            "arms": list(ARM_NAMES),
-            "contrasts": {c: list(pair) for c, pair in ARM_CONTRASTS.items()},
+            "arms": list(arm_vals),
+            "contrasts": {c: list(pair) for c, pair in contrasts.items()},
             "per_arm": per_arm,
             "paired_deltas": paired,
         }
@@ -767,13 +848,20 @@ class IntrinsicGoalsExperiment:
             logger.warning("intrinsic_goals_plot_skipped", reason=str(exc))
             return None
 
-        arm_colors = {"uniform": "#1f77b4", "shared": "#ff7f0e", "unique": "#d62728"}
+        arm_colors = {
+            "uniform": "#1f77b4",
+            "shared": "#ff7f0e",
+            "unique": "#d62728",
+            "random": "#2ca02c",
+            "no_learning": "#9467bd",
+        }
         unique = arms["unique"]
+        arm_names = tuple(arms)
 
         fig, axes = plt.subplots(2, 2, figsize=(13, 9))
 
         ax = axes[0][0]
-        for arm_name in ARM_NAMES:
+        for arm_name in arm_names:
             arm = arms[arm_name]
             ax.plot(
                 arm.steps,
@@ -790,8 +878,12 @@ class IntrinsicGoalsExperiment:
         ax = axes[0][1]
         actions = list(TRACKED_ACTIONS)
         x = range(len(actions))
-        offsets = {"uniform": -0.25, "shared": 0.0, "unique": 0.25}
-        for arm_name in ARM_NAMES:
+        offsets = {
+            arm: (index - (len(arm_names) - 1) / 2) * 0.18
+            for index, arm in enumerate(arm_names)
+        }
+        bar_width = min(0.8 / len(arm_names), 0.25)
+        for arm_name in arm_names:
             arm = arms[arm_name]
             share = [
                 statistics.mean(arm.action_mix[a]) if arm.action_mix.get(a) else 0.0
@@ -800,7 +892,7 @@ class IntrinsicGoalsExperiment:
             ax.bar(
                 [i + offsets[arm_name] for i in x],
                 share,
-                width=0.25,
+                width=bar_width,
                 label=arm_name,
                 color=arm_colors[arm_name],
             )
@@ -857,29 +949,38 @@ class IntrinsicGoalsExperiment:
             logger.warning("intrinsic_goals_plot_skipped", reason=str(exc))
             return None
 
-        arm_colors = {"uniform": "#1f77b4", "shared": "#ff7f0e", "unique": "#d62728"}
+        arm_colors = {
+            "uniform": "#1f77b4",
+            "shared": "#ff7f0e",
+            "unique": "#d62728",
+            "random": "#2ca02c",
+            "no_learning": "#9467bd",
+        }
         contrast_colors = {
             "unique_minus_uniform": "#d62728",
             "shared_minus_uniform": "#ff7f0e",
             "unique_minus_shared": "#9467bd",
+            "unique_minus_random": "#2ca02c",
+            "unique_minus_no_learning": "#17becf",
         }
 
         fig, axes = plt.subplots(2, 2, figsize=(14, 10))
 
         # 1) Population over time: mean +/- std band across replicates, per arm.
         ax = axes[0][0]
+        arm_names = tuple(aggregate["arms"])
         max_len = max(
-            len(r.arms[arm].population) for r in replicates for arm in ARM_NAMES
+            len(r.arms[arm].population) for r in replicates for arm in arm_names
         )
         steps = None
         for r in replicates:
-            for arm in ARM_NAMES:
+            for arm in arm_names:
                 if len(r.arms[arm].population) == max_len:
                     steps = r.arms[arm].steps
                     break
             if steps is not None:
                 break
-        for arm_name in ARM_NAMES:
+        for arm_name in arm_names:
             stack = np.zeros((len(replicates), max_len), dtype=float)
             for i, r in enumerate(replicates):
                 pop = r.arms[arm_name].population
@@ -900,15 +1001,19 @@ class IntrinsicGoalsExperiment:
         actions = list(TRACKED_ACTIONS)
         per_arm = aggregate["per_arm"]
         x = np.arange(len(actions))
-        offsets = {"uniform": -0.25, "shared": 0.0, "unique": 0.25}
-        for arm_name in ARM_NAMES:
+        offsets = {
+            arm: (index - (len(arm_names) - 1) / 2) * 0.18
+            for index, arm in enumerate(arm_names)
+        }
+        bar_width = min(0.8 / len(arm_names), 0.25)
+        for arm_name in arm_names:
             means = [per_arm[arm_name][f"action_share[{a}]"]["mean"] for a in actions]
             stds = [per_arm[arm_name][f"action_share[{a}]"]["std"] for a in actions]
             ax.bar(
                 x + offsets[arm_name],
                 means,
                 yerr=stds,
-                width=0.25,
+                width=bar_width,
                 label=arm_name,
                 color=arm_colors[arm_name],
                 capsize=3,
@@ -930,7 +1035,7 @@ class IntrinsicGoalsExperiment:
         ]
         paired = aggregate["paired_deltas"]
         y = np.arange(len(key_metrics))
-        contrasts = list(ARM_CONTRASTS)
+        contrasts = list(aggregate["paired_deltas"])
         bar_h = 0.8 / len(contrasts)
         for j, contrast in enumerate(contrasts):
             block = paired[contrast]
