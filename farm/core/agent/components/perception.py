@@ -65,6 +65,13 @@ class PerceptionComponent(AgentComponent):
             "last_position": None,
             "last_radius": None,
         }
+        # Reused local world-layer buffers. Handlers copy these planes into the
+        # observation, so the same storage can be rewritten every tick.
+        self._layer_buffer_key: Optional[tuple] = None
+        self._resource_np: Optional[np.ndarray] = None
+        self._resource_layer: Optional[torch.Tensor] = None
+        self._obstacles_layer: Optional[torch.Tensor] = None
+        self._terrain_layer: Optional[torch.Tensor] = None
 
     def attach(self, core) -> None:
         """Attach to core and initialize observation system."""
@@ -244,6 +251,17 @@ class PerceptionComponent(AgentComponent):
         self.last_perception = PerceptionData(perception)
         return self.last_perception
 
+    def _ensure_world_layer_buffers(self, size: int, device: str) -> None:
+        """Allocate or reuse the per-agent local layer buffers for ``size``."""
+        key = (int(size), str(device))
+        if self._layer_buffer_key == key and self._resource_layer is not None:
+            return
+        self._layer_buffer_key = key
+        self._resource_np = np.zeros((size, size), dtype=np.float32)
+        self._resource_layer = torch.zeros((size, size), dtype=torch.float32, device=device)
+        self._obstacles_layer = torch.zeros((size, size), dtype=torch.float32, device=device)
+        self._terrain_layer = torch.zeros((size, size), dtype=torch.float32, device=device)
+
     def _create_world_layers(self, device: str = "cpu") -> Dict[str, torch.Tensor]:
         """
         Create world layers for the observation system.
@@ -261,14 +279,17 @@ class PerceptionComponent(AgentComponent):
         # treat any other shape as a full world grid and crop it at world coordinates.
         R = self.observation_radius
         S = 2 * R + 1
+        self._ensure_world_layer_buffers(S, device)
 
         if not self.core or not hasattr(self.core, "environment") or not self.core.environment:
             # Return empty layers if no environment
-            empty_layer = torch.zeros((S, S), dtype=torch.float32, device=device)
+            self._resource_layer.zero_()
+            self._obstacles_layer.zero_()
+            self._terrain_layer.zero_()
             return {
-                "RESOURCES": empty_layer,
-                "OBSTACLES": empty_layer,
-                "TERRAIN_COST": empty_layer,
+                "RESOURCES": self._resource_layer,
+                "OBSTACLES": self._obstacles_layer,
+                "TERRAIN_COST": self._terrain_layer,
             }
 
         env = self.core.environment
@@ -335,14 +356,16 @@ class PerceptionComponent(AgentComponent):
                 window_np = env.resource_manager.get_resource_window(y0, y1, x0, x1, normalize=True)
                 # Convert to torch tensor of correct dtype/device with minimal copies
                 if window_np.dtype == np.float32:
-                    resource_local = torch.from_numpy(window_np).to(device=device)
+                    window_tensor = torch.from_numpy(window_np).to(device=device)
                 else:
-                    resource_local = torch.tensor(
+                    window_tensor = torch.tensor(
                         window_np,
                         dtype=torch.float32,
                         device=device,
                         copy=False,
                     )
+                self._resource_layer.copy_(window_tensor)
+                resource_local = self._resource_layer
             else:
                 # Cover the square Chebyshev window from the continuous agent
                 # pose, including resources inside corner cells. Bilinear
@@ -360,7 +383,8 @@ class PerceptionComponent(AgentComponent):
         # arrays) so results are bit-identical to the previous torch-backed
         # accumulation, while avoiding slow per-element torch index writes.
         if not used_memmap and use_bilinear:
-            resource_np = np.zeros((S, S), dtype=np.float32)
+            resource_np = self._resource_np
+            resource_np.fill(0.0)
             _tb0 = _time.perf_counter()
             for res in nearby_resources:
                 # Convert world to local continuous coords where (R, R) is agent center
@@ -377,9 +401,11 @@ class PerceptionComponent(AgentComponent):
                 self._perception_profile["bilinear_points"] += 4
             _tb1 = _time.perf_counter()
             self._perception_profile["bilinear_time_s"] += max(0.0, _tb1 - _tb0)
-            resource_local = torch.from_numpy(resource_np).to(device=device)
+            self._resource_layer.copy_(torch.from_numpy(resource_np).to(device=device))
+            resource_local = self._resource_layer
         elif not used_memmap:
-            resource_np = np.zeros((S, S), dtype=np.float32)
+            resource_np = self._resource_np
+            resource_np.fill(0.0)
             _tn0 = _time.perf_counter()
             for res in nearby_resources:
                 rx, ry = discretize_position_continuous(res.position, (width, height), discretization_method)
@@ -390,22 +416,25 @@ class PerceptionComponent(AgentComponent):
                     self._perception_profile["nearest_points"] += 1
             _tn1 = _time.perf_counter()
             self._perception_profile["nearest_time_s"] += max(0.0, _tn1 - _tn0)
-            resource_local = torch.from_numpy(resource_np).to(device=device)
+            self._resource_layer.copy_(torch.from_numpy(resource_np).to(device=device))
+            resource_local = self._resource_layer
 
         # Guaranteed fallback: the memmap branch can raise (leaving
         # ``used_memmap`` set but ``resource_local`` unassigned), in which case
         # an all-zero resource layer matches the previous behavior.
         if resource_local is None:
-            resource_local = torch.zeros((S, S), dtype=torch.float32, device=device)
+            self._resource_layer.zero_()
+            resource_local = self._resource_layer
 
-        # Create empty layers for obstacles and terrain cost
-        obstacles_local = torch.zeros_like(resource_local)
-        terrain_cost_local = torch.zeros_like(resource_local)
+        # Live perception still leaves OBSTACLES / TERRAIN_COST empty. Reading
+        # environmental_grids is deferred to a later change; reuse zero windows.
+        self._obstacles_layer.zero_()
+        self._terrain_layer.zero_()
 
         return {
             "RESOURCES": resource_local,
-            "OBSTACLES": obstacles_local,
-            "TERRAIN_COST": terrain_cost_local,
+            "OBSTACLES": self._obstacles_layer,
+            "TERRAIN_COST": self._terrain_layer,
         }
 
     def get_observation_tensor(self, device: torch.device = None) -> torch.Tensor:
