@@ -18,6 +18,9 @@
   <link rel="canonical" href="{{ page.url | absolute_url | xml_escape }}" />
   <link rel="icon" type="image/svg+xml" href="{{ '/assets/favicon.svg' | relative_url }}" />
   <link rel="stylesheet" href="{{ '/assets/css/agentfarm.css' | relative_url }}" />
+  {% if page.layout == "explainer" %}
+  <link rel="stylesheet" href="{{ '/assets/css/explainer.css' | relative_url }}" />
+  {% endif %}
   {% if page.plain_version %}
   <script>
     (function () {
@@ -51,7 +54,7 @@
   </aside>
 
   <main id="content" class="site-main">
-    {% unless page.layout == "home" %}
+    {% unless page.layout == "home" or page.layout == "explainer" %}
       <div class="container">
         <div class="docs-shell">
           <aside class="toc-sidebar" data-toc-sidebar hidden>
@@ -106,6 +109,9 @@
   <script src="{{ '/assets/js/nav.js' | relative_url }}"></script>
   <script src="{{ '/assets/js/devlog-view.js' | relative_url }}"></script>
   <script src="{{ '/assets/js/toc.js' | relative_url }}"></script>
+  {% if page.layout == "explainer" %}
+  <script src="{{ '/assets/js/explainer.js' | relative_url }}"></script>
+  {% endif %}
   <script src="https://cdn.jsdelivr.net/npm/mermaid@10.9.8/dist/mermaid.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/svg-pan-zoom@3.6.2/dist/svg-pan-zoom.min.js"></script>
   <script src="{{ '/assets/js/mermaid-init.js' | relative_url }}"></script>

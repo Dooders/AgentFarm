@@ -1,0 +1,160 @@
+---
+layout: explainer
+title: What is an agent?
+description: The parts of an AgentFarm agent, what each one does, and one agent's life from first step to last.
+lede: A body with needs, a brain that picks one action every step, and a set of genes that tunes the brain.
+deeper:
+  - title: "Architecture: how the pieces fit together"
+    url: /concepts/architecture/
+  - title: "Actions: what each of the eight choices does"
+    url: /concepts/actions/
+  - title: Glossary
+    url: /reference/glossary/
+next:
+  title: How does an agent learn?
+  url: /how-it-works/how-does-an-agent-learn/
+---
+
+<div class="anatomy" data-parts>
+  <div class="anatomy__figure" role="group" aria-label="The parts of an agent">
+    <svg aria-hidden="true" viewBox="0 0 100 100">
+      <circle class="anatomy__body" cx="50" cy="50" r="48.5"></circle>
+      <path class="anatomy__wires" d="M50 41 L50 13 M50 41 L76 27 M50 41 L82 57 M50 41 L67 82 M50 41 L33 82 M50 41 L18 57 M50 41 L24 27"></path>
+      <path class="anatomy__gene-wire" d="M50 68 V54"></path>
+      <circle class="mark-agent" cx="50" cy="41" r="15"></circle>
+    </svg>
+    <button type="button" class="part part--brain" data-part="brain" aria-pressed="true">Brain</button>
+    <button type="button" class="part part--genes" data-part="genes" aria-pressed="false">Genes</button>
+    <button type="button" class="part" style="left: 50%; top: 13%" data-part="senses" aria-pressed="false">Senses</button>
+    <button type="button" class="part" style="left: 76%; top: 27%" data-part="moves" aria-pressed="false">Moves</button>
+    <button type="button" class="part" style="left: 82%; top: 57%" data-part="eats" aria-pressed="false">Eats</button>
+    <button type="button" class="part" style="left: 67%; top: 82%" data-part="fights" aria-pressed="false">Fights</button>
+    <button type="button" class="part" style="left: 33%; top: 82%" data-part="breeds" aria-pressed="false">Breeds</button>
+    <button type="button" class="part" style="left: 18%; top: 57%" data-part="talks" aria-pressed="false">Talks</button>
+    <button type="button" class="part" style="left: 24%; top: 27%" data-part="scores" aria-pressed="false">Keeps score</button>
+  </div>
+
+  <div class="anatomy__text" aria-live="polite">
+    <section class="anatomy__part" data-part-text="brain">
+      <h2 class="explainer__h2">The brain picks one action</h2>
+      <p>Every agent has a brain of its own, and nothing is shared between them. A newborn picks at random. As it ages it relies more and more on its own best guess.</p>
+      <dl class="facts">
+        <div><dt>Actions to choose from</dt><dd>8</dd></div>
+        <div><dt>Kind of brain</dt><dd>Small neural network</dd></div>
+        <div><dt>Choices made at random at birth</dt><dd>All</dd></div>
+        <div><dt>Choices made at random after 919 steps</dt><dd>1 in 100</dd></div>
+      </dl>
+      <a href="https://github.com/Dooders/AgentFarm/blob/main/farm/core/decision/decision.py">Read the code for this part</a>
+    </section>
+    <section class="anatomy__part" data-part-text="genes">
+      <h2 class="explainer__h2">Genes tune the brain, not the body</h2>
+      <p>An agent carries 40 numbers, and a child gets a copy of its parent’s. They set how it learns and what counts as a good outcome. No gene makes it stronger or faster.</p>
+      <dl class="facts">
+        <div><dt>How it learns</dt><dd>15 genes</dd></div>
+        <div><dt>What it wants</dt><dd>9 genes</dd></div>
+        <div><dt>Habits, switched off by default</dt><dd>16 genes</dd></div>
+      </dl>
+      <a href="https://github.com/Dooders/AgentFarm/blob/main/farm/core/hyperparameter_chromosome.py">Read the code for this part</a>
+    </section>
+    <section class="anatomy__part" data-part-text="senses">
+      <h2 class="explainer__h2">It senses a small square of the world</h2>
+      <p>The agent sees only the cells around it, as a stack of maps: its own health, its neighbors, food and places it knows are empty. The rest of the world is unknown to it.</p>
+      <dl class="facts">
+        <div><dt>Area it can sense</dt><dd>13 by 13 cells</dd></div>
+        <div><dt>Maps in the stack</dt><dd>13</dd></div>
+        <div><dt>Maps that carry anything today</dt><dd>6</dd></div>
+      </dl>
+      <a href="https://github.com/Dooders/AgentFarm/blob/main/farm/core/agent/components/perception.py">Read the code for this part</a>
+    </section>
+    <section class="anatomy__part" data-part-text="moves">
+      <h2 class="explainer__h2">It moves, but it does not steer</h2>
+      <p>The brain decides whether to move. The direction is then picked at random from four, so finding food takes luck as well as judgment.</p>
+      <dl class="facts">
+        <div><dt>Distance per move</dt><dd>8 cells</dd></div>
+        <div><dt>Directions</dt><dd>4, at random</dd></div>
+      </dl>
+      <a href="https://github.com/Dooders/AgentFarm/blob/main/farm/core/agent/components/movement.py">Read the code for this part</a>
+    </section>
+    <section class="anatomy__part" data-part-text="eats">
+      <h2 class="explainer__h2">It has to keep eating</h2>
+      <p>Living costs food every step, whatever the agent does. When the store hits zero a hunger count starts, and only food resets it.</p>
+      <dl class="facts">
+        <div><dt>Food at the start</dt><dd>5</dd></div>
+        <div><dt>Cost of each step</dt><dd>0.15</dd></div>
+        <div><dt>Most it can gather at once</dt><dd>3</dd></div>
+        <div><dt>Steps it survives on empty</dt><dd>10</dd></div>
+      </dl>
+      <a href="https://github.com/Dooders/AgentFarm/blob/main/farm/core/agent/components/resource.py">Read the code for this part</a>
+    </section>
+    <section class="anatomy__part" data-part-text="fights">
+      <h2 class="explainer__h2">It can fight and defend</h2>
+      <p>Attacks take health from a nearby agent. Defending halves the damage that lands. At zero health the agent dies.</p>
+      <dl class="facts">
+        <div><dt>Health at the start</dt><dd>100</dd></div>
+        <div><dt>Damage taken while defending</dt><dd>Half</dd></div>
+      </dl>
+      <a href="https://github.com/Dooders/AgentFarm/blob/main/farm/core/agent/components/combat.py">Read the code for this part</a>
+    </section>
+    <section class="anatomy__part" data-part-text="breeds">
+      <h2 class="explainer__h2">It can have children</h2>
+      <p>An agent with enough food can spend some to make a child. The child gets a copy of the genes and a brand new brain.</p>
+      <dl class="facts">
+        <div><dt>Food needed</dt><dd>11</dd></div>
+        <div><dt>Chance it works when tried</dt><dd>1 in 2</dd></div>
+        <div><dt>Cost to the parent</dt><dd>3</dd></div>
+        <div><dt>Food the child starts with</dt><dd>5</dd></div>
+      </dl>
+      <a href="https://github.com/Dooders/AgentFarm/blob/main/farm/core/agent/components/reproduction.py">Read the code for this part</a>
+    </section>
+    <section class="anatomy__part" data-part-text="talks">
+      <h2 class="explainer__h2">It can send a message</h2>
+      <p>An agent can tell its neighbors how much food it holds and where it is. The messages arrive, but nothing in the brain reads them yet.</p>
+      <dl class="facts">
+        <div><dt>How far a message reaches</dt><dd>50 cells</dd></div>
+        <div><dt>Messages it can hold</dt><dd>20</dd></div>
+      </dl>
+      <a href="https://github.com/Dooders/AgentFarm/blob/main/farm/core/agent/components/communication.py">Read the code for this part</a>
+    </section>
+    <section class="anatomy__part" data-part-text="scores">
+      <h2 class="explainer__h2">It turns events into one number</h2>
+      <p>After every action the agent works out a score from its food, its health and whether it is still alive. That number is the only feedback its brain ever gets.</p>
+      <dl class="facts">
+        <div><dt>Each unit of food gained</dt><dd>+0.1</dd></div>
+        <div><dt>Each point of health gained</dt><dd>+0.5</dd></div>
+        <div><dt>Still alive</dt><dd>+0.1</dd></div>
+        <div><dt>Dying</dt><dd>−10</dd></div>
+      </dl>
+      <a href="https://github.com/Dooders/AgentFarm/blob/main/farm/core/agent/core.py">Read the code for this part</a>
+    </section>
+  </div>
+</div>
+
+<!-- The curve is the food carried by agent_71009500b1 in docs/sample/simulation.db. -->
+<section class="explainer__section">
+  <div class="explainer__intro">
+    <h2 class="explainer__h2">One agent, start to finish</h2>
+    <p>This is the food carried by the agent on the map, over its whole life. It got rich in ten steps, raised four children on that store, then ran down slowly. From step 326 it owed more food than it could gather.</p>
+  </div>
+  <figure>
+    <div class="plot">
+      <svg role="img" aria-label="Food carried rises to 29.7 by step 8, falls in steps as four children are born between steps 33 and 84, then declines to zero at step 326 and never recovers. The agent dies at step 425." viewBox="0 0 425 32" preserveAspectRatio="none">
+        <path class="plot__rules" d="M0 22H425M0 12H425M0 2H425"></path>
+        <path class="life__area" d="M0 31.1L2 31.4L8 2.3L32 5.9L34 9.2L38 9.8L40 13.1L68 17.3L72 13.9L74 17.2L82 18.4L84 21.7L98 23.8L100 22.1L136 27.5L138 25.8L142 26.4L144 24.7L164 27.7L166 26L168 26.3L172 22.9L208 28.3L210 26.6L236 30.5L238 28.8L254 31.2L256 29.5L260 30.1L262 28.4L286 32L290 32L292 30.9L294 29.2L304 30.7L306 29L326 32L425 32L425 32L0 32Z"></path>
+        <path class="life__line" d="M0 31.1L2 31.4L8 2.3L32 5.9L34 9.2L38 9.8L40 13.1L68 17.3L72 13.9L74 17.2L82 18.4L84 21.7L98 23.8L100 22.1L136 27.5L138 25.8L142 26.4L144 24.7L164 27.7L166 26L168 26.3L172 22.9L208 28.3L210 26.6L236 30.5L238 28.8L254 31.2L256 29.5L260 30.1L262 28.4L286 32L290 32L292 30.9L294 29.2L304 30.7L306 29L326 32L425 32"></path>
+      </svg>
+      <span class="plot__tick" style="top: 6.25%">30</span>
+      <span class="plot__tick" style="top: 37.5%">20</span>
+      <span class="plot__tick" style="top: 68.75%">10</span>
+      <span class="plot__tick" style="top: 100%">0</span>
+      <span class="life__birth" aria-hidden="true" style="left: 7.76%; top: 28.4%"></span>
+      <span class="life__birth" aria-hidden="true" style="left: 9.18%; top: 40.6%"></span>
+      <span class="life__birth" aria-hidden="true" style="left: 17.18%; top: 53.4%"></span>
+      <span class="life__birth" aria-hidden="true" style="left: 19.76%; top: 68.0%"></span>
+      <span class="plot__note" style="left: 24%; top: 12%; max-width: 200px">Four children, born at steps 33, 39, 73 and 84</span>
+      <span class="plot__note" style="right: 0; bottom: 38px; max-width: 116px; text-align: right">Starves after 100 steps on empty</span>
+      <svg class="life__death" aria-hidden="true" viewBox="0 0 16 16"><path d="M2 2 L14 14 M14 2 L2 14"></path></svg>
+    </div>
+    <div class="plot__steps" aria-hidden="true"><span>Step 0</span><span>Step 425</span></div>
+  </figure>
+  <p class="source"><span class="source__tag">Older engine</span><span>Recorded before the late-2026 fixes, when food could fall below zero and agents lasted 100 steps on empty. Today food stops at zero and the default is 10 steps. The chart draws anything below zero as zero.</span></p>
+</section>
