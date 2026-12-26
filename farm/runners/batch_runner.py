@@ -8,6 +8,7 @@ import pandas as pd
 
 from farm.config import SimulationConfig
 from farm.core.simulation import run_simulation
+from farm.provenance.preregistration import effective_environment_seed, record_preregistration
 from farm.utils.logging import configure_logging, get_logger
 
 logger = get_logger(__name__)
@@ -54,7 +55,14 @@ class BatchRunner:
         """
         self.parameter_variations[parameter] = values
 
-    def run(self, experiment_name: str, num_steps: int = 1000) -> None:
+    def run(
+        self,
+        experiment_name: str,
+        num_steps: int = 1000,
+        primary_endpoint: Optional[str] = None,
+        planned_analysis: Optional[str] = None,
+        correction_method: Optional[str] = None,
+    ) -> None:
         """
         Run batch of simulations with all parameter combinations.
 
@@ -81,6 +89,25 @@ class BatchRunner:
         param_names = list(self.parameter_variations.keys())
         param_values = list(self.parameter_variations.values())
         combinations = list(itertools.product(*param_values))
+        arms = [dict(zip(param_names, combo)) for combo in combinations] or ["default"]
+        recorded_seeds = [
+            effective_environment_seed(None, self._wrapper_config(dict(zip(param_names, combo))).seed)
+            for combo in combinations
+        ] or [effective_environment_seed(None, SimulationConfig().seed)]
+        record_preregistration(
+            batch_dir,
+            runner="BatchRunner",
+            arms=arms,
+            seeds=recorded_seeds,
+            primary_endpoint=primary_endpoint,
+            planned_analysis=planned_analysis,
+            correction_method=correction_method,
+            parameters={
+                "experiment_name": experiment_name,
+                "num_steps": num_steps,
+                "parameter_variations": self.parameter_variations,
+            },
+        )
 
         logger.info(
             "batch_run_starting",
@@ -141,6 +168,24 @@ class BatchRunner:
                 config = SimulationConfig.from_yaml(self.config_file_path)
         else:
             config = self.base_config.copy()
+        for param, value in params.items():
+            setattr(config, param, value)
+        return config
+
+    def _wrapper_config(self, params: Dict[str, Any]) -> SimulationConfig:
+        """Build the same config ``run_simulation_wrapper`` will execute."""
+        if self.config_file_path:
+            if self.config_file_path.startswith("centralized:"):
+                parts = self.config_file_path.split(":")
+                environment = parts[1] if len(parts) > 1 and parts[1] else "development"
+                profile = parts[2] if len(parts) > 2 and parts[2] else None
+                config = SimulationConfig.from_centralized_config(
+                    environment=environment, profile=profile
+                )
+            else:
+                config = SimulationConfig.from_yaml(self.config_file_path)
+        else:
+            config = SimulationConfig()
         for param, value in params.items():
             setattr(config, param, value)
         return config

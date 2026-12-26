@@ -20,6 +20,10 @@ The runner allows you to:
 The implementation lives in
 [`farm/runners/experiment_runner.py`](../farm/runners/experiment_runner.py).
 
+Before the first iteration, the runner writes
+[`preregistration.json`](preregistration.md) into
+`experiments/<name>/results/`.
+
 ## Usage
 
 ### Basic example

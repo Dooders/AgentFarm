@@ -31,6 +31,7 @@ Navigation hub for tutorials, guides, concepts, reference material, and research
 - [Experiment analysis](guides/experiment-analysis.md)
 - [Deterministic simulations](guides/deterministic-simulations.md)
 - [Notarizing a run (FarmNotary)](guides/farm-notary.md)
+- [Pre-registration manifests](guides/preregistration.md)
 - [Neural recombination](guides/neural-recombination.md) · [Runbook](guides/neural-recombination-runbook.md)
 - [Genetics analysis](guides/genetics-analysis.md)
 

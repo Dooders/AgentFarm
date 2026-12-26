@@ -24,6 +24,7 @@ from farm.config import SimulationConfig
 from farm.core.interfaces import ChartAnalyzerProtocol
 from farm.core.simulation import run_simulation
 from farm.database.database import SimulationDatabase
+from farm.provenance.preregistration import record_preregistration
 from farm.utils.logging import get_logger, log_experiment
 
 DEFAULT_NUM_STEPS = 1000
@@ -138,6 +139,9 @@ class ExperimentRunner:
         num_steps: int = DEFAULT_NUM_STEPS,
         path: Optional[Path] = None,
         run_analysis: bool = True,
+        primary_endpoint: Optional[Any] = None,
+        planned_analysis: Optional[str] = None,
+        correction_method: Optional[str] = None,
     ) -> None:
         """Run multiple iterations of the simulation.
 
@@ -153,7 +157,32 @@ class ExperimentRunner:
             Base path for storing simulation results
         run_analysis : bool
             Whether to run analysis after each iteration
+        primary_endpoint : Optional[Any]
+            Pre-registered primary endpoint. ``None`` records JSON null.
+        planned_analysis : Optional[str]
+            Pre-registered analysis method name, typically a ``farm.stats`` helper.
+        correction_method : Optional[str]
+            Pre-registered multiple-comparison correction, typically a ``farm.stats`` helper.
         """
+        seeds = [
+            self._create_iteration_config(i, config_variations).seed
+            for i in range(num_iterations)
+        ]
+        record_preregistration(
+            path if path is not None else self.results_dir,
+            runner="ExperimentRunner",
+            arms=config_variations if config_variations else ["default"],
+            seeds=seeds,
+            primary_endpoint=primary_endpoint,
+            planned_analysis=planned_analysis,
+            correction_method=correction_method,
+            parameters={
+                "experiment_name": self.experiment_name,
+                "num_iterations": num_iterations,
+                "num_steps": num_steps,
+            },
+        )
+
         self.logger.info(
             "experiment_starting",
             num_iterations=num_iterations,

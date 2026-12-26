@@ -20,6 +20,7 @@ from tqdm.auto import tqdm
 from farm.config import SimulationConfig
 from farm.core.simulation import run_simulation
 from farm.database.database import SimulationDatabase
+from farm.provenance.preregistration import effective_environment_seed, record_preregistration
 from farm.utils.logging import get_logger
 
 logger = get_logger(__name__)
@@ -339,6 +340,9 @@ class ParallelExperimentRunner:
         num_steps: int = 1000,
         output_dir: Optional[Union[str, Path]] = None,
         seeds: Optional[List[int]] = None,
+        primary_endpoint: Optional[str] = None,
+        planned_analysis: Optional[str] = None,
+        correction_method: Optional[str] = None,
     ) -> List[Dict]:
         """Run multiple iterations of the experiment in parallel.
 
@@ -375,6 +379,7 @@ class ParallelExperimentRunner:
 
         # Prepare configurations
         configs = []
+        recorded_seeds = []
         for i in range(num_iterations):
             # Create a copy of the base config
             config = (
@@ -390,11 +395,27 @@ class ParallelExperimentRunner:
 
             # Get seed if provided
             seed = seeds[i] if seeds and i < len(seeds) else None
+            recorded_seeds.append(effective_environment_seed(seed, getattr(config, "seed", None)))
 
             # Create output path for this iteration
             iter_path = output_dir / f"iteration_{i}"
 
             configs.append((config, num_steps, iter_path, seed))
+
+        record_preregistration(
+            output_dir,
+            runner="ParallelExperimentRunner",
+            arms=variations if variations else ["default"],
+            seeds=recorded_seeds,
+            primary_endpoint=primary_endpoint,
+            planned_analysis=planned_analysis,
+            correction_method=correction_method,
+            parameters={
+                "experiment_name": self.experiment_name,
+                "num_iterations": num_iterations,
+                "num_steps": num_steps,
+            },
+        )
 
         try:
             # Configure process pool

@@ -46,3 +46,4 @@ Prefer writing those under a `private/` subfolder; they are never hashed.
 - [Design RFC](../design/onchain_run_provenance.md)
 - [FarmNotary](https://github.com/Dooders/FarmNotary)
 - [Deterministic simulations](deterministic-simulations.md)
+- [Pre-registration manifests](preregistration.md)
