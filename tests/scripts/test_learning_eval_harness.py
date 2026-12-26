@@ -1,0 +1,245 @@
+"""Tests for the M5-F DQN learning evaluation harness."""
+
+from __future__ import annotations
+
+import json
+import math
+from pathlib import Path
+from unittest.mock import Mock
+
+import numpy as np
+import pytest
+
+from farm.core.decision.algorithms.tianshou import TianshouWrapper
+from farm.core.decision.decision import DecisionModule
+from scripts import evaluate_dqn_learning as harness
+from scripts.evaluate_dqn_learning import (
+    ARMS,
+    PREREGISTERED_SEEDS,
+    ArmRecorder,
+    action_share,
+    aggregate_runs,
+    build_parser,
+    build_report,
+    format_summary_table,
+    installed_arm,
+    main,
+    masked_argmax,
+    normalize_masked,
+    parse_arms,
+    parse_seeds,
+    run_harness,
+    sample_control_action,
+    shannon_entropy,
+)
+
+
+def test_shannon_entropy_uniform_matches_log_n():
+    n = 8
+    assert shannon_entropy(np.full(n, 1.0 / n)) == pytest.approx(math.log(n))
+
+
+def test_masked_argmax_respects_mask():
+    values = np.array([0.1, 0.9, 0.8])
+    mask = np.array([True, False, True])
+    assert masked_argmax(values, mask) == 2
+
+
+def test_normalize_masked_falls_back_to_uniform_valid():
+    dist = normalize_masked(np.zeros(4), np.array([True, False, True, False]))
+    assert dist.tolist() == pytest.approx([0.5, 0.0, 0.5, 0.0])
+
+
+def test_action_share_defend_by_name():
+    names = ["attack", "move", "gather", "reproduce", "share", "defend", "pass", "communicate"]
+    share = action_share([5, 5, 2, 5], 8, names)
+    assert share["defend"] == pytest.approx(0.75)
+    assert share["gather"] == pytest.approx(0.25)
+
+
+def test_parse_seeds_and_arms():
+    assert parse_seeds("42, 7,13") == [42, 7, 13]
+    assert parse_arms("learning,random") == ["learning", "random"]
+    with pytest.raises(ValueError):
+        parse_arms("learning,bandit")
+    args = build_parser().parse_args(["--seeds", "42", "--steps", "4"])
+    assert args.seeds == "42"
+    assert args.steps == 4
+    assert PREREGISTERED_SEEDS[:2] == (42, 7)
+    assert len(PREREGISTERED_SEEDS) >= 5
+
+
+def _stub_module(num_actions: int = 4) -> Mock:
+    module = Mock()
+    module.num_actions = num_actions
+    module._create_action_mask.side_effect = lambda enabled: (
+        np.ones(num_actions, dtype=bool)
+        if not enabled
+        else np.isin(np.arange(num_actions), enabled)
+    )
+    module._advance_epsilon_if_available = Mock()
+    module._map_to_enabled_index.side_effect = lambda chosen, enabled: (
+        enabled.index(chosen) if enabled else chosen
+    )
+    return module
+
+
+def test_weights_only_ignores_q_and_samples_prior():
+    module = _stub_module()
+    weights = np.array([0.0, 0.0, 1.0, 0.0])
+    np.random.seed(0)
+    chosen = {sample_control_action(module, None, weights, "weights_only") for _ in range(12)}
+    assert chosen == {2}
+
+
+def test_random_arm_respects_action_mask():
+    module = _stub_module()
+    enabled = [1, 3]
+    np.random.seed(1)
+    chosen = [sample_control_action(module, enabled, None, "random") for _ in range(40)]
+    assert set(chosen) <= {0, 1}
+    assert set(chosen) == {0, 1}
+
+
+def test_installed_arm_restores_default_decision_methods():
+    original_decide = DecisionModule.decide_action
+    original_train = DecisionModule.train_if_ready
+    recorder = ArmRecorder(arm="random")
+    with installed_arm("random", recorder):
+        assert DecisionModule.decide_action is not original_decide
+    assert DecisionModule.decide_action is original_decide
+    assert DecisionModule.train_if_ready is original_train
+
+
+def test_no_learning_train_if_ready_is_blocked():
+    recorder = ArmRecorder(arm="no_learning")
+    module = Mock()
+    with installed_arm("no_learning", recorder):
+        assert DecisionModule.train_if_ready(module) is False
+
+
+def _metric_row(**overrides):
+    row = {
+        "greedy_agreement": 0.2,
+        "softmax_entropy": 2.0,
+        "uniform_entropy": math.log(8),
+        "probe_greedy_defend_share_early": 0.1,
+        "probe_greedy_defend_share_late": 0.4,
+        "replay_stores": 10,
+        "learn_steps": 2,
+        "trained_agent_fraction": 0.5,
+        "alive_count": 4,
+        "mean_step_reward": 0.12,
+    }
+    row.update(overrides)
+    return row
+
+
+def test_report_schema_and_summary_table():
+    runs = [
+        {"seed": 42, "arm": arm, "metrics": _metric_row(learn_steps=0 if arm == "no_learning" else 2)}
+        for arm in ARMS
+    ]
+    report = build_report(runs, seeds=[42], steps=8, environment="testing", arms=ARMS)
+    assert report["schema_version"] == 1
+    assert report["preregistered"]["seeds"] == list(PREREGISTERED_SEEDS)
+    assert report["preregistered"]["primary_endpoint"] == "mean_step_reward"
+    assert set(report["summary"]) == set(ARMS)
+    table = format_summary_table(report)
+    assert "weights_only" in table
+    assert "no_learning" in table
+    summary = aggregate_runs(runs)
+    assert summary["no_learning"]["learn_steps"]["mean"] == 0.0
+
+
+@pytest.mark.ml
+def test_harness_smoke_all_arms_and_json(tmp_path: Path):
+    report = run_harness(seeds=[42], steps=6, environment="testing", arms=ARMS, max_probes=8)
+    assert [run["arm"] for run in report["runs"]] == list(ARMS)
+    for run in report["runs"]:
+        metrics = run["metrics"]
+        assert metrics["n_decisions"] > 0
+        assert metrics["uniform_entropy"] == pytest.approx(math.log(metrics["n_actions"]))
+        assert 0.0 <= metrics["greedy_agreement"] <= 1.0
+        assert metrics["softmax_entropy"] >= 0.0
+        assert "defend" in metrics["probe_greedy_action_distribution_late"]
+        assert metrics["replay_stores"] > 0
+        if run["arm"] == "no_learning":
+            assert metrics["learn_steps"] == 0
+            assert metrics["trained_agent_fraction"] == 0.0
+    out = tmp_path / "learning_eval.json"
+    rc = main(["--seeds", "42", "--steps", "4", "--environment", "testing", "--output", str(out)])
+    assert rc == 0
+    loaded = json.loads(out.read_text(encoding="utf-8"))
+    assert loaded["schema_version"] == 1
+    assert loaded["arms"] == list(ARMS)
+
+
+@pytest.mark.ml
+def test_harness_is_deterministic_for_same_seed():
+    kwargs = {"seeds": [7], "steps": 4, "environment": "testing", "arms": ["learning", "random"], "max_probes": 4}
+    first = run_harness(**kwargs)
+    second = run_harness(**kwargs)
+    assert first["runs"] == second["runs"]
+    assert DecisionModule.decide_action.__name__ == "decide_action"
+
+
+def test_score_probes_without_alive_agents_is_missing_not_zero():
+    recorder = ArmRecorder(arm="learning")
+    recorder.probes = [np.zeros((1, 4), dtype=np.float32)]
+    env = Mock()
+    env.alive_agent_objects = []
+    scored = recorder.score_probes(env)
+    assert scored["n_evals"] == 0
+    assert scored["defend_share"] is None
+
+
+def test_missing_early_checkpoint_is_not_filled_from_late():
+    recorder = ArmRecorder(arm="learning")
+    recorder.probe_late = {"n_evals": 4, "defend_share": 0.5, "action_distribution": {"defend": 0.5}}
+    env = Mock()
+    env.agent_objects = []
+    env.alive_agent_objects = []
+    metrics = harness.collect_run_metrics(env, recorder, steps=8)
+    assert metrics["probe_greedy_defend_share_early"] is None
+    assert metrics["probe_greedy_defend_share_late"] == 0.5
+    summary = aggregate_runs([{"seed": 1, "arm": "learning", "metrics": {**_metric_row(), **metrics}}])
+    assert summary["learning"]["probe_greedy_defend_share_early"]["n"] == 0
+
+
+def test_failed_train_on_batch_does_not_count_as_learning():
+    recorder = ArmRecorder(arm="learning")
+    original = harness._ORIG_TRAIN_BATCH
+
+    def _fail(self, batch, **kwargs):
+        return {"loss": 0.0}
+
+    harness._ORIG_TRAIN_BATCH = _fail
+    try:
+        wrapper = Mock()
+        wrapper._eval_agent_id = "a1"
+        with installed_arm("learning", recorder):
+            TianshouWrapper.train_on_batch(wrapper, {})
+        assert recorder.learn_steps == 0
+        assert recorder.trained_agents == set()
+    finally:
+        harness._ORIG_TRAIN_BATCH = original
+
+
+def test_successful_train_on_batch_counts_gradient_step():
+    recorder = ArmRecorder(arm="learning")
+    original = harness._ORIG_TRAIN_BATCH
+
+    def _ok(self, batch, **kwargs):
+        return {"loss": 0.2, "replay_beta": 0.4}
+
+    harness._ORIG_TRAIN_BATCH = _ok
+    try:
+        wrapper = Mock()
+        wrapper._eval_agent_id = "a1"
+        with installed_arm("learning", recorder):
+            TianshouWrapper.train_on_batch(wrapper, {})
+        assert recorder.learn_steps == 1
+        assert recorder.trained_agents == {"a1"}
+    finally:
+        harness._ORIG_TRAIN_BATCH = original
