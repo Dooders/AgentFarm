@@ -1586,6 +1586,11 @@ class TianshouWrapper(RLAlgorithm):
                         "replay_is_weight_mean": float(np.mean(is_weights)),
                     }
                 )
+                # Callers such as AlgorithmBenchmark gate on should_train() and
+                # then invoke train_on_batch() directly. Record the store so the
+                # post-warmup interval still applies on that path.
+                if not include_latest:
+                    self._last_train_step_count = self.step_count
                 return metrics
 
             return {"loss": 0.0}
@@ -1607,7 +1612,9 @@ class TianshouWrapper(RLAlgorithm):
 
         Repeated readiness checks at the same ``step_count`` return False
         after a training update has already run for that store, so deferred
-        callers cannot double-train without a new transition.
+        callers cannot double-train without a new transition. Cadence
+        advances when ``train()`` or a non-terminal ``train_on_batch()``
+        update runs.
 
         Agents that die before the buffer reaches ``batch_size``, or on the
         same simulation step that fills the buffer, are not trained by the

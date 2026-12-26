@@ -103,6 +103,27 @@ def test_should_train_every_store_when_train_freq_is_one():
 
 @pytest.mark.unit
 @pytest.mark.ml
+def test_train_on_batch_advances_post_warmup_cadence():
+    """Callers that train via train_on_batch after should_train still follow train_freq."""
+    wrapper = _make_wrapper(batch_size=10, train_freq=4)
+    for index in range(10):
+        _store(wrapper, float(index))
+
+    assert wrapper.should_train() is True
+    wrapper.train_on_batch({})
+    assert wrapper.should_train() is False
+
+    for index in range(10, 13):
+        _store(wrapper, float(index))
+        assert wrapper.should_train() is False
+
+    _store(wrapper, 13.0)
+    assert wrapper.step_count == 14
+    assert wrapper.should_train() is True
+
+
+@pytest.mark.unit
+@pytest.mark.ml
 def test_should_train_does_not_repeat_without_a_new_store():
     wrapper = _make_wrapper(batch_size=6, train_freq=4)
     for index in range(6):
