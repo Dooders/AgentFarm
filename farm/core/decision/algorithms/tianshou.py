@@ -1307,7 +1307,7 @@ class TianshouWrapper(RLAlgorithm):
         action_mask: Optional[np.ndarray] = None,
         *,
         apply_epsilon_decay: bool = True,
-        action_weights: Optional[np.ndarray] = None,
+        action_weights: np.ndarray | None = None,
         prior_strength: float = 0.0,
     ) -> int:
         """Select an action using the Tianshou policy with action masking support."""
