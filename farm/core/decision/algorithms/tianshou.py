@@ -78,7 +78,9 @@ class TianshouWrapper(RLAlgorithm):
             algorithm_config: Configuration for the Tianshou algorithm
             buffer_size: Size of the experience replay buffer
             batch_size: Batch size for training
-            train_freq: How often to train (every N steps)
+            train_freq: Post-warmup training interval in stored transitions.
+                The first update runs as soon as the replay buffer reaches
+                ``batch_size``; later updates wait ``train_freq`` stores.
             replay_strategy: Replay sampling strategy ("uniform" or "prioritized")
             per_alpha: PER priority exponent
             per_beta_start: Initial IS-correction exponent
@@ -95,6 +97,7 @@ class TianshouWrapper(RLAlgorithm):
         self.batch_size = batch_size
         self.train_freq = train_freq
         self.replay_strategy = replay_strategy
+        self._last_train_step_count: Optional[int] = None
 
         # Import Tianshou components
         try:
@@ -1592,12 +1595,33 @@ class TianshouWrapper(RLAlgorithm):
             return {"loss": 0.0}
 
     def should_train(self) -> bool:
-        """Check if the algorithm should train on the current step."""
-        return (
-            len(self.replay_buffer) >= self.batch_size
-            and self.step_count > 0
-            and self.step_count % self.train_freq == 0
-        )
+        """Return whether a gradient update should run for the current store.
+
+        Training starts on the first eligible pass once
+        ``len(replay_buffer) >= batch_size``, even when that store is not
+        aligned to ``train_freq`` (for example ``batch_size=10`` and
+        ``train_freq=4`` trains at store 10). After that first update,
+        ``train_freq`` is the post-warmup interval in stored transitions
+        (10, 14, 18, ...). ``train_freq == 1`` trains every store once the
+        buffer is full.
+
+        Repeated readiness checks at the same ``step_count`` return False
+        after a training update has already run for that store, so deferred
+        callers cannot double-train without a new transition.
+
+        Agents that die before the buffer reaches ``batch_size``, or on the
+        same simulation step that fills the buffer, are not trained by the
+        deferred alive-only loop and are excluded from learning claims.
+        """
+        if len(self.replay_buffer) < self.batch_size or self.step_count <= 0:
+            return False
+
+        last_train_step = self._last_train_step_count
+        if last_train_step is None:
+            return True
+        if self.step_count <= last_train_step:
+            return False
+        return (self.step_count - last_train_step) >= self.train_freq
 
     def get_model_state(
         self,
@@ -1619,6 +1643,7 @@ class TianshouWrapper(RLAlgorithm):
             state = {
                 "policy_state_dict": self.policy.state_dict(),
                 "step_count": self.step_count,
+                "last_train_step_count": self._last_train_step_count,
                 "buffer_size": len(self.replay_buffer),
                 "algorithm_name": self.algorithm_name,
                 "algorithm_config": self.algorithm_config,
@@ -1685,6 +1710,10 @@ class TianshouWrapper(RLAlgorithm):
         if "step_count" in state:
             self._step_count = state["step_count"]
 
+        if "last_train_step_count" in state:
+            last_train_step = state["last_train_step_count"]
+            self._last_train_step_count = None if last_train_step is None else int(last_train_step)
+
         optimizer_state = state.get("optimizer_state")
         if isinstance(optimizer_state, dict):
             for attr_name, optimizer_snapshot in optimizer_state.items():
@@ -1737,6 +1766,9 @@ class TianshouWrapper(RLAlgorithm):
     def train(self, batch: Any, **kwargs: Any) -> None:
         """Train method required by ActionAlgorithm interface."""
         if self.should_train() and self.policy is not None:
+            # Record the store before the update so a second deferred call at
+            # the same step_count cannot train again on the same transition.
+            self._last_train_step_count = self.step_count
             try:
                 self.train_on_batch({})
             except Exception as e:

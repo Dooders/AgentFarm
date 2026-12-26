@@ -120,7 +120,7 @@ config = DecisionConfig(
     rl_state_dim=8,
     rl_buffer_size=2000,
     rl_batch_size=32,
-    rl_train_freq=4
+    rl_train_freq=4  # post-warmup interval; first update runs at batch_size
 )
 ```
 

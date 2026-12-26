@@ -80,8 +80,12 @@ Training metrics expose replay diagnostics, including:
 2. Wrapper appends to replay and increments step count.
 3. `should_train()` gates updates using:
    - replay length >= `batch_size`
-   - `step_count % train_freq == 0`
+   - first eligible pass as soon as the buffer reaches `batch_size`, even when that store is not a multiple of `train_freq`
+   - then every `train_freq` stored transitions after the last training update (`rl_train_freq` is the post-warmup interval)
+   - no second update for the same store if deferred training is invoked more than once at the same `step_count`
 4. `train_on_batch()` samples replay, trains policy, then updates PER priorities (if enabled).
+
+Deferred simulation training visits only alive agents. Agents that die before the buffer reaches `batch_size`, or on the step their buffer fills, are excluded from learning claims.
 
 ## Action Selection
 
