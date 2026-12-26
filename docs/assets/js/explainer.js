@@ -136,7 +136,8 @@
       });
       draw("food", food);
 
-      const crowd = scale === 0 || scale === 3 ? frame.o.concat(frame.k) : frame.o;
+      // Children get their own mark in the family view. Elsewhere they are part of the crowd.
+      const crowd = scale === 2 ? frame.o : frame.o.concat(frame.k);
       draw("others", dots(crowd, small));
       world.querySelector('[data-draw="others"]').setAttribute("opacity", [1, 0.22, 0.16, 1][scale]);
       draw("followed", dots(focus, [0.42, 0.5, 0.75, 0.75][scale]));
