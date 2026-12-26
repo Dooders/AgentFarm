@@ -91,7 +91,7 @@
       }
       if (scale === 1) {
         if (frame.t > lastMeal) {
-          return "It last ate at step 325. After 100 steps without food it starves, at step 425.";
+          return "Its food balance became negative at step 326. Later food gains never made it positive again, and it starves at step 425 after 100 steps with a depleted balance.";
         }
         const rest = frame.t < 100
           ? "It found a rich patch in its first ten steps and lived off that store for a long time."
