@@ -102,7 +102,7 @@ starting_health: 100.0
 attack_range: 20.0
 attack_base_damage: 10.0
 defense_duration: 3
-defense_healing: 1
+defense_healing: 0.1
 defense_cost: 0
 
 # Action Multipliers

@@ -147,9 +147,13 @@ attack_range: 20.0                  # Maximum attack distance
 attack_base_damage: 10.0            # Base damage per attack
 attack_kill_reward: 5.0             # Reward for killing another agent
 defense_duration: 3                 # Turns a defend action lasts
-defense_healing: 1                  # Health restored by defend
+defense_healing: 0.1                # Health restored by defend
 defense_cost: 0                     # Resource cost to defend
 ```
+
+The default 0.1 healing at zero resource cost adds 0.05 to the default
+training reward, rather than the 0.5 from healing 1 HP. Defend still provides
+damage reduction, and healing and cost can be configured independently.
 
 ### Agent-Specific Parameters
 

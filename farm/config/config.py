@@ -383,7 +383,7 @@ class CombatConfig:
     attack_base_damage: float = 10.0
     attack_kill_reward: float = 5.0
     defense_duration: int = 3
-    defense_healing: float = 1.0
+    defense_healing: float = 0.1
     defense_cost: float = 0.0
 
 
