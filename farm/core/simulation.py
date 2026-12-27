@@ -558,11 +558,12 @@ def run_simulation(
             )
 
             # Create simulation record for in-memory database
+            saved_config = environment.config if environment.config is not None else config
             environment.db.add_simulation_record(
                 simulation_id=simulation_id,
                 start_time=datetime.now(timezone.utc),
                 status="running",
-                parameters=config.to_dict(),
+                parameters=saved_config.to_dict(),
             )
             
             # CRITICAL: Ensure simulation record is committed before creating agents
@@ -610,25 +611,28 @@ def run_simulation(
         if save_config and path is not None:
             config_path = f"{path}/config.json"
             with open(config_path, "w", encoding="utf-8") as f:
-                json.dump(config.to_dict(), f, indent=4)
+                saved_config = environment.config if environment.config is not None else config
+                json.dump(saved_config.to_dict(), f, indent=4)
             logger.info("configuration_saved", config_path=config_path)
 
         # Ensure simulation record exists and is committed before creating agents
         if environment.db is not None:
             # Check if simulation record exists, create if not
             try:
-                environment.db.save_configuration(config.to_dict())
+                saved_config = environment.config if environment.config is not None else config
+                environment.db.save_configuration(saved_config.to_dict())
             except Exception as e:
                 # If save_configuration fails due to missing simulation record,
                 # create the record first and try again
                 if "FOREIGN KEY constraint failed" in str(e):
+                    saved_config = environment.config if environment.config is not None else config
                     environment.db.add_simulation_record(
                         simulation_id=simulation_id,
                         start_time=datetime.now(timezone.utc),
                         status="running",
-                        parameters=config.to_dict(),
+                        parameters=saved_config.to_dict(),
                     )
-                    environment.db.save_configuration(config.to_dict())
+                    environment.db.save_configuration(saved_config.to_dict())
                 else:
                     raise
             

@@ -53,6 +53,7 @@ from farm.core.hyperparameter_chromosome import (
     clamp_memory_size_to_gene_bounds,
     encode_chromosome_vector,
     mutate_chromosome,
+    observation_num_channels_from_sources,
     observation_radius_from_sources,
 )
 from farm.utils.logging import get_logger
@@ -274,6 +275,7 @@ def _rebuild_chromosome_preserving_non_config_genes(
     applied: HyperparameterChromosome,
     decision_config: Any,
     observation_radius: int,
+    num_channels: Optional[int] = None,
 ) -> HyperparameterChromosome:
     """Rebuild from the clamped decision config without dropping Chromosome C genes.
 
@@ -286,6 +288,7 @@ def _rebuild_chromosome_preserving_non_config_genes(
     rebuilt = chromosome_from_learning_config(
         decision_config,
         observation_radius=observation_radius,
+        num_channels=num_channels,
     )
     preserved: dict[str, float] = {}
     for gene in applied.genes:
@@ -304,6 +307,9 @@ def _clamp_applied_replay_config(agent: Any, decision_config: Any) -> Any:
     observation_radius = observation_radius_from_sources(
         environment=getattr(agent, "environment", None)
     )
+    observation_channels = observation_num_channels_from_sources(
+        environment=getattr(agent, "environment", None)
+    )
     updates: Dict[str, int] = {}
     for field_name in ("memory_size", "rl_buffer_size"):
         value = getattr(decision_config, field_name, None)
@@ -312,6 +318,7 @@ def _clamp_applied_replay_config(agent: Any, decision_config: Any) -> Any:
                 clamp_memory_size_to_gene_bounds(
                     value,
                     observation_radius=observation_radius,
+                    num_channels=observation_channels,
                 )
             )
             if int(value) != clamped:
@@ -363,12 +370,16 @@ def _apply_chromosome_to_agent(agent: Any, chromosome: HyperparameterChromosome)
     observation_radius = observation_radius_from_sources(
         environment=getattr(agent, "environment", None)
     )
+    observation_channels = observation_num_channels_from_sources(
+        environment=getattr(agent, "environment", None)
+    )
     memory_size = getattr(new_decision_config, "memory_size", None)
     if isinstance(memory_size, (int, float)) and not isinstance(memory_size, bool):
         agent.hyperparameter_chromosome = _rebuild_chromosome_preserving_non_config_genes(
             chromosome,
             new_decision_config,
             observation_radius,
+            observation_channels,
         )
 
     behavior = getattr(agent, "behavior", None)
