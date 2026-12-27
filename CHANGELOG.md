@@ -55,6 +55,15 @@ Baseline packaged release at `0.1.0`. Detailed history is captured in the dated 
 - **`observation.goal_world_pos` / `landmarks_world`** — environment runs can
   configure the world sources that fill the `GOAL` and `LANDMARKS` planes.
   `goals` and `landmarks` remain accepted aliases.
+- **`lineage_diversity` metric** — step metrics now expose `lineage_diversity`
+  (unique lineages / population) as the canonical name. The metrics dict,
+  `SimulationStepModel.as_dict()`, and `SimulationState` all include the new
+  key. Chart labels changed from "Genetic Diversity" to "Lineage Diversity",
+  and analyzer text changed from "Evolution rate" to "Lineage mix", so
+  anything parsing LLM-analysis text will see the new wording. The persisted
+  database column stays `genetic_diversity`; SQLAlchemy maps
+  `lineage_diversity` onto that column with a `synonym`, so the schema is
+  unchanged.
 
 #### Changed
 
@@ -86,6 +95,33 @@ Baseline packaged release at `0.1.0`. Detailed history is captured in the dated 
   each replicate into a `rep_XX/` subdirectory instead of a flat
   `output_dir`, and turn on aggregate statistics. Pass `--num-replicates 1`
   to keep the old single-run layout.
+- **Flat `attack_kill_reward` now reaches `CombatConfig`** — a top-level
+  (flat) `attack_kill_reward` is honored and written to
+  `CombatConfig.attack_kill_reward`. Previously the key was copied onto
+  `ModuleConfig` and silently ignored, so combat always kept the `5.0`
+  default. User or experiment configs with a non-default flat
+  `attack_kill_reward` now produce different combat rewards. Bundled configs
+  and presets are unchanged: `default.yaml` and `default_config.json` already
+  use `5.0`, and `ant_colony_preset.json` already sets
+  `combat.attack_kill_reward: 3.0`.
+
+#### Removed
+
+- **Legacy `ModuleConfig` DQN/reward fields** — `ModuleConfig` now retains
+  only `share_range`, `share_amount`, and `min_keep_resources`. Direct
+  attribute access on removed fields such as `config.modules.gather_learning_rate`
+  or `config.modules.attack_range` raises `AttributeError`. Old YAML/JSON
+  configs still load: unused keys are dropped with an
+  `Ignoring unused legacy module config keys` warning. `SimulationConfig.to_dict()`
+  output is smaller, so serialized config snapshots and
+  `generate_version_hash()` values from earlier runs will not match new ones.
+
+#### Deprecated
+
+- **`genetic_diversity`** — kept as a deprecated alias of `lineage_diversity`
+  on `MetricsTracker`, in the metrics dict, on `SimulationStepModel` (via the
+  existing column), and on `SimulationState`. Readers can keep using the old
+  name; new code should use `lineage_diversity`.
 
 #### Performance
 
