@@ -251,7 +251,7 @@ def test_storage_modes_agree_after_move():
     )
 
 
-def _learning_env() -> tuple[Environment, object]:
+def _learning_env(*, db_path: str | None = ":memory:") -> tuple[Environment, object]:
     config = SimulationConfig(
         environment=EnvironmentConfig(width=16, height=16),
         population=PopulationConfig(system_agents=0, independent_agents=0, control_agents=0),
@@ -265,7 +265,7 @@ def _learning_env() -> tuple[Environment, object]:
         height=16,
         resource_distribution={"amount": 0},
         config=config,
-        db_path=":memory:",
+        db_path=db_path,
         seed=11,
     )
     services = AgentServices(
@@ -327,6 +327,24 @@ def test_environment_reset_clears_perception_known_empty_pose():
         perception.get_observation_tensor()
         assert perception.agent_observation._previous_world_pos is not None
         env.reset()
+        assert perception.agent_observation._previous_world_pos is None
+        assert torch.count_nonzero(
+            perception.agent_observation.tensor()[env.channel_registry.get_index("KNOWN_EMPTY")]
+        ) == 0
+    finally:
+        env.cleanup()
+
+
+@pytest.mark.unit
+def test_environment_reset_with_replaced_agents_clears_perception_pose():
+    env, agent = _learning_env(db_path=None)
+    try:
+        perception = agent.get_component("perception")
+        perception.get_observation_tensor()
+        agent.position = (9.0, 8.0)
+        perception.get_observation_tensor()
+        assert perception.agent_observation._previous_world_pos is not None
+        env.reset(options={"agents": [agent]})
         assert perception.agent_observation._previous_world_pos is None
         assert torch.count_nonzero(
             perception.agent_observation.tensor()[env.channel_registry.get_index("KNOWN_EMPTY")]
