@@ -394,10 +394,16 @@ class SimulationDatabase(DatabaseProtocol):
         # Create tables and indexes
         self._create_tables()
 
-        # Create SessionManager for DataRetriever
+        # Create SessionManager for DataRetriever. SessionManager() opens a
+        # default engine; replace it with this database's engine and dispose
+        # the unused pool so close() can release every disk connection.
         self.session_manager = SessionManager()
+        unused_engine = self.session_manager.engine
+        unused_sessions = self.session_manager.Session
         self.session_manager.engine = self.engine
         self.session_manager.Session = self.Session
+        unused_sessions.remove()
+        unused_engine.dispose()
 
         # Initialize data logger with simulation_id and config values (prefer nested config.database)
         db_cfg_for_logger = getattr(config, "database", None) if config else None
@@ -1113,34 +1119,11 @@ class SimulationDatabase(DatabaseProtocol):
     def cleanup(self):
         """Clean up database and GUI resources.
 
-        Performs cleanup operations including:
-        - Flushing all data buffers
-        - Closing database connections
-        - Disposing of the engine
-        - Removing session
-
-        This method should be called before application shutdown.
-
-        Raises
-        ------
-        Exception
-            If cleanup operations fail
+        Performs the same release path as :meth:`close`: flush buffers, drop
+        the SQLite connect listener, break the logger cycle, and dispose the
+        engine. Safe to call more than once.
         """
-        try:
-            # Flush any pending changes
-            self.logger.flush_all_buffers()
-
-            # Close database connections
-            self.Session.remove()
-            self.engine.dispose()
-
-        except Exception as e:
-            logger.error(f"Error during cleanup: {e}")
-            raise
-        finally:
-            # Ensure critical resources are released
-            if hasattr(self, "Session"):
-                self.Session.remove()
+        self.close()
 
     def get_configuration(self) -> Dict:
         """Retrieve the simulation configuration from the database.

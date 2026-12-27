@@ -1711,9 +1711,11 @@ class Environment(AECEnv):
         """
         try:
             if hasattr(self, "db") and self.db is not None:
-                # Use logger for buffer flushing
-                if hasattr(self.db, "logger"):
-                    self.db.logger.flush_all_buffers()
+                # Use logger for buffer flushing. close() already clears
+                # logger.db, so skip a second flush on an already-closed database.
+                db_logger = getattr(self.db, "logger", None)
+                if db_logger is not None and getattr(db_logger, "db", None) is not None:
+                    db_logger.flush_all_buffers()
                 self.db.close()
         except (OSError, AttributeError, ValueError) as e:
             logger.error(
