@@ -7,7 +7,7 @@ import numpy as np
 import torch
 
 from farm.core.action import Action
-from farm.core.agent.behaviors.default import DefaultAgentBehavior
+from farm.core.agent.behaviors.default import ACTION_HISTORY_MAXLEN, DefaultAgentBehavior
 
 np.random.seed(42)  # For reproducibility in tests
 
@@ -84,6 +84,46 @@ class TestDefaultAgentBehavior(unittest.TestCase):
         
         self.assertEqual(len(self.behavior.action_history), initial_history_len + 1)
         self.assertEqual(self.behavior.action_history[-1], action.name)
+
+    def test_action_history_bounded_after_long_sequence(self):
+        """A long sequence of decisions must leave action_history bounded."""
+        actions = [
+            Action("move", 0.5, Mock()),
+            Action("gather", 0.5, Mock()),
+        ]
+        self.mock_core.actions = actions
+
+        chosen_names = []
+        num_decisions = 5000
+        for _ in range(num_decisions):
+            action = self.behavior.decide_action(self.mock_core, torch.zeros(1), None)
+            chosen_names.append(action.name)
+
+        self.assertEqual(self.behavior.action_history.maxlen, ACTION_HISTORY_MAXLEN)
+        self.assertEqual(len(self.behavior.action_history), ACTION_HISTORY_MAXLEN)
+        self.assertLess(len(self.behavior.action_history), num_decisions)
+        self.assertEqual(list(self.behavior.action_history), chosen_names[-ACTION_HISTORY_MAXLEN:])
+        self.assertEqual(list(self.behavior.action_history)[-10:], chosen_names[-10:])
+
+    def test_action_history_reset_clears_and_keeps_bound(self):
+        """reset() should empty history without dropping the maxlen bound."""
+        actions = [
+            Action("move", 0.5, Mock()),
+            Action("gather", 0.5, Mock()),
+        ]
+        self.mock_core.actions = actions
+
+        for _ in range(ACTION_HISTORY_MAXLEN + 25):
+            self.behavior.decide_action(self.mock_core, torch.zeros(1), None)
+
+        self.behavior.reset()
+        self.assertEqual(len(self.behavior.action_history), 0)
+        self.assertEqual(self.behavior.action_history.maxlen, ACTION_HISTORY_MAXLEN)
+
+        for _ in range(ACTION_HISTORY_MAXLEN + 10):
+            self.behavior.decide_action(self.mock_core, torch.zeros(1), None)
+
+        self.assertEqual(len(self.behavior.action_history), ACTION_HISTORY_MAXLEN)
 
     def test_zero_weights_handled(self):
         """Test that zero weights are handled correctly (fallback to uniform)."""
