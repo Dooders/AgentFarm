@@ -11,11 +11,15 @@ from farm.config import SimulationConfig
 from farm.config.config import EnvironmentConfig, PopulationConfig, ResourceConfig
 from farm.core.agent import AgentComponentConfig, AgentFactory, AgentServices
 from farm.core.channels import (
+    BUILTIN_CHANNEL_NAMES,
     DEFAULT_OBSERVATION_CHANNELS,
     NUM_CHANNELS,
+    ChannelBehavior,
+    ChannelHandler,
     build_channel_registry,
     get_channel_registry,
     registered_channel_names,
+    register_channel,
     resolve_observation_channels,
 )
 from farm.core.environment import Environment
@@ -402,6 +406,58 @@ def test_legacy_thirteen_channel_checkpoint_restores_zero_goal_and_landmark_plan
         assert set(warning_events[0].get("channels") or []) == {"GOAL", "LANDMARKS"}
     finally:
         env.cleanup()
+
+
+class _ExtraRestoreChannel(ChannelHandler):
+    def __init__(self):
+        super().__init__("EXTRA_RESTORE_CHANNEL", ChannelBehavior.INSTANT)
+
+    def process(self, observation, channel_idx, config, agent_world_pos, **kwargs):
+        return None
+
+
+@pytest.mark.unit
+def test_legacy_thirteen_channel_restore_with_extra_registered_channel():
+    registry = get_channel_registry()
+    snapshot = registry.snapshot_state()
+    register_channel(_ExtraRestoreChannel())
+    try:
+        assert "EXTRA_RESTORE_CHANNEL" in registered_channel_names()
+        payload = {
+            "simulation_id": "legacy-thirteen-channel-extra-registry",
+            "observation_channels": list(BUILTIN_CHANNEL_NAMES),
+            "resources": [],
+            "agents": [],
+        }
+        config = _sim_config(channels=None)
+        with capture_logs() as logs:
+            env = restore_environment_from_checkpoint(
+                payload,
+                config=config,
+                path=None,
+                policy=None,
+                policy_rng=None,
+            )
+        try:
+            expected = list(BUILTIN_CHANNEL_NAMES)
+            assert env.resolved_observation_channels == expected
+            assert env.num_observation_channels == len(expected) == NUM_CHANNELS
+            agent = _add_learning_agent(env)
+            env.spatial_index.update()
+            observed = np.ascontiguousarray(env.observe(agent.agent_id))
+            for name in ("GOAL", "LANDMARKS"):
+                index = env.channel_registry.get_index(name)
+                np.testing.assert_array_equal(observed[index], np.zeros_like(observed[index]))
+            warning_events = [
+                entry
+                for entry in logs.entries
+                if entry.get("event") == "observation_channels_missing_world_sources"
+            ]
+            assert warning_events
+        finally:
+            env.cleanup()
+    finally:
+        registry.restore(snapshot)
 
 
 @pytest.mark.unit
