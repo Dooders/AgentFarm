@@ -198,7 +198,7 @@ def capture_fingerprint_state(environment: Any) -> Dict[str, Any]:
                     }
 
         if hasattr(agent, "behavior") and hasattr(agent.behavior, "action_history"):
-            agent_state["action_history"] = agent.behavior.action_history[-10:]
+            agent_state["action_history"] = list(agent.behavior.action_history)[-10:]
 
         state["agents"].append(agent_state)
 
