@@ -4,7 +4,8 @@ Persists a lean, reconstructible snapshot of evolutionary state so an
 interrupted run can continue from the last durable step instead of restarting
 from scratch.  Full ``Environment`` pickles are avoided (weakrefs + large
 replay buffers); instead we store chromosomes, agent vitals, optional policy
-weights, resources, and RNG bookkeeping.
+weights with their exploration and learning rates, resources, and RNG
+bookkeeping.
 """
 
 from __future__ import annotations
@@ -24,6 +25,7 @@ from farm.core.channels import (
 )
 from farm.core.hyperparameter_chromosome import HyperparameterChromosome
 from farm.core.observations import ObservationConfig, resolve_observation_config
+from farm.core.policy_inheritance import _supports_extended_state
 from farm.utils.logging import get_logger
 
 logger = get_logger(__name__)
@@ -150,7 +152,11 @@ def _serialize_agent(agent: Any) -> Dict[str, Any]:
         getter = getattr(algorithm, "get_model_state", None) if algorithm is not None else None
         if callable(getter):
             try:
-                model_state = getter()
+                # Epsilon decays with experience and P2 children learn at a damped
+                # rate, so neither can be rebuilt from the chromosome on resume.
+                model_state = (
+                    getter(include_plasticity_state=True) if _supports_extended_state(getter) else getter()
+                )
             except Exception as exc:
                 logger.warning(
                     "checkpoint_model_state_export_failed",
