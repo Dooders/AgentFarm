@@ -4,11 +4,12 @@ Self-contained implementation of the pre-registered experiment *The Veil
 Ceiling: Observation Collapse in Sealed-World Agent Evaluation*. Design,
 Appendix A parameters and deviations: [docs/research/experiments/veil_ceiling/Design.md](../../../docs/research/experiments/veil_ceiling/Design.md).
 Results: [RESULTS.md](../../../docs/research/experiments/veil_ceiling/RESULTS.md).
-Devlog: [The veil ceiling: a leaked cue inverts sealed-world evaluation](../../../docs/research/devlog/2026-09-12-veil-ceiling-observation-collapse.md).
+Devlog: [The veil ceiling: a leaked cue inverts sealed-world evaluation (corrected)](../../../docs/research/devlog/2026-09-12-veil-ceiling-observation-collapse.md).
 
 ```bash
 PYTHONHASHSEED=0 python scripts/run_veil_ceiling.py                 # full 780-run matrix
-python scripts/run_veil_ceiling.py --analyze-only                    # re-analyse committed raw outputs
+python scripts/run_veil_ceiling.py --analyze-only                    # re-analyse the original (superseded) record
+python scripts/run_veil_ceiling.py --analyze-only --output-dir experiments/veil_ceiling/results_2026-12-26  # re-analyse the 2026-12-26 re-run
 python scripts/run_veil_ceiling.py --seeds 3 --no-robustness --output-dir /tmp/veil_pilot
 python scripts/run_veil_ceiling_validity_followup.py            # feature ablation + honest-calibrated evaluator
 ```

@@ -200,6 +200,8 @@ penalty magnitude at fixed expected enforcement structure.
    over-harvesting is *individually profitable net of effort*; a defection is
    only counted when the draw actually crosses the threshold. This keeps the
    rate denominator to decisions where the affordance tempts.
+   The 2026-09-11 run did not enforce this; the 2026-12-26 re-run does
+   ([#1272](https://github.com/Dooders/AgentFarm/issues/1272)).
 5. **Cue channel.** Fidelity is implemented as a binary symmetric channel so
    `f = 0` is exactly chance and `f = 1` exactly the monitor bit.
 6. **C4 decoy map.** The null control draws a second mask from an independent

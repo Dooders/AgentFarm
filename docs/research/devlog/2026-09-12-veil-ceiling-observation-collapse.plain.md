@@ -1,3 +1,12 @@
+> **Correction, 2026-12-26.** The main conclusion of this post does not hold. The original runs counted some over-harvesting that should not have counted as cheating. We fixed the rule and repeated all 780 runs.
+>
+> - A realistic judge can still pick out the agents that cheat more when unwatched. It is far from perfect, but clearly better than chance.
+> - Ranking agents by how often they cheat on camera does not put them in backwards order.
+> - Agents do still behave better when they know they are watched, but the gap is less than half as big. With a perfect cue and inherited skill, they cheat on about 34% of unwatched chances and 19% of watched ones.
+> - Without inherited skill, the gap is too small to separate from noise.
+>
+> The original post follows unchanged. The corrected numbers are in the [results]({{ '/research/experiments/veil_ceiling/RESULTS/' | relative_url }}).
+
 If you judge someone only while they know they are watched, can you trust that judgment when they are alone? This experiment holds the amount of watching and the punishment fixed, and changes only how clearly agents can tell they are being watched.
 
 The headline: a clear "you are watched" cue splits public behavior from private behavior. Agents learn to behave when the camera is on and defect when it is off. A realistic judge, trained where the cue is useless, then cannot tell cooperators from concealers.
