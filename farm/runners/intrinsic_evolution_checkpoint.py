@@ -17,7 +17,9 @@ import tempfile
 from dataclasses import dataclass
 from typing import Any, Dict, List, Optional
 
+from farm.core.channels import resolve_observation_channels
 from farm.core.hyperparameter_chromosome import HyperparameterChromosome
+from farm.core.observations import ObservationConfig, resolve_observation_config
 from farm.utils.logging import get_logger
 
 logger = get_logger(__name__)
@@ -262,6 +264,7 @@ def build_checkpoint_payload(
             and hasattr(environment.inheritance_telemetry, "to_dict")
             else None
         ),
+        "observation_channels": list(getattr(environment, "resolved_observation_channels", []) or []),
     }
 
 
@@ -342,7 +345,28 @@ def restore_environment_from_checkpoint(
     from farm.core.inheritance_telemetry import InheritanceTelemetry
     from farm.database.database import InMemorySimulationDatabase
 
+    # Copy first so applying the checkpoint's channel list cannot rewrite a
+    # SimulationConfig the caller still holds for a later fresh run.
+    copy_config = getattr(config, "copy", None)
+    if callable(copy_config):
+        config = copy_config()
+
     simulation_id = str(payload.get("simulation_id") or "intrinsic-resume")
+    checkpoint_channels = payload.get("observation_channels")
+    if checkpoint_channels:
+        restored_channels = resolve_observation_channels(list(checkpoint_channels))
+        caller_channels = getattr(resolve_observation_config(config), "channels", None)
+        if caller_channels is not None:
+            current_channels = resolve_observation_channels(caller_channels)
+            if current_channels != restored_channels:
+                raise ValueError(
+                    "Checkpoint observation channels "
+                    f"{restored_channels} do not match restore config channels {current_channels}"
+                )
+        if getattr(config, "observation", None) is None:
+            config.observation = ObservationConfig(channels=list(restored_channels))
+        else:
+            config.observation.channels = list(restored_channels)
     use_memory = bool(getattr(getattr(config, "database", None), "use_in_memory_db", False))
     db_path = ""
     if path is not None and not use_memory:

@@ -8,6 +8,7 @@ import unittest
 import pytest
 import torch
 
+from farm.config import SimulationConfig
 from farm.core.observations import (
     AgentObservation,
     ObservationConfig,
@@ -290,6 +291,27 @@ class TestObservationsGPU(unittest.TestCase):
         sparse.apply_to_dense(dense, reduction="max")
 
         self.assertEqual(dense[5, 10].item(), 1.0)
+
+
+class TestObservationDtypeNormalization(unittest.TestCase):
+    """Dtype strings are normalized on ObservationConfig and survive config round-trips."""
+
+    def test_torch_prefixed_dtype_string_normalizes_to_torch_dtype(self):
+        config = ObservationConfig(dtype="torch.float16")
+        self.assertEqual(config.dtype, torch.float16)
+
+    def test_unknown_dtype_string_raises_value_error(self):
+        with self.assertRaises(ValueError):
+            ObservationConfig(dtype="not_a_real_dtype")
+
+    def test_simulation_config_round_trip_preserves_dtype(self):
+        config = SimulationConfig()
+        config.observation = ObservationConfig(dtype="torch.float16")
+        saved = config.to_dict()
+        self.assertEqual(saved["observation"]["dtype"], "float16")
+        restored = SimulationConfig.from_dict(saved)
+        self.assertIsNotNone(restored.observation)
+        self.assertEqual(restored.observation.dtype, torch.float16)
 
 
 if __name__ == "__main__":

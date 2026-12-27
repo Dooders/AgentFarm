@@ -54,7 +54,7 @@ from __future__ import annotations
 import math
 from abc import ABC, abstractmethod
 from enum import IntEnum
-from typing import TYPE_CHECKING, Any, Dict, List, Optional, Tuple
+from typing import TYPE_CHECKING, Any, Dict, List, Optional, Sequence, Tuple
 
 import torch
 
@@ -663,6 +663,53 @@ def get_channel_registry() -> ChannelRegistry:
         The global channel registry instance
     """
     return _global_registry
+
+
+def registered_channel_names(registry: Optional[ChannelRegistry] = None) -> List[str]:
+    """Return registered channel names in registry index order."""
+    source = registry if registry is not None else _global_registry
+    names: List[str] = []
+    for index in range(source.max_index + 1):
+        try:
+            names.append(source.get_name(index))
+        except KeyError:
+            continue
+    return names
+
+
+def resolve_observation_channels(channels: Optional[Sequence[str]] = None) -> List[str]:
+    """Validate and resolve a per-run observation channel list.
+
+    ``None`` means every currently registered channel, in global registry order.
+    A provided list must be non-empty, unique, and contain only registered names.
+    The returned order is the compact index order ``0..C-1``.
+    """
+    registered = registered_channel_names()
+    if channels is None:
+        return registered
+
+    resolved = [str(name) for name in channels]
+    if not resolved:
+        raise ValueError("observation.channels must be a non-empty list of registered channel names")
+
+    seen = set()
+    registered_set = set(registered)
+    for name in resolved:
+        if name in seen:
+            raise ValueError(f"observation.channels contains duplicate channel '{name}'")
+        if name not in registered_set:
+            raise ValueError(f"observation.channels contains unknown channel '{name}'")
+        seen.add(name)
+    return resolved
+
+
+def build_channel_registry(channel_names: Sequence[str]) -> ChannelRegistry:
+    """Build a compact registry view with indices ``0..C-1`` for ``channel_names``."""
+    source = get_channel_registry()
+    view = ChannelRegistry()
+    for index, name in enumerate(channel_names):
+        view.register(source.get_handler(name), index)
+    return view
 
 
 # Core Channel Handlers

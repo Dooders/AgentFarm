@@ -1003,10 +1003,14 @@ class SimulationConfig:
                 if self.observation:
                     obs_dict = self.observation.model_dump()
                     # Convert torch dtype to string for JSON serialization
-                    if "dtype" in obs_dict and hasattr(obs_dict["dtype"], "__name__"):
-                        obs_dict["dtype"] = obs_dict["dtype"].__name__
-                    elif "dtype" in obs_dict:
-                        obs_dict["dtype"] = str(obs_dict["dtype"])
+                    if "dtype" in obs_dict:
+                        dtype_value = obs_dict["dtype"]
+                        if isinstance(dtype_value, str):
+                            obs_dict["dtype"] = dtype_value.rsplit(".", 1)[-1]
+                        elif getattr(dtype_value, "__name__", None):
+                            obs_dict["dtype"] = dtype_value.__name__
+                        else:
+                            obs_dict["dtype"] = str(dtype_value).rsplit(".", 1)[-1]
                     # Convert StorageMode enum to string for JSON serialization
                     if "storage_mode" in obs_dict and hasattr(obs_dict["storage_mode"], "value"):
                         obs_dict["storage_mode"] = obs_dict["storage_mode"].value
