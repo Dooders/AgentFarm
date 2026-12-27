@@ -39,15 +39,18 @@ Baseline packaged release at `0.1.0`. Detailed history is captured in the dated 
 #### Added
 
 - **Per-run `observation.channels`** — a simulation can fix which observation
-  channels are active. `None` (the default) still resolves to every registered
-  channel in registry order. The environment builds a compact registry with
+  channels are active. After #1300, `None` (the default) resolves to the six
+  default active channels. The environment builds a compact registry with
   indices `0..C-1`, sizes observation space and agent observations from that
   set, and rejects invalid lists, mismatched agent layouts, and writes to
   disabled channels.
 - **Checkpoint `observation_channels`** — intrinsic-evolution checkpoint
   payloads now store the run's resolved channel list so restore can rebuild
   the same compact layout. Legacy payloads without that key restore with the
-  default registered channel set.
+  current default channel set.
+- **`observation.goal_world_pos` / `landmarks_world`** — environment runs can
+  configure the world sources that fill the `GOAL` and `LANDMARKS` planes.
+  `goals` and `landmarks` remain accepted aliases.
 
 #### Changed
 
@@ -63,6 +66,17 @@ Baseline packaged release at `0.1.0`. Detailed history is captured in the dated 
 - **Bounded genome-ID cache** — `Environment._genome_id_cache` is soft-capped,
   and preset genome IDs in the generated format now advance the identity
   registry counters forward so later generated IDs cannot collide with them.
+- **Default observation set is six channels (#1300)** — omitting
+  `observation.channels` now enables `SELF_HP`, `ALLIES_HP`, `ENEMIES_HP`,
+  `RESOURCES`, `VISIBILITY`, and `KNOWN_EMPTY`. The global registry still
+  holds all 13 handlers. Explicitly enabling `GOAL` or `LANDMARKS` without a
+  world source still raises `ValueError`. Smaller default observations also
+  raise the default per-agent replay `memory_size` cap by about 2×.
+- **Learning perception reads world grids (#1299)** — `PerceptionComponent`
+  now fills `OBSTACLES`, `TERRAIN_COST`, and the temporal grids
+  (`DAMAGE_HEAT`, `TRAILS`, `ALLY_SIGNAL`) when those channels are enabled,
+  matching `Environment._get_observation()`. Default six-channel runs skip
+  those reads.
 
 #### Performance
 
@@ -80,6 +94,11 @@ Baseline packaged release at `0.1.0`. Detailed history is captured in the dated 
   intrinsic-evolution checkpoint applies the saved channel list on a copy of
   the restore config, so a reused `SimulationConfig` keeps its original
   `observation.channels` value.
+- **Pre-#1300 13-channel checkpoints restore again (#1304)** — payloads whose
+  `observation_channels` list includes `GOAL` and `LANDMARKS` without a world
+  source rebuild with those planes left at zero and a warning, instead of
+  raising `ValueError`. Configured `goal_world_pos` / `landmarks_world` values
+  are forwarded by `Environment._get_observation()` and learning perception.
 - **Persistent RL training failures back off** — a failed non-terminal update
   now waits `train_freq` stores before retrying, so a stuck `sample()`, target,
   or `policy.learn()` error no longer resamples and logs on every simulation

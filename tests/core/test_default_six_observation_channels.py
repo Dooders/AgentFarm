@@ -128,6 +128,46 @@ def test_enabling_goal_or_landmarks_without_world_source_raises(channel):
 
 
 @pytest.mark.unit
+def test_configured_goal_world_pos_populates_goal_plane():
+    channels = list(DEFAULT_OBSERVATION_CHANNELS) + ["GOAL"]
+    config = _sim_config(channels=channels)
+    config.observation.goal_world_pos = (8, 6)
+    env = _make_env(config)
+    try:
+        agent = _add_learning_agent(env)
+        env.spatial_index.update()
+        observed = np.ascontiguousarray(env.observe(agent.agent_id))
+        live = (
+            agent.get_component("perception").get_observation_tensor().detach().cpu().numpy()
+        )
+        goal_idx = env.channel_registry.get_index("GOAL")
+        # Agent starts at (6, 6) with R=6, so world (8, 6) maps to local (8, 6).
+        assert observed[goal_idx, 8, 6] == pytest.approx(1.0)
+        assert float(observed[goal_idx].sum()) == pytest.approx(1.0)
+        assert live[goal_idx, 8, 6] == pytest.approx(1.0)
+        assert float(live[goal_idx].sum()) == pytest.approx(1.0)
+    finally:
+        env.cleanup()
+
+
+@pytest.mark.unit
+def test_configured_landmarks_world_populates_landmarks_plane():
+    channels = list(DEFAULT_OBSERVATION_CHANNELS) + ["LANDMARKS"]
+    config = _sim_config(channels=channels)
+    config.observation.landmarks_world = [(6, 8, 0.75)]
+    env = _make_env(config)
+    try:
+        agent = _add_learning_agent(env)
+        env.spatial_index.update()
+        observed = np.ascontiguousarray(env.observe(agent.agent_id))
+        landmark_idx = env.channel_registry.get_index("LANDMARKS")
+        # Agent starts at (6, 6) with R=6, so world (6, 8) maps to local (6, 8).
+        assert observed[landmark_idx, 6, 8] == pytest.approx(0.75)
+    finally:
+        env.cleanup()
+
+
+@pytest.mark.unit
 def test_direct_perceive_world_still_accepts_goal_and_landmarks():
     observation = AgentObservation(ObservationConfig(R=3, fov_radius=3, storage_mode="dense"))
     world = torch.zeros(8, 8)

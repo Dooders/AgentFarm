@@ -17,7 +17,10 @@ import tempfile
 from dataclasses import dataclass
 from typing import Any, Dict, List, Optional
 
-from farm.core.channels import resolve_observation_channels
+from farm.core.channels import (
+    observation_channel_world_source,
+    resolve_observation_channels,
+)
 from farm.core.hyperparameter_chromosome import HyperparameterChromosome
 from farm.core.observations import ObservationConfig, resolve_observation_config
 from farm.utils.logging import get_logger
@@ -367,6 +370,18 @@ def restore_environment_from_checkpoint(
             config.observation = ObservationConfig(channels=list(restored_channels))
         else:
             config.observation.channels = list(restored_channels)
+        observation_config = resolve_observation_config(config)
+        missing_world_sources = [
+            name
+            for name in restored_channels
+            if name in ("GOAL", "LANDMARKS")
+            and observation_channel_world_source(name, observation_config, config) is None
+        ]
+        if missing_world_sources:
+            # Pre-#1300 default runs stored all 13 registry names. Those
+            # checkpoints never had a GOAL/LANDMARKS producer, so restore the
+            # same zero planes instead of failing the new world-source check.
+            config.observation.allow_missing_world_sources = True
     use_memory = bool(getattr(getattr(config, "database", None), "use_in_memory_db", False))
     db_path = ""
     if path is not None and not use_memory:

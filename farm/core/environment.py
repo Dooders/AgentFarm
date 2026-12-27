@@ -53,6 +53,8 @@ from farm.core.channels import (
     get_channel_registry,
     registered_channel_names,
     require_observation_channel_world_sources,
+    resolve_goal_world_pos,
+    resolve_landmarks_world,
     resolve_observation_channels,
 )
 from farm.core.geometry import discretize_position_continuous
@@ -2533,13 +2535,15 @@ class Environment(AECEnv):
                 )
 
         obs = self.agent_observations[agent_id]
+        world_sources = (self.observation_config, self.config, self)
         obs.perceive_world(
             world_layers=world_layers,
             agent_world_pos=(ay, ax),
             self_hp01=self_hp01,
             allies=None,  # Let observation system use spatial index for efficiency
             enemies=None,  # Let observation system use spatial index for efficiency
-            goal_world_pos=None,  # TODO: Set if needed
+            goal_world_pos=resolve_goal_world_pos(*world_sources),
+            landmarks_world=resolve_landmarks_world(*world_sources),
             recent_damage_world=None,
             ally_signals_world=None,
             trails_world_points=None,
