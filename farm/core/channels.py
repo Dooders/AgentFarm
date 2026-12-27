@@ -1226,7 +1226,9 @@ class KnownEmptyHandler(ChannelHandler):
 
     This channel tracks cells that have been observed as empty in previous ticks.
     The information decays over time using config.gamma_known, allowing agents
-    to remember recently observed empty spaces.
+    to remember recently observed empty spaces. When the agent moves, the
+    persisted map is shifted in the opposite local direction so memory stays
+    aligned with the world.
 
     Data source: Updated externally via update_known_empty
     Channel behavior: DYNAMIC (decays over time)

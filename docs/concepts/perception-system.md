@@ -73,7 +73,7 @@ The global registry defines **13 channels** (indices 0-12). A default environmen
 
 **Temporal Channels** (Sparse with decay, DYNAMIC behavior):
 
-- `KNOWN_EMPTY` (Index 7) - Previously observed empty cells (decays over time)
+- `KNOWN_EMPTY` (Index 7) - Previously observed empty cells (decays over time; shifts egocentrically when the agent moves)
 - `DAMAGE_HEAT` (Index 8) - Recent damage events (decays over time)
 - `TRAILS` (Index 9) - Agent movement trails (decays over time)
 - `ALLY_SIGNAL` (Index 10) - Communication signals (decays over time)

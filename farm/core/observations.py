@@ -867,6 +867,73 @@ def make_disk_mask(
     return cached.clone()
 
 
+def shift_egocentric_plane(plane: torch.Tensor, dy: int, dx: int) -> torch.Tensor:
+    """Translate an egocentric ``(S, S)`` plane by ``(-dy, -dx)``.
+
+    ``dy`` and ``dx`` are the agent's discrete world-grid movement in ``(y, x)``
+    order. Memory is shifted in the opposite local direction so previously
+    observed cells stay aligned with the world after the agent moves. Newly
+    exposed border cells are zero-filled, and cells that scroll off the window
+    are dropped. Moves with ``|dy| >= S`` or ``|dx| >= S`` clear the plane.
+    """
+    shifted = torch.zeros_like(plane)
+    size = int(plane.shape[-1])
+    dy = int(dy)
+    dx = int(dx)
+    if dy == 0 and dx == 0:
+        shifted.copy_(plane)
+        return shifted
+    if abs(dy) >= size or abs(dx) >= size:
+        return shifted
+
+    src_y0 = max(dy, 0)
+    src_x0 = max(dx, 0)
+    dst_y0 = max(-dy, 0)
+    dst_x0 = max(-dx, 0)
+    height = size - abs(dy)
+    width = size - abs(dx)
+    shifted[dst_y0 : dst_y0 + height, dst_x0 : dst_x0 + width] = plane[
+        src_y0 : src_y0 + height, src_x0 : src_x0 + width
+    ]
+    return shifted
+
+
+def world_delta_to_local(dy: float, dx: float, orientation: float) -> Tuple[int, int]:
+    """Map a world ``(dy, dx)`` step into the agent's local observation frame.
+
+    Uses the same rotation as entity handlers: local ``+x`` is right and local
+    ``+y`` is down when orientation is 0, and facing direction is up otherwise.
+    """
+    angle = float(orientation or 0.0) % 360.0
+    if angle == 0.0:
+        return int(round(dy)), int(round(dx))
+    radians = math.radians(angle)
+    cos_a = math.cos(radians)
+    sin_a = math.sin(radians)
+    local_dx = float(dx) * cos_a + float(dy) * sin_a
+    local_dy = -float(dx) * sin_a + float(dy) * cos_a
+    return int(round(local_dy)), int(round(local_dx))
+
+
+def rotate_egocentric_plane(plane: torch.Tensor, delta_clockwise: float) -> torch.Tensor:
+    """Rotate an egocentric plane so a new facing direction stays "up".
+
+    Multiples of 90 degrees use exact ``torch.rot90`` so discrete memory values
+    are preserved. Other angles fall back to the bilinear local-grid rotation
+    used by world-layer crops.
+    """
+    delta = float(delta_clockwise or 0.0) % 360.0
+    if delta == 0.0:
+        return plane
+    nearest_quadrant = round(delta / 90.0) * 90.0
+    if abs(delta - nearest_quadrant) < 1e-6 or abs(delta - 360.0) < 1e-6:
+        turns = int(round(delta / 90.0)) % 4
+        if turns == 0:
+            return plane
+        return torch.rot90(plane, k=turns, dims=(0, 1))
+    return rotate_local_grid(plane, delta)
+
+
 class AgentObservation:
     """
     AgentFarm Perception System - Hybrid Sparse/Dense Observation Management.
@@ -942,6 +1009,12 @@ class AgentObservation:
         # temporal grid). These channels skip per-agent decay because the
         # world grid was already decayed at world level. Reset every tick.
         self.world_driven_channels: Set[int] = set()
+
+        # Discrete world pose from the previous ``perceive_world`` call.
+        # ``KNOWN_EMPTY`` is stored in the egocentric window, so a later move
+        # must translate that memory before decay. ``None`` means no tick yet.
+        self._previous_world_pos: Optional[Tuple[int, int]] = None
+        self._previous_orientation: float = 0.0
 
         # Metrics
         self._metrics = {
@@ -1425,6 +1498,63 @@ class AgentObservation:
         if channel_idx in self._prebuilt_dense:
             self._prebuilt_dense[channel_idx].zero_()
 
+    def reset(self) -> None:
+        """Clear stored observation state, including egocentric ``KNOWN_EMPTY`` pose."""
+        self.sparse_channels.clear()
+        self._prebuilt_dense.clear()
+        self._ensure_dense_cache()
+        if self.dense_cache is not None:
+            self.dense_cache.zero_()
+        self.cache_dirty = False
+        self.world_driven_channels = set()
+        self._previous_world_pos = None
+        self._previous_orientation = 0.0
+
+    def _sync_known_empty_plane(self, channel_idx: int) -> None:
+        """Make the live dense ``KNOWN_EMPTY`` plane match the current storage."""
+        self._ensure_dense_cache()
+        if self._dense_storage:
+            return
+        if channel_idx in self._prebuilt_dense or channel_idx in self.sparse_channels:
+            self._sync_channel_plane(channel_idx)
+
+    def _align_known_empty_for_movement(
+        self,
+        agent_world_pos: Tuple[int, int],
+        agent_orientation: float,
+    ) -> None:
+        """Reproject persisted ``KNOWN_EMPTY`` into the current egocentric window."""
+        try:
+            known_empty_idx = self.registry.get_index("KNOWN_EMPTY")
+        except KeyError:
+            return
+        if known_empty_idx in self.world_driven_channels:
+            return
+        if self._previous_world_pos is None:
+            return
+
+        prev_y, prev_x = self._previous_world_pos
+        world_dy = int(agent_world_pos[0]) - int(prev_y)
+        world_dx = int(agent_world_pos[1]) - int(prev_x)
+        orientation = float(agent_orientation or 0.0) % 360.0
+        previous_orientation = float(self._previous_orientation or 0.0) % 360.0
+        local_dy, local_dx = world_delta_to_local(world_dy, world_dx, orientation)
+        orientation_delta = (orientation - previous_orientation) % 360.0
+        orientation_changed = orientation_delta != 0.0
+        if local_dy == 0 and local_dx == 0 and not orientation_changed:
+            return
+
+        self._sync_known_empty_plane(known_empty_idx)
+        plane = self.dense_cache[known_empty_idx]
+        aligned = plane
+        if orientation_changed:
+            aligned = rotate_egocentric_plane(aligned, orientation_delta)
+        if local_dy != 0 or local_dx != 0:
+            aligned = shift_egocentric_plane(aligned, local_dy, local_dx)
+        elif aligned is plane:
+            return
+        self._store_dense_plane(known_empty_idx, aligned)
+
     def _decay_sparse_channel(self, channel_idx: int, decay_factor: float):
         """Apply decay to a sparse channel."""
         if channel_idx in self._prebuilt_dense:
@@ -1794,10 +1924,11 @@ class AgentObservation:
         This method orchestrates the full observation update process, converting world
         state into the agent's egocentric view. The update follows this sequence:
 
-        1. Apply decay to dynamic channels (trails, damage heat, signals, known empty)
-        2. Clear all instantaneous channels
-        3. Process all registered channels using their handlers
-        4. Update known empty cells based on visibility and entity presence
+        1. Shift persisted ``KNOWN_EMPTY`` memory into the current egocentric window
+        2. Apply decay to dynamic channels (trails, damage heat, signals, known empty)
+        3. Clear all instantaneous channels
+        4. Process all registered channels using their handlers
+        5. Update known empty cells based on visibility and entity presence
 
         The method integrates with the dynamic channel system, automatically processing
         all registered channels through their respective handlers. Custom channels can
@@ -1840,6 +1971,7 @@ class AgentObservation:
             world_layers
         )
 
+        self._align_known_empty_for_movement(agent_world_pos, float(agent_orientation or 0.0))
         self.decay_dynamics()
         self.clear_instant()
 
@@ -1891,6 +2023,8 @@ class AgentObservation:
 
         # Known-empty update (special case that depends on other channels)
         self.update_known_empty()
+        self._previous_world_pos = (int(agent_world_pos[0]), int(agent_world_pos[1]))
+        self._previous_orientation = float(agent_orientation or 0.0) % 360.0
         # The live dense buffer is now current for this tick.
         self.cache_dirty = False
 

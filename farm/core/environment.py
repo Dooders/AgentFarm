@@ -2793,6 +2793,16 @@ class Environment(AECEnv):
 
         return observation, reward, terminated, truncated
 
+    def _reset_agent_perception_observation(self, agent: Any) -> None:
+        """Clear an agent's live perception buffer, including ``KNOWN_EMPTY`` pose."""
+        perception = agent.get_component("perception") if hasattr(agent, "get_component") else None
+        agent_observation = (
+            getattr(perception, "agent_observation", None) if perception is not None else None
+        )
+        reset_observation = getattr(agent_observation, "reset", None)
+        if callable(reset_observation):
+            reset_observation()
+
     def reset(
         self, seed: Optional[int] = None, options: Optional[Dict[str, Any]] = None
     ) -> Tuple[np.ndarray, Dict[str, Any]]:
@@ -2853,6 +2863,9 @@ class Environment(AECEnv):
             self.agent_observations = {}
             for agent in options.get("agents", []):
                 self.add_agent(agent)
+                # Reused agent objects keep their PerceptionComponent buffer.
+                # add_agent only rebuilds the environment-level observation.
+                self._reset_agent_perception_observation(agent)
         else:
             # Preserve existing agents and refresh observations
             self.agent_observations = {}
@@ -2860,6 +2873,7 @@ class Environment(AECEnv):
                 self.agent_observations[agent.agent_id] = AgentObservation(
                     self.observation_config, self.channel_registry
                 )
+                self._reset_agent_perception_observation(agent)
 
         self.spatial_index.set_references(list(self._agent_objects.values()), self.resources)
         self.spatial_index.update()

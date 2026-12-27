@@ -164,6 +164,7 @@ The system supports three fundamental channel behaviors that determine how infor
 
 - **Storage**: Sparse points with exponential decay
 - **Behavior**: Dynamic (gamma typically 0.95-0.98)
+- **Egocentric shift**: When the agent moves, persisted cells translate by `(-dx, -dy)` in the local window
 - **Purpose**: Exploration optimization and memory
 
 ### Navigation Channels
