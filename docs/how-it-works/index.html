@@ -1,10 +1,53 @@
 ---
 layout: explainer
 title: How it works
-description: A visual tour of AgentFarm, from one agent to a whole population, drawn from a recorded run.
-lede: Follow one agent through a small world, then zoom out. Each step back raises new questions. Two have a page here so far, and the rest link into the docs and devlog.
+description: Why AgentFarm exists and what it is trying to find out, then a visual tour from one agent to a whole population.
+lede: AgentFarm is a small world built to study agency. It asks how simple agents that must feed themselves come to act in more capable ways.
 ---
 
+<section class="why">
+  <div class="why__text">
+    <div>
+      <h2 class="explainer__h2">Why build a world?</h2>
+      <p>Living things act for themselves. They search, choose, learn and pass something on. In nature that took countless generations, and nobody can run it again to see what mattered.</p>
+      <p>A simulated world can be run again. Start it the same way, change one thing, and compare. In <a href="../research/devlog/2026-12-24-intrinsic-thresholds-under-scarce-ecology/">one experiment</a>, halving how fast food grows back turned a population that lasted in every run into one that always ended too small to breed.</p>
+    </div>
+    <div>
+      <h2 class="explainer__h2">The goal</h2>
+      <p>To understand how agency grows out of simple parts. The evolution experiments ask how much useful behavior can appear from the three ingredients below, with nobody picking the winners.</p>
+      <p>Agents that find enough food live and have children. The rest die out. What is left is the result.</p>
+    </div>
+  </div>
+  <ul class="why__parts">
+    <li>
+      <svg aria-hidden="true" width="40" height="40" viewBox="0 0 24 24"><rect class="mark-food" x="4" y="4" width="16" height="16"></rect></svg>
+      <div>
+        <h3 class="explainer__h3">Food is limited</h3>
+        <p>Patches run down and every step costs food. An agent that stays empty too long dies.</p>
+      </div>
+    </li>
+    <li>
+      <svg aria-hidden="true" width="40" height="40" viewBox="0 0 24 24"><circle class="mark-agent" cx="12" cy="12" r="8"></circle></svg>
+      <div>
+        <h3 class="explainer__h3">Each agent learns alone</h3>
+        <p>It has a brain of its own and learns only from what happens to it.</p>
+      </div>
+    </li>
+    <li>
+      <svg aria-hidden="true" width="40" height="40" viewBox="0 0 24 24"><circle class="mark-child" cx="12" cy="12" r="8"></circle></svg>
+      <div>
+        <h3 class="explainer__h3">Children inherit</h3>
+        <p>A child gets a copy of its parent’s genes and a brand new brain. In the evolution experiments, the copy has small changes.</p>
+      </div>
+    </li>
+  </ul>
+</section>
+
+<section class="explainer__section" id="map">
+<div class="explainer__intro">
+  <h2 class="explainer__h2">See it from one agent outward</h2>
+  <p>Follow one agent through a recorded run, then zoom out. Each step back raises new questions. Two have a page here so far, and the rest link into the docs and devlog.</p>
+</div>
 <div class="map" data-map data-src="../assets/data/how-it-works-run.json">
   <figure class="map__figure">
     <div class="map__zoom" role="group" aria-label="Zoom" data-needs-script hidden>
@@ -65,6 +108,7 @@ lede: Follow one agent through a small world, then zoom out. Each step back rais
     </section>
   </div>
 </div>
+</section>
 
 <section class="explainer__section">
   <h2 class="explainer__h3">The same mark always means the same thing</h2>

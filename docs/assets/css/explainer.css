@@ -214,7 +214,58 @@
   font-weight: 600;
 }
 
+/* Why it exists ------------------------------------------------------- */
+.why {
+  display: flex;
+  flex-direction: column;
+  gap: 40px;
+}
+.why p {
+  color: var(--text-muted);
+  text-wrap: pretty;
+}
+.why__text {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr));
+  gap: 36px 56px;
+}
+.why__text > div {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.why__text p {
+  font-size: 1.06rem;
+}
+.why__parts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr));
+  gap: 24px 40px;
+  padding: 0;
+  list-style: none;
+}
+.why__parts li {
+  display: flex;
+  gap: 14px;
+  padding-top: 18px;
+  border-top: 2px solid var(--border);
+}
+.why__parts svg {
+  flex: none;
+  align-self: flex-start;
+  margin-top: -6px;
+}
+.why__parts li > div {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
 /* Map ----------------------------------------------------------------- */
+#map {
+  /* Clear the sticky site header. */
+  scroll-margin-top: 84px;
+}
 .map {
   display: flex;
   flex-wrap: wrap;
