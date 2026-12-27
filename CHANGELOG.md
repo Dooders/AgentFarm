@@ -34,6 +34,44 @@ Baseline packaged release at `0.1.0`. Detailed history is captured in the dated 
 
 ## Entries
 
+### 2026-12-27
+
+#### Added
+
+- **Per-run `observation.channels`** — a simulation can fix which observation
+  channels are active. `None` (the default) still resolves to every registered
+  channel in registry order. The environment builds a compact registry with
+  indices `0..C-1`, sizes observation space and agent observations from that
+  set, and rejects invalid lists, mismatched agent layouts, and writes to
+  disabled channels.
+- **Checkpoint `observation_channels`** — intrinsic-evolution checkpoint
+  payloads now store the run's resolved channel list so restore can rebuild
+  the same compact layout. Legacy payloads without that key restore with the
+  default registered channel set.
+
+#### Changed
+
+- **`Environment` copies its config** — construction now deep-copies the
+  caller's `SimulationConfig` before resolving observation channels. Later
+  edits to the original config object no longer affect a live environment.
+
+#### Fixed
+
+- **Checkpoint restore no longer rewrites the caller's config** — restoring an
+  intrinsic-evolution checkpoint applies the saved channel list on a copy of
+  the restore config, so a reused `SimulationConfig` keeps its original
+  `observation.channels` value.
+- **Persistent RL training failures back off** — a failed non-terminal update
+  now waits `train_freq` stores before retrying, so a stuck `sample()`, target,
+  or `policy.learn()` error no longer resamples and logs on every simulation
+  step. `DecisionModule.train_if_ready()` returns `False` and leaves
+  `_is_trained` unchanged when the update did not succeed.
+- **DQN accepts 2D non-spatial observation shapes** — `AdaptiveQNet` sizes its
+  linear input from the full flattened observation and batches tensors such as
+  `(4, 3)` or `(B, 4, 3)` instead of assuming `observation_shape[0]` features.
+
+---
+
 ### 2026-12-26
 
 #### Changed

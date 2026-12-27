@@ -8,11 +8,15 @@ from unittest.mock import patch
 
 import numpy as np
 import pytest
+from gymnasium import spaces
 
 from farm.config import SimulationConfig
 from farm.config.config import EnvironmentConfig, PopulationConfig
+from farm.core.action import get_action_count
 from farm.core.agent.core import AgentCore
 from farm.core.decision.algorithms.tianshou import DQNWrapper, TianshouWrapper
+from farm.core.decision.config import DecisionConfig
+from farm.core.decision.decision import DecisionModule
 from farm.core.environment import Environment
 from farm.core.simulation import _run_deferred_learning_updates, run_simulation
 
@@ -361,17 +365,150 @@ def test_failed_train_does_not_advance_cadence(failure_mode):
         wrapper.replay_buffer.sample = failing_sample
 
     try:
-        wrapper.train(batch=None)
+        trained = wrapper.train(batch=None)
     finally:
         wrapper.train_on_batch = original_train_on_batch
         wrapper.replay_buffer.sample = original_sample
 
+    assert trained is False
     assert wrapper._last_train_step_count is None
+    assert wrapper.should_train() is False
+
+    for index in range(10, 13):
+        _store(wrapper, float(index))
+        assert wrapper.should_train() is False
+
+    _store(wrapper, 13.0)
+    assert wrapper.step_count == 14
     assert wrapper.should_train() is True
 
-    wrapper.train(batch=None)
-    assert wrapper._last_train_step_count == 10
+    assert wrapper.train(batch=None) is True
+    assert wrapper._last_train_step_count == 14
     assert wrapper.should_train() is False
+
+
+@pytest.mark.unit
+@pytest.mark.ml
+def test_square_1d_batch_trains_with_batched_q_values():
+    """A (batch_size, state_dim) batch must stay batched when those sizes match."""
+    wrapper = DQNWrapper(
+        num_actions=4,
+        state_dim=8,
+        batch_size=8,
+        train_freq=4,
+    )
+    assert wrapper.observation_shape == (8,)
+    for index in range(8):
+        _store(wrapper, float(index))
+
+    seen: dict[str, tuple[int, ...]] = {}
+    original_learn = wrapper.policy.learn
+
+    def capturing_learn(batch, batch_size, repeat):
+        q_values, _ = wrapper.policy.model(batch.obs)
+        seen["q_shape"] = tuple(q_values.shape)
+        return original_learn(batch, batch_size=batch_size, repeat=repeat)
+
+    wrapper.policy.learn = capturing_learn
+    trained = wrapper.train(batch=None)
+
+    assert trained is True
+    assert seen["q_shape"] == (8, 4)
+    assert wrapper._last_train_step_count == 8
+
+
+@pytest.mark.unit
+@pytest.mark.ml
+def test_policy_learn_exception_does_not_report_training_success():
+    """``policy.learn`` failures are swallowed by ``train_on_batch`` and must not look trained."""
+    wrapper = _make_wrapper(batch_size=10, train_freq=4)
+    for index in range(10):
+        _store(wrapper, float(index))
+
+    def failing_learn(*args, **kwargs):
+        raise RuntimeError("forced policy.learn failure")
+
+    wrapper.policy.learn = failing_learn
+
+    mock_agent = SimpleNamespace(agent_id="learn-fail", environment=None, device="cpu")
+    module = DecisionModule(
+        mock_agent,
+        spaces.Discrete(get_action_count()),
+        spaces.Box(low=-1, high=1, shape=(8,), dtype=np.float32),
+        DecisionConfig(algorithm_type="dqn", rl_state_dim=8, rl_batch_size=10, rl_train_freq=4),
+    )
+    module.algorithm = wrapper
+
+    assert wrapper.should_train() is True
+    trained_now = module.train_if_ready()
+
+    assert trained_now is False
+    assert module._is_trained is False
+    assert wrapper._last_train_step_count is None
+    assert wrapper.should_train() is False
+
+    metrics = wrapper.train_on_batch({})
+    assert metrics == {"loss": 0.0}
+    assert wrapper._last_train_step_count is None
+
+
+@pytest.mark.unit
+@pytest.mark.ml
+def test_persistent_training_failure_does_not_resample_every_store():
+    wrapper = _make_wrapper(batch_size=8, train_freq=4)
+    sample_calls = {"count": 0}
+    original_sample = wrapper.replay_buffer.sample
+
+    def failing_sample(*args, **kwargs):
+        sample_calls["count"] += 1
+        raise RuntimeError("persistent sample failure")
+
+    wrapper.replay_buffer.sample = failing_sample
+    trained_attempts: list[int] = []
+    try:
+        for index in range(16):
+            _store(wrapper, float(index))
+            if wrapper.should_train():
+                assert wrapper.train(batch=None) is False
+                trained_attempts.append(wrapper.step_count)
+    finally:
+        wrapper.replay_buffer.sample = original_sample
+
+    assert trained_attempts == [8, 12, 16]
+    assert sample_calls["count"] == 3
+    assert wrapper._last_train_step_count is None
+
+
+@pytest.mark.unit
+@pytest.mark.ml
+def test_non_spatial_2d_observation_shape_trains():
+    """2D non-spatial observations are flattened feature maps, not width-only vectors."""
+    wrapper = DQNWrapper(
+        num_actions=4,
+        state_dim=12,
+        observation_shape=(4, 3),
+        batch_size=4,
+        train_freq=1,
+    )
+    assert wrapper.policy.model.q_layers[0].in_features == 12
+
+    unbatched = torch.zeros(4, 3)
+    q_values, _ = wrapper.policy.model(unbatched)
+    assert tuple(q_values.shape) == (1, 4)
+
+    batched = torch.zeros(4, 4, 3)
+    q_values, _ = wrapper.policy.model(batched)
+    assert tuple(q_values.shape) == (4, 4)
+
+    for index in range(4):
+        state = np.full((4, 3), float(index), dtype=np.float32)
+        wrapper.store_experience(state, 0, 0.0, state, False)
+
+    metrics = wrapper.train_on_batch({})
+    assert "replay_beta" in metrics
+    assert wrapper._last_train_step_count == 4
+    action = wrapper.select_action(np.zeros((4, 3), dtype=np.float32))
+    assert 0 <= action < 4
 
 
 def _algorithm_of(agent):

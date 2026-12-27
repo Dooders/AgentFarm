@@ -98,6 +98,7 @@ class TianshouWrapper(RLAlgorithm):
         self.train_freq = train_freq
         self.replay_strategy = replay_strategy
         self._last_train_step_count: Optional[int] = None
+        self._last_failed_train_step_count: Optional[int] = None
 
         # Import Tianshou components
         try:
@@ -814,9 +815,10 @@ class TianshouWrapper(RLAlgorithm):
                                 nn.Linear(h2, num_actions),
                             )
                         else:
-                            # Fully connected layers for 1D and 2D observations
-                            # 2D observations are flattened feature vectors
-                            input_size = observation_shape[0]
+                            # Fully connected layers for 1D and 2D observations.
+                            # 2D observations are flattened feature vectors, so
+                            # the linear input width is the product of the shape.
+                            input_size = int(np.prod(observation_shape))
                             self.q_layers = nn.Sequential(
                                 nn.Linear(input_size, h1),
                                 nn.ReLU(),
@@ -826,6 +828,20 @@ class TianshouWrapper(RLAlgorithm):
                                 nn.ReLU(),
                                 nn.Linear(h3, num_actions),
                             )
+
+                    def _as_feature_batch(self, obs):
+                        """Return non-spatial observations as a ``(B, F)`` feature batch.
+
+                        A single observation may arrive as a 1D vector or as an
+                        unbatched tensor whose shape matches ``observation_shape``
+                        (for example ``(4, 3)``). Batched inputs keep their leading
+                        axis, including square ``(B, F)`` batches and flattened
+                        ``(B, 1)`` rows stored for ``observation_shape=(1, 1)``.
+                        """
+                        feature_dim = int(np.prod(self.observation_shape))
+                        if obs.dim() == 1 or tuple(obs.shape) == tuple(self.observation_shape):
+                            return obs.reshape(1, feature_dim)
+                        return obs.reshape(obs.shape[0], feature_dim)
 
                     def forward(self, obs, state=None, info=None):
                         # Spatial inputs keep their declared rank: unbatched
@@ -837,10 +853,8 @@ class TianshouWrapper(RLAlgorithm):
                         if self.is_spatial:
                             if obs.dim() == len(self.observation_shape):
                                 obs = obs.unsqueeze(0)
-                        elif obs.dim() == 1:
-                            obs = obs.unsqueeze(0)
-                        elif obs.dim() > 2:
-                            obs = obs.reshape(obs.shape[0], -1)
+                        else:
+                            obs = self._as_feature_batch(obs)
 
                         if self.is_spatial:
                             x = self.conv_layers(obs)
@@ -1555,7 +1569,7 @@ class TianshouWrapper(RLAlgorithm):
                 # Later priority or metric bookkeeping must not reopen this
                 # store for another gradient step if it raises.
                 if not include_latest:
-                    self._last_train_step_count = self.step_count
+                    self._note_successful_train()
 
                 # Update PER priorities after optimizer step (uniform sampling ignores them).
                 if self.replay_strategy == "prioritized":
@@ -1601,7 +1615,35 @@ class TianshouWrapper(RLAlgorithm):
 
         except Exception as e:
             logger.warning(f"Training failed: {e}")
+            if not include_latest:
+                self._note_failed_train_attempt()
             return {"loss": 0.0}
+
+    def _note_successful_train(self) -> None:
+        """Advance cadence after a non-terminal ``policy.learn()`` succeeds."""
+        self._last_train_step_count = self.step_count
+        self._last_failed_train_step_count = None
+
+    def _note_failed_train_attempt(self) -> None:
+        """Back off after a failed non-terminal training attempt.
+
+        Cadence stays on the last successful ``learn()``. The failure marker
+        keeps ``should_train()`` from resampling, rerunning the forward pass,
+        and logging on every later store while the same error persists.
+        """
+        self._last_failed_train_step_count = self.step_count
+
+    def _failed_train_backoff_active(self) -> bool:
+        """Return whether a recent failed attempt should delay the next retry."""
+        last_failed_step = self._last_failed_train_step_count
+        if last_failed_step is None:
+            return False
+        last_train_step = self._last_train_step_count
+        if last_train_step is not None and last_failed_step < last_train_step:
+            return False
+        if self.step_count <= last_failed_step:
+            return True
+        return (self.step_count - last_failed_step) < self.train_freq
 
     def should_train(self) -> bool:
         """Return whether a gradient update should run for the current store.
@@ -1621,7 +1663,8 @@ class TianshouWrapper(RLAlgorithm):
         ``policy.learn()``. Later priority or metric bookkeeping failures
         still consume the slot because the weights already changed. A
         failure before ``learn()`` returns leaves ``_last_train_step_count``
-        unchanged so the next eligible pass can retry. Terminal
+        unchanged and records a failure marker so retries wait ``train_freq``
+        stores instead of running on every later step. Terminal
         ``include_latest=True`` updates bypass cadence and do not record it.
 
         Agents that die before the buffer reaches ``batch_size``, or on the
@@ -1629,6 +1672,8 @@ class TianshouWrapper(RLAlgorithm):
         deferred alive-only loop and are excluded from learning claims.
         """
         if len(self.replay_buffer) < self.batch_size or self.step_count <= 0:
+            return False
+        if self._failed_train_backoff_active():
             return False
 
         last_train_step = self._last_train_step_count
@@ -1734,6 +1779,9 @@ class TianshouWrapper(RLAlgorithm):
 
         if "step_count" in state:
             self._step_count = state["step_count"]
+            # Failure backoff is in-memory only. A restored step count should
+            # not keep a later failed attempt from blocking the loaded run.
+            self._last_failed_train_step_count = None
 
         if "last_train_step_count" in state:
             last_train_step = state["last_train_step_count"]
@@ -1795,24 +1843,48 @@ class TianshouWrapper(RLAlgorithm):
                 )
             self._apply_eps_to_policy()
 
-    def train(self, batch: Any, **kwargs: Any) -> None:
+    def train(self, batch: Any, **kwargs: Any) -> bool:
         """Train method required by ActionAlgorithm interface.
 
         ``DecisionModule.train_if_ready()`` calls this after ``should_train()``.
         Cadence is recorded once a non-terminal ``train_on_batch()`` call
         finishes ``policy.learn()``, which also blocks a second deferred
         call at the same ``step_count``. Failures before that point leave
-        cadence unchanged so the next eligible pass can retry. The deferred
-        loop visits each alive agent at most once per simulation step, so a
-        persistent failure retries on a later step instead of spinning in
-        the current pass. ``AlgorithmBenchmark`` calls ``train_on_batch()``
-        directly and relies on the same cadence recording.
+        cadence unchanged, record a failure marker, and return ``False`` so
+        callers do not treat the no-op as a successful update. The next retry
+        waits ``train_freq`` stores. The deferred loop visits each alive
+        agent at most once per simulation step, so a persistent failure
+        retries on that interval instead of spinning in the current pass.
+        ``AlgorithmBenchmark`` calls ``train_on_batch()`` directly and relies
+        on the same cadence recording.
+
+        Returns:
+            True when this call completed ``policy.learn()``, otherwise False.
         """
-        if self.should_train() and self.policy is not None:
-            try:
-                self.train_on_batch({})
-            except Exception as e:
-                logger.warning(f"Training failed: {e}")
+        if not (self.should_train() and self.policy is not None):
+            return False
+
+        previous_success = self._last_train_step_count
+        try:
+            self.train_on_batch({})
+        except Exception as e:
+            logger.warning(f"Training failed: {e}")
+            self._note_failed_train_attempt()
+            return False
+
+        trained = (
+            self._last_train_step_count is not None
+            and self._last_train_step_count == self.step_count
+            and self._last_train_step_count != previous_success
+        )
+        if trained:
+            return True
+
+        # ``train_on_batch()`` swallows internal errors. Mocked callers can
+        # also return a no-op metrics dict without recording the failure.
+        if self._last_failed_train_step_count != self.step_count:
+            self._note_failed_train_attempt()
+        return False
 
 
 class PPOWrapper(TianshouWrapper):

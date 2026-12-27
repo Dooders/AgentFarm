@@ -31,9 +31,10 @@ A quick map of core modules and primary entry points:
 - **Components / behaviors**: movement, combat, perception, learning, etc. (see package `__init__.py`)
 
 ### farm/core/observations.py and channels.py
-- ObservationConfig: radius, decay, dtype/device
+- ObservationConfig: radius, decay, dtype/device, optional per-run `channels`
 - AgentObservation: hybrid sparse/dense observation buffer
 - ChannelRegistry and handlers: SELF_HP, RESOURCES, VISIBILITY, etc.
+- Channel helpers: `resolve_observation_channels`, `registered_channel_names`, `build_channel_registry`
 
 ### farm/core/spatial (module)
 - SpatialIndex: Orchestrates KD-tree, Quadtree, and Spatial Hash indices; batch updates with dirty regions
@@ -200,7 +201,8 @@ ObservationConfig(
     random_max: float = 1.0,
     storage_mode: StorageMode = StorageMode.HYBRID,
     enable_metrics: bool = True,
-    high_frequency_channels: List[str] = []
+    high_frequency_channels: List[str] = [],
+    channels: Optional[List[str]] = None
 )
 ```
 
@@ -215,12 +217,14 @@ ObservationConfig(
 - `storage_mode` (StorageMode): HYBRID or DENSE
 - `enable_metrics` (bool): Enable metrics collection
 - `high_frequency_channels` (List[str]): Channels to prebuild densely for faster dense construction
+- `channels` (Optional[List[str]]): Per-run observation channels. `None` uses every registered channel in registry order.
 
 #### Properties
 
 - `R` (int): Observation radius
 - `fov_radius` (int): Field-of-view radius
 - `high_frequency_channels` (List[str]): Prebuilt channel names for frequent access
+- `channels` (Optional[List[str]]): Enabled observation channels for a run, or `None` for the full registered set
 
 ### AgentObservation Class
 
@@ -229,8 +233,10 @@ Manages an agent's local observation of the world.
 #### Constructor
 
 ```python
-AgentObservation(config: ObservationConfig)
+AgentObservation(config: ObservationConfig, channel_registry=None)
 ```
+
+`channel_registry` is an optional `ChannelRegistry`. When omitted, the observation uses the global registry. Environments pass the per-run compact registry so the observation tensor uses that run's channel set.
 
 #### Methods
 
@@ -528,6 +534,23 @@ Clear all instant channels.
 
 - `num_channels` (int): Total number of registered channels
 - `max_index` (int): Highest channel index
+
+### Channel helpers
+
+```python
+registered_channel_names(registry: Optional[ChannelRegistry] = None) -> List[str]
+```
+Return registered channel names in registry index order. Uses the global registry when `registry` is omitted.
+
+```python
+resolve_observation_channels(channels: Optional[Sequence[str]] = None) -> List[str]
+```
+Validate and resolve a per-run observation channel list. `None` means every currently registered channel, in global registry order. A provided list must be non-empty, unique, and contain only registered names. The returned order is the compact index order `0..C-1`.
+
+```python
+build_channel_registry(channel_names: Sequence[str]) -> ChannelRegistry
+```
+Build a compact registry view with indices `0..C-1` for `channel_names`.
 
 ### ChannelBehavior Enum
 
