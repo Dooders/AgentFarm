@@ -57,6 +57,24 @@ def _learning_agents(env) -> list:
     return agents
 
 
+def _live_observation_array(agent) -> np.ndarray | None:
+    """Return the observation already built this step, without re-perceiving.
+
+    ``get_observation_tensor()`` runs ``perceive_world()``, which shifts and
+    decays persistent ``KNOWN_EMPTY`` memory. Reading the cached tensor keeps
+    the acceptance check on the default development trajectory.
+    """
+    cached = getattr(agent, "_obs_cache", None)
+    if getattr(agent, "_obs_cache_valid", False) and cached is not None:
+        return np.asarray(cached.detach().cpu().numpy() if hasattr(cached, "detach") else cached)
+    perception = getattr(agent, "get_component", lambda _name: None)("perception")
+    observation = getattr(perception, "agent_observation", None) if perception is not None else None
+    if observation is None:
+        return None
+    tensor = observation.tensor()
+    return np.asarray(tensor.detach().cpu().numpy() if hasattr(tensor, "detach") else tensor)
+
+
 @pytest.mark.unit
 def test_default_development_adaptive_qnet_uses_six_live_channels():
     """Default development AdaptiveQNet reads 6 channels, each live on some step."""
@@ -71,10 +89,9 @@ def test_default_development_adaptive_qnet_uses_six_live_channels():
             model = _policy_model(learners[0])
             conv_in_channels.append(_first_conv2d(model).in_channels)
         for agent in list(getattr(env, "alive_agent_objects", []) or []):
-            perception = getattr(agent, "get_component", lambda _name: None)("perception")
-            if perception is None:
+            tensor = _live_observation_array(agent)
+            if tensor is None:
                 continue
-            tensor = perception.get_observation_tensor().detach().cpu().numpy()
             assert tensor.shape[0] == len(DEFAULT_OBSERVATION_CHANNELS)
             for index, name in enumerate(DEFAULT_OBSERVATION_CHANNELS):
                 if float(np.max(np.abs(tensor[index]))) > 0.0:
