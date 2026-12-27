@@ -267,6 +267,36 @@ def test_diagonal_orientation_keeps_known_empty_aligned_with_world_cells():
     currently_visible_empty = second[Channel.VISIBILITY] > 0.5
     expected[currently_visible_empty] = 1.0
     torch.testing.assert_close(second[Channel.KNOWN_EMPTY], expected)
+    # The world cell stays at local (2, 4) after the +x step, so decayed memory
+    # remains there unless the cell is visible again.
+    if second[Channel.VISIBILITY, 2, 4] <= 0.5:
+        assert second[Channel.KNOWN_EMPTY, 2, 4] == pytest.approx(
+            first[Channel.KNOWN_EMPTY, 2, 4] * config.gamma_known
+        )
+
+
+@pytest.mark.unit
+def test_diagonal_reprojection_keeps_unmapped_local_memory():
+    plane = torch.zeros(7, 7)
+    plane[0, 1] = 1.0
+    aligned = reproject_egocentric_plane(plane, (10, 10), 45.0, (10, 11), 45.0)
+    assert float(aligned.max()) == pytest.approx(1.0)
+    assert int(torch.count_nonzero(aligned)) == 1
+
+
+@pytest.mark.unit
+def test_reprojection_matches_python_handler_rounding_at_thirty_degrees():
+    radius = 6
+    plane = torch.zeros(13, 13)
+    previous = world_cell_to_local_index(13, 20, (20, 20), 30.0, radius)
+    current = world_cell_to_local_index(13, 20, (20, 21), 30.0, radius)
+    assert previous is not None
+    plane[previous] = 1.0
+    aligned = reproject_egocentric_plane(plane, (20, 20), 30.0, (20, 21), 30.0)
+    if current is None:
+        assert float(aligned.max()) == pytest.approx(0.0)
+    else:
+        assert aligned[current] == pytest.approx(1.0)
 
 
 @pytest.mark.unit

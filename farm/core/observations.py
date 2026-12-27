@@ -977,6 +977,26 @@ def world_cell_to_local_index(
     return None
 
 
+def _local_offset_to_world(local_dy: float, local_dx: float, orientation: float) -> Tuple[float, float]:
+    """Invert ``_world_offset_to_local`` back into a world ``(dy, dx)`` offset."""
+    angle = float(orientation or 0.0) % 360.0
+    if angle == 0.0:
+        return float(local_dy), float(local_dx)
+    radians = math.radians(angle)
+    cos_a = math.cos(radians)
+    sin_a = math.sin(radians)
+    world_dx = float(local_dx) * cos_a - float(local_dy) * sin_a
+    world_dy = float(local_dx) * sin_a + float(local_dy) * cos_a
+    return world_dy, world_dx
+
+
+def _store_reprojected_value(plane: torch.Tensor, local_y: int, local_x: int, value: torch.Tensor) -> None:
+    """Write ``value`` into ``plane`` when the local index is inside the window."""
+    size = int(plane.shape[-1])
+    if 0 <= local_y < size and 0 <= local_x < size:
+        plane[local_y, local_x] = torch.maximum(plane[local_y, local_x], value)
+
+
 def reproject_egocentric_plane(
     plane: torch.Tensor,
     previous_world_pos: Tuple[int, int],
@@ -986,9 +1006,11 @@ def reproject_egocentric_plane(
 ) -> torch.Tensor:
     """Resample persisted egocentric memory into the current agent window.
 
-    Integer world cells are projected with the same rounding used by entity
-    handlers. Remembered values therefore stay aligned with the live world
-    projection after translation or rotation, including non-right-angle facings.
+    Integer world cells are projected with the same Python rounding used by
+    entity handlers, so remembered values stay aligned with the live world
+    projection. Local cells that are not the image of any integer world cell
+    are carried forward by inverting the previous pose, which keeps diagonal
+    memory from being dropped.
     """
     size = int(plane.shape[-1])
     radius = size // 2
@@ -996,53 +1018,60 @@ def reproject_egocentric_plane(
     reach = int(math.ceil(radius * math.sqrt(2.0))) + 1
     prev_y, prev_x = int(previous_world_pos[0]), int(previous_world_pos[1])
     curr_y, curr_x = int(current_world_pos[0]), int(current_world_pos[1])
-    min_y = min(prev_y, curr_y) - reach
-    max_y = max(prev_y, curr_y) + reach
-    min_x = min(prev_x, curr_x) - reach
-    max_x = max(prev_x, curr_x) + reach
+    mapped_previous: set[Tuple[int, int]] = set()
 
-    world_y = torch.arange(min_y, max_y + 1, device=plane.device, dtype=torch.float32)
-    world_x = torch.arange(min_x, max_x + 1, device=plane.device, dtype=torch.float32)
-    grid_y, grid_x = torch.meshgrid(world_y, world_x, indexing="ij")
+    for world_y in range(min(prev_y, curr_y) - reach, max(prev_y, curr_y) + reach + 1):
+        for world_x in range(min(prev_x, curr_x) - reach, max(prev_x, curr_x) + reach + 1):
+            previous_local = world_cell_to_local_index(
+                world_y,
+                world_x,
+                (prev_y, prev_x),
+                previous_orientation,
+                radius,
+            )
+            if previous_local is None:
+                continue
+            mapped_previous.add(previous_local)
+            current_local = world_cell_to_local_index(
+                world_y,
+                world_x,
+                (curr_y, curr_x),
+                current_orientation,
+                radius,
+            )
+            if current_local is None:
+                continue
+            _store_reprojected_value(
+                aligned,
+                current_local[0],
+                current_local[1],
+                plane[previous_local],
+            )
 
-    def _project(agent_y: int, agent_x: int, orientation: float):
-        local_dy, local_dx = _world_offset_to_local_tensors(
-            grid_y - float(agent_y),
-            grid_x - float(agent_x),
-            orientation,
-        )
-        local_y = torch.round(radius + local_dy).to(dtype=torch.int64)
-        local_x = torch.round(radius + local_dx).to(dtype=torch.int64)
-        valid = (local_y >= 0) & (local_y < size) & (local_x >= 0) & (local_x < size)
-        return local_y, local_x, valid
-
-    prev_ly, prev_lx, prev_valid = _project(prev_y, prev_x, previous_orientation)
-    curr_ly, curr_lx, curr_valid = _project(curr_y, curr_x, current_orientation)
-    both = prev_valid & curr_valid
-    if not bool(both.any()):
-        return aligned
-
-    values = plane[prev_ly[both], prev_lx[both]]
-    flat_index = curr_ly[both] * size + curr_lx[both]
-    aligned.reshape(-1).scatter_reduce_(0, flat_index, values, reduce="amax", include_self=True)
+    for prev_local_y in range(size):
+        for prev_local_x in range(size):
+            if (prev_local_y, prev_local_x) in mapped_previous:
+                continue
+            value = plane[prev_local_y, prev_local_x]
+            if float(value) == 0.0:
+                continue
+            world_dy, world_dx = _local_offset_to_world(
+                prev_local_y - radius,
+                prev_local_x - radius,
+                previous_orientation,
+            )
+            local_dy, local_dx = _world_offset_to_local(
+                (prev_y + world_dy) - curr_y,
+                (prev_x + world_dx) - curr_x,
+                current_orientation,
+            )
+            _store_reprojected_value(
+                aligned,
+                int(round(radius + local_dy)),
+                int(round(radius + local_dx)),
+                value,
+            )
     return aligned
-
-
-def _world_offset_to_local_tensors(
-    dy: torch.Tensor,
-    dx: torch.Tensor,
-    orientation: float,
-) -> Tuple[torch.Tensor, torch.Tensor]:
-    """Vectorized world-to-local rotation matching ``_world_offset_to_local``."""
-    angle = float(orientation or 0.0) % 360.0
-    if angle == 0.0:
-        return dy, dx
-    radians = math.radians(angle)
-    cos_a = math.cos(radians)
-    sin_a = math.sin(radians)
-    local_dx = dx * cos_a + dy * sin_a
-    local_dy = -dx * sin_a + dy * cos_a
-    return local_dy, local_dx
 
 
 def rotate_egocentric_plane(plane: torch.Tensor, delta_clockwise: float) -> torch.Tensor:
