@@ -1380,6 +1380,8 @@ class Environment(AECEnv):
         The agent data logged includes birth time, position, resources, health,
         genome information (if applicable), and action weights.
         """
+        self._require_compatible_agent_observation_layout(agent)
+
         # If the agent supports dependency injection, supply services and config
         try:
             # Spatial service is required for agent act()/perception; ensure present
@@ -1419,8 +1421,6 @@ class Environment(AECEnv):
                 error_message=str(e),
             )
             raise
-
-        self._require_compatible_agent_observation_layout(agent)
 
         # Generate and set genome_id if not already set
         if not agent.genome_id or agent.genome_id == "":
