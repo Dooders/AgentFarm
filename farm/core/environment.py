@@ -77,6 +77,13 @@ from farm.utils.spatial import bilinear_distribute_value, observation_resource_q
 
 logger = get_logger(__name__)
 
+# Soft cap on genome IDs retained in Environment._genome_id_cache.
+# Live agents' IDs are never evicted, so the cache may exceed this when the
+# live population is larger than the cap. Dead IDs stay unique after eviction:
+# with a database, AgentModel still stores every assigned genome_id; without a
+# database, Identity._genome_id_registry keeps the highest counter per lineage.
+_GENOME_ID_CACHE_CAP = 1024
+
 
 class _AgentList:
     """Ordered collection of agent IDs with O(1) membership testing and removal.
@@ -448,8 +455,17 @@ class Environment(AECEnv):
         # Avoids per-agent DB queries during bulk population initialization.
         # Must be initialized before the initial_agents loop so that add_agent()
         # can reference _genome_id_cache without raising AttributeError.
+        #
+        # The cache is a bounded fast path, not the uniqueness authority.
+        # While `_genome_id_cache_complete` is True the set holds every genome
+        # ID assigned in this simulation (including dead agents) and a miss
+        # means the ID is free. Once dead IDs are evicted to enforce
+        # `_genome_id_cache_cap`, a miss falls through to the database or, when
+        # no database is attached, to Identity._genome_id_registry.
         self._genome_id_cache: set = set()
         self._genome_id_cache_loaded: bool = False
+        self._genome_id_cache_complete: bool = False
+        self._genome_id_cache_cap: int = _GENOME_ID_CACHE_CAP
         self._load_genome_id_cache()
 
         # If pre-instantiated agents are provided, add them now
@@ -593,13 +609,18 @@ class Environment(AECEnv):
     def _load_genome_id_cache(self) -> None:
         """Pre-populate the genome ID cache from the database.
 
-        Loads all genome IDs recorded for this simulation into the in-memory
-        set so that subsequent agent additions can be checked without
-        issuing per-agent DB queries.
+        Loads genome IDs recorded for this simulation into the in-memory set so
+        that subsequent agent additions can be checked without issuing
+        per-agent DB queries. After loading, dead IDs above the cache cap are
+        dropped; uniqueness then falls back to the database, which retains
+        every assigned ``genome_id`` for the simulation, including dead agents.
         """
         if not hasattr(self, "db") or self.db is None:
-            # No DB – cache is empty but authoritative (nothing to load).
+            # No DB – cache is empty but complete (nothing historical to load).
+            # Sequential uniqueness without a DB is provided by
+            # Identity._genome_id_registry, whose counters only increase.
             self._genome_id_cache_loaded = True
+            self._genome_id_cache_complete = True
             return
         try:
             from farm.database.models import AgentModel
@@ -614,14 +635,99 @@ class Environment(AECEnv):
             )
             if genome_ids:
                 self._genome_id_cache.update(gid for gid in genome_ids if gid is not None)
-            # Mark cache as fully loaded so the checker can skip DB on miss.
+            # Mark cache as fully loaded so the checker can skip DB on miss
+            # until eviction makes the in-memory set incomplete.
             self._genome_id_cache_loaded = True
+            self._genome_id_cache_complete = True
+            self._trim_genome_id_cache()
         except Exception:
             logger.warning(
                 "genome_id_cache_preload_failed",
                 simulation_id=self.simulation_id,
             )
             # _genome_id_cache_loaded remains False; checker will fall back to DB.
+            self._genome_id_cache_complete = False
+
+    def _live_genome_ids(self) -> set:
+        """Return genome IDs currently held by agents registered in this environment."""
+        live_ids = set()
+        for agent in self._agent_objects.values():
+            genome_id = getattr(agent, "genome_id", None)
+            if genome_id:
+                live_ids.add(str(genome_id))
+        return live_ids
+
+    def _remember_genome_id(self, genome_id: str) -> None:
+        """Record a newly assigned genome ID in the cache and identity registry.
+
+        Generated IDs already update ``Identity._genome_id_registry``. Preset
+        IDs that match the generated format must do the same: after eviction,
+        and when no database is attached, that registry is the uniqueness
+        backstop, and its counters only increase.
+        """
+        genome_id = str(genome_id)
+        self._genome_id_cache.add(genome_id)
+        parsed = self._parse_generated_genome_id(genome_id)
+        if parsed is None:
+            return
+        base_genome_id, counter = parsed
+        current = self.identity._genome_id_registry.get(base_genome_id, 0)
+        if counter > current:
+            self.identity._genome_id_registry[base_genome_id] = counter
+
+    @staticmethod
+    def _parse_generated_genome_id(genome_id: str) -> Optional[Tuple[str, int]]:
+        """Parse a generated genome ID into ``(base, counter)``.
+
+        Matches ``Identity.genome_id`` formats:
+        - ``::N`` (no parents)
+        - ``{parent}:N`` (cloning)
+        - ``{parent1}:{parent2}:N`` (two parents)
+        """
+        parts = str(genome_id).split(":")
+        if len(parts) == 3 and parts[0] == "" and parts[1] == "" and parts[2].isdigit():
+            return "::", int(parts[2])
+        if len(parts) == 2 and parts[0] != "" and parts[1].isdigit():
+            return f"{parts[0]}:", int(parts[1])
+        if len(parts) == 3 and parts[0] != "" and parts[1] != "" and parts[2].isdigit():
+            return f"{parts[0]}:{parts[1]}", int(parts[2])
+        return None
+
+    def _genome_id_known_to_identity_registry(self, genome_id: str) -> bool:
+        """Return True if the identity registry has already issued this generated ID."""
+        parsed = self._parse_generated_genome_id(genome_id)
+        if parsed is None:
+            return False
+        base_genome_id, counter = parsed
+        return counter <= self.identity._genome_id_registry.get(base_genome_id, 0)
+
+    def _trim_genome_id_cache(self) -> None:
+        """Evict dead agents' genome IDs when the cache exceeds its cap.
+
+        Live agents' IDs stay in the cache so bulk creation keeps the in-memory
+        fast path. Evicted IDs remain unique: the database retains every
+        assigned ``genome_id`` for this simulation, and without a database
+        ``Identity._genome_id_registry`` never decreases a lineage counter.
+        """
+        live_ids = self._live_genome_ids()
+        limit = max(self._genome_id_cache_cap, len(live_ids))
+        if len(self._genome_id_cache) <= limit:
+            return
+
+        overflow = len(self._genome_id_cache) - limit
+        evicted = 0
+        for genome_id in list(self._genome_id_cache):
+            if evicted >= overflow:
+                break
+            if genome_id in live_ids:
+                continue
+            self._genome_id_cache.discard(genome_id)
+            evicted += 1
+
+        if evicted:
+            # The cache is no longer a complete historical set. Misses must
+            # consult the database (or the identity registry when db is None).
+            self._genome_id_cache_complete = False
 
     @property
     def alive_agent_objects(self) -> List[Any]:
@@ -991,6 +1097,11 @@ class Environment(AECEnv):
         self.spatial_index.set_references(list(self._agent_objects.values()), self.resources)
         if agent_id in self.agent_observations:
             del self.agent_observations[agent_id]
+
+        # Dead genome IDs stay unique for the rest of the simulation, but they
+        # do not need to remain in the bounded in-memory cache. Eviction only
+        # happens above the cap; uniqueness is preserved by the DB or registry.
+        self._trim_genome_id_cache()
 
     def update(self) -> None:
         """Update environment state for current time step.
@@ -1430,21 +1541,26 @@ class Environment(AECEnv):
         if not agent.genome_id or agent.genome_id == "":
             parent_ids = agent.state.parent_ids
 
-            # Create database checker callback; checks in-memory cache first,
-            # only falls back to a DB query on a cache miss when the cache
-            # was not successfully pre-loaded from DB on startup.
+            # Create uniqueness checker callback. The in-memory cache is the
+            # fast path. While the cache is a complete historical set, a miss
+            # means the ID is free. After eviction, uniqueness is guaranteed by:
+            # - the database, which keeps every assigned genome_id for this
+            #   simulation, including dead agents (fail closed on query errors);
+            # - Identity._genome_id_registry when no database is attached.
+            #   Registry counters only increase, so a dead generated ID cannot
+            #   be issued again in this process.
             def check_genome_id_exists(genome_id: str) -> bool:
                 """Check if a genome_id exists for this simulation."""
                 # Fast path: in-memory cache avoids DB round-trips during bulk creation
                 if genome_id in self._genome_id_cache:
                     return True
-                # If the cache was successfully pre-loaded it is authoritative:
-                # a miss means the ID is not in the DB for this simulation.
-                if self._genome_id_cache_loaded:
+                # A complete, successfully loaded cache is authoritative: a miss
+                # means the ID has never been assigned in this simulation.
+                if self._genome_id_cache_loaded and self._genome_id_cache_complete:
                     return False
-                # Slow path: fall back to DB only when pre-load failed
+                # Incomplete cache (preload failed or dead IDs were evicted).
                 if not hasattr(self, "db") or self.db is None:
-                    return False
+                    return self._genome_id_known_to_identity_registry(genome_id)
                 try:
                     from farm.database.models import AgentModel
                     result = self.db._execute_in_transaction(
@@ -1456,8 +1572,10 @@ class Environment(AECEnv):
                         .first()
                         is not None
                     )
-                    if result:
-                        # Populate cache so future checks avoid another DB hit
+                    # Do not refill a bounded/incomplete cache with historical
+                    # IDs: that would undo eviction. Live IDs stay cached, and
+                    # newly assigned IDs are recorded by _remember_genome_id.
+                    if result and self._genome_id_cache_complete:
                         self._genome_id_cache.add(genome_id)
                     # False results are not cached: Identity.genome_id() exits
                     # the checker loop on the first False, so the same absent ID
@@ -1481,12 +1599,11 @@ class Environment(AECEnv):
             # Update genome_id in agent state
             agent.state._state = agent.state._state.model_copy(update={"genome_id": str(genome_id)})
             # Update in-memory cache so subsequent agents don't need a DB query
-            self._genome_id_cache.add(str(genome_id))
+            self._remember_genome_id(str(genome_id))
         else:
-            # Agent already has a genome_id; register it in the cache so that
-            # subsequent genome_id generation cannot collide with it when the
-            # cache is treated as authoritative (_genome_id_cache_loaded=True).
-            self._genome_id_cache.add(agent.genome_id)
+            # Agent already has a genome_id; register it so subsequent
+            # generation cannot collide with it, including after cache eviction.
+            self._remember_genome_id(agent.genome_id)
 
         agent_data = [
             {
@@ -1537,6 +1654,10 @@ class Environment(AECEnv):
             # Optionally flush immediately to ensure agent is committed before actions
             if flush_immediately:
                 self.db.logger.flush_all_buffers()
+
+        # Bound the cache only after the new agent is registered and persisted,
+        # so its genome ID is treated as live and remains queryable in the DB.
+        self._trim_genome_id_cache()
 
         self.agent_observations[agent.agent_id] = AgentObservation(
             self.observation_config, self.channel_registry
@@ -1715,9 +1836,11 @@ class Environment(AECEnv):
         """
         try:
             if hasattr(self, "db") and self.db is not None:
-                # Use logger for buffer flushing
-                if hasattr(self.db, "logger"):
-                    self.db.logger.flush_all_buffers()
+                # Use logger for buffer flushing. close() already clears
+                # logger.db, so skip a second flush on an already-closed database.
+                db_logger = getattr(self.db, "logger", None)
+                if db_logger is not None and getattr(db_logger, "db", None) is not None:
+                    db_logger.flush_all_buffers()
                 self.db.close()
         except (OSError, AttributeError, ValueError) as e:
             logger.error(

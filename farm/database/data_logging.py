@@ -279,9 +279,10 @@ class DataLogger(DataLoggerProtocol):
         """Flush all data buffers to the database in a single transaction.
 
         Returns immediately without touching the database when all buffers
-        are empty, avoiding unnecessary transaction overhead.
+        are empty, avoiding unnecessary transaction overhead. Also returns
+        when the database reference has already been released by close().
         """
-        if not self.needs_flush:
+        if self.db is None or not self.needs_flush:
             return
 
         def _flush(session):

@@ -4,6 +4,7 @@ Default agent behavior - random action selection.
 Simple behavior for testing and baseline comparison.
 """
 
+from collections import deque
 from typing import Optional
 
 import torch
@@ -11,6 +12,10 @@ import torch
 from farm.core.action import Action, weighted_random_choice
 
 from .base import IAgentBehavior
+
+# Recent-action window. Fingerprinting and determinism snapshots read the last
+# 10 names; older entries are discarded so long runs stay bounded.
+ACTION_HISTORY_MAXLEN = 100
 
 
 class DefaultAgentBehavior(IAgentBehavior):
@@ -25,7 +30,7 @@ class DefaultAgentBehavior(IAgentBehavior):
     
     def __init__(self):
         """Initialize default behavior."""
-        self.action_history = []
+        self.action_history: deque[str] = deque(maxlen=ACTION_HISTORY_MAXLEN)
     
     def decide_action(
         self,
@@ -84,4 +89,4 @@ class DefaultAgentBehavior(IAgentBehavior):
     
     def reset(self) -> None:
         """Reset behavior state."""
-        self.action_history = []
+        self.action_history.clear()

@@ -16,6 +16,7 @@ Key Features:
 import os
 import pickle
 import warnings
+from collections import deque
 from typing import TYPE_CHECKING, Any, Dict, List, Optional, Tuple, Union
 
 import numpy as np
@@ -27,6 +28,9 @@ from farm.core.decision.shape_utils import batch_observation
 from farm.utils.logging import get_logger
 
 logger = get_logger(__name__)
+
+# Fallback never trains; keep only a short recent window if anything inspects it.
+FALLBACK_EXPERIENCE_CAP = 32
 
 # Check Tianshou availability
 try:
@@ -318,8 +322,8 @@ class DecisionModule:
             def __init__(self, num_actions, epsilon=0.1):
                 self.num_actions = num_actions
                 self.epsilon = epsilon
-                # Store experiences for testing purposes
-                self.experiences = []
+                # Bounded recent-window store; fallback does not train on these.
+                self.experiences = deque(maxlen=FALLBACK_EXPERIENCE_CAP)
                 self._has_trained = False  # Track if we've already trained once
 
             def predict(self, observation, deterministic=False):
@@ -361,7 +365,7 @@ class DecisionModule:
 
             def store_experience(self, **kwargs):
                 """Store experience method for compatibility with Tianshou-style algorithms."""
-                # Store experiences for testing - this enables database logging tests
+                # Keep a bounded recent window; DecisionModule logs transitions separately.
                 self.experiences.append(kwargs)
 
         self.algorithm = FallbackAlgorithm(self.num_actions, self.config.epsilon_start)
