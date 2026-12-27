@@ -389,6 +389,34 @@ class ObservationConfig(BaseModel):
             "fixed for the whole run."
         ),
     )
+    goal_world_pos: Optional[Tuple[int, int]] = Field(
+        default=None,
+        description="World (y, x) goal used when the GOAL observation channel is enabled",
+    )
+    goals: Optional[Any] = Field(
+        default=None,
+        description="Alias world source for GOAL: a (y, x) position or a sequence of positions",
+    )
+    landmarks_world: Optional[List[Any]] = Field(
+        default=None,
+        description=(
+            "Landmark world source used when LANDMARKS is enabled: "
+            "(y, x) or (y, x, importance) entries"
+        ),
+    )
+    landmarks: Optional[List[Any]] = Field(
+        default=None,
+        description="Alias world source for LANDMARKS",
+    )
+    allow_missing_world_sources: bool = Field(
+        default=False,
+        exclude=True,
+        description=(
+            "When True, GOAL/LANDMARKS may be enabled without a world source. "
+            "Those planes stay zero and a warning is logged. Used when restoring "
+            "legacy checkpoints that recorded the pre-#1300 13-channel list."
+        ),
+    )
     gamma_dmg: float = Field(
         default=0.85, ge=0.0, le=1.0, description="Decay rate for damage heat"
     )
@@ -1875,6 +1903,7 @@ class AgentObservation:
         allies: Optional[List[Tuple[int, int, float]]] = None,  # (y,x,hp01)
         enemies: Optional[List[Tuple[int, int, float]]] = None,  # (y,x,hp01)
         goal_world_pos: Optional[Tuple[int, int]] = None,  # (y,x) or None
+        landmarks_world: Optional[List[Tuple[int, int, float]]] = None,  # (y,x,importance)
         recent_damage_world: Optional[
             List[Tuple[int, int, float]]
         ] = None,  # events within last tick
@@ -1916,6 +1945,7 @@ class AgentObservation:
             enemies: List of (y, x, hp01) tuples for visible enemies. If None and spatial_index
                     is provided, will be computed automatically.
             goal_world_pos: Goal position in world coordinates (y, x), or None.
+            landmarks_world: Landmark positions as (y, x, importance) tuples, or None.
             recent_damage_world: List of (y, x, intensity) tuples for recent damage events
                                 that occurred within the last tick.
             ally_signals_world: List of (y, x, intensity01) tuples for ally communication signals.
@@ -1945,6 +1975,15 @@ class AgentObservation:
         self._align_known_empty_for_movement(agent_world_pos, float(agent_orientation or 0.0))
         self.decay_dynamics()
         self.clear_instant()
+        # Configured world landmarks are rewritten from world coordinates each
+        # tick. LANDMARKS is otherwise persistent, so clear the previous
+        # egocentric projection before writing the current layout.
+        if landmarks_world is not None:
+            try:
+                self._clear_sparse_channel(self.registry.get_index("LANDMARKS"))
+            except KeyError:
+                # LANDMARKS is optional on compact registries that omit it.
+                pass
 
         # Optionally derive allies/enemies from spatial index if not provided
         final_allies = allies
@@ -1971,6 +2010,7 @@ class AgentObservation:
             "allies": final_allies or [],
             "enemies": final_enemies or [],
             "goal_world_pos": goal_world_pos,
+            "landmarks_world": landmarks_world or [],
             "recent_damage_world": recent_damage_world,
             "ally_signals_world": ally_signals_world,
             "trails_world_points": trails_world_points,

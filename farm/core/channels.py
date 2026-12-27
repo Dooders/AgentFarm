@@ -54,12 +54,17 @@ from __future__ import annotations
 import math
 from abc import ABC, abstractmethod
 from enum import IntEnum
+from numbers import Real
 from typing import TYPE_CHECKING, Any, Dict, List, Optional, Sequence, Tuple
 
 import torch
 
+from farm.utils.logging import get_logger
+
 if TYPE_CHECKING:
     from farm.core.observations import ObservationConfig
+
+logger = get_logger(__name__)
 
 
 class ChannelBehavior(IntEnum):
@@ -726,14 +731,124 @@ def observation_channel_world_source(channel: str, *sources: Any) -> Any:
     return None
 
 
+def _allow_missing_observation_world_sources(*sources: Any) -> bool:
+    """Return True when a source opts into unsourced GOAL/LANDMARKS planes."""
+    for source in sources:
+        if bool(_world_source_value(source, "allow_missing_world_sources")):
+            return True
+        observation = _world_source_value(source, "observation")
+        if (
+            observation is not None
+            and observation is not source
+            and bool(_world_source_value(observation, "allow_missing_world_sources"))
+        ):
+            return True
+    return False
+
+
+def _as_sequence(value: Any) -> Optional[List[Any]]:
+    """Return ``value`` as a list when it is a non-string sequence."""
+    if value is None or isinstance(value, (str, bytes, dict)):
+        return None
+    try:
+        return list(value)
+    except TypeError:
+        return None
+
+
+def _as_real(value: Any) -> Optional[float]:
+    """Return ``value`` as a float when it is a non-bool real number."""
+    if isinstance(value, bool) or not isinstance(value, Real):
+        return None
+    return float(value)
+
+
+def coerce_goal_world_pos(value: Any) -> Optional[Tuple[int, int]]:
+    """Normalize a GOAL world source to ``(y, x)``, or ``None``."""
+    if value is None or value is True:
+        return None
+    items = _as_sequence(value)
+    if items is None:
+        return None
+    if len(items) >= 2:
+        y = _as_real(items[0])
+        x = _as_real(items[1])
+        if y is not None and x is not None:
+            return (int(y), int(x))
+    if items:
+        return coerce_goal_world_pos(items[0])
+    return None
+
+
+def coerce_landmarks_world(value: Any) -> List[Tuple[int, int, float]]:
+    """Normalize a LANDMARKS world source to ``(y, x, importance)`` tuples."""
+    if value is None or value is True:
+        return []
+    items = _as_sequence(value)
+    if items is None:
+        return []
+    if items and all(_as_real(item) is not None for item in items):
+        items = [items]
+    landmarks: List[Tuple[int, int, float]] = []
+    for item in items:
+        coords = _as_sequence(item)
+        if coords is None or len(coords) < 2:
+            continue
+        y = _as_real(coords[0])
+        x = _as_real(coords[1])
+        if y is None or x is None:
+            continue
+        importance = _as_real(coords[2]) if len(coords) >= 3 else 1.0
+        if importance is None:
+            continue
+        landmarks.append((int(y), int(x), float(importance)))
+    return landmarks
+
+
+def resolve_goal_world_pos(*sources: Any) -> Optional[Tuple[int, int]]:
+    """Return the configured GOAL position from the first matching world source."""
+    return coerce_goal_world_pos(observation_channel_world_source("GOAL", *sources))
+
+
+def resolve_landmarks_world(*sources: Any) -> List[Tuple[int, int, float]]:
+    """Return configured landmarks from the first matching world source."""
+    return coerce_landmarks_world(observation_channel_world_source("LANDMARKS", *sources))
+
+
+def observation_channel_world_source_usable(channel: str, *sources: Any) -> bool:
+    """Return True when ``channel`` has a world source that can fill its plane."""
+    if channel not in _CHANNEL_WORLD_SOURCE_ATTRS:
+        return True
+    raw = observation_channel_world_source(channel, *sources)
+    if channel == "GOAL":
+        return coerce_goal_world_pos(raw) is not None
+    if channel == "LANDMARKS":
+        return bool(coerce_landmarks_world(raw))
+    return False
+
+
 def require_observation_channel_world_sources(channel_names: Sequence[str], *sources: Any) -> None:
-    """Raise when GOAL or LANDMARKS is enabled without a configured world source."""
+    """Raise when GOAL or LANDMARKS is enabled without a configured world source.
+
+    Checkpoint restore may set ``allow_missing_world_sources`` so a pre-#1300
+    13-channel payload can rebuild with zero GOAL/LANDMARKS planes and a warning.
+    """
     missing = [
         name
         for name in channel_names
-        if name in _CHANNEL_WORLD_SOURCE_ATTRS and observation_channel_world_source(name, *sources) is None
+        if name in _CHANNEL_WORLD_SOURCE_ATTRS and not observation_channel_world_source_usable(name, *sources)
     ]
     if not missing:
+        return
+    if _allow_missing_observation_world_sources(*sources):
+        logger.warning(
+            "observation_channels_missing_world_sources",
+            channels=list(missing),
+            detail=(
+                "GOAL and LANDMARKS stay zero planes because no world source is "
+                "configured. Set observation.goal_world_pos / landmarks_world to fill them."
+            ),
+        )
         return
     details = []
     if "GOAL" in missing:
