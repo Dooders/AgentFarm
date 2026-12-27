@@ -466,10 +466,12 @@ class Environment(AECEnv):
         self._genome_id_cache_loaded: bool = False
         self._genome_id_cache_complete: bool = False
         self._genome_id_cache_cap: int = _GENOME_ID_CACHE_CAP
-        # Genome IDs currently held by registered agents. Maintained on add,
-        # remove, reset, and rollback so cache trimming does not rescan the
-        # whole population on every birth or death.
+        # Genome IDs currently held by registered agents, with a holder count
+        # so duplicate preset IDs stay live until the last holder is removed.
+        # Maintained on add, remove, reset, and rollback so cache trimming
+        # does not rescan the whole population on every birth or death.
         self._live_genome_id_set: set = set()
+        self._live_genome_id_counts: Dict[str, int] = {}
         self._load_genome_id_cache()
 
         # add_agent() records population milestones, including during the
@@ -659,13 +661,23 @@ class Environment(AECEnv):
 
     def _track_live_genome_id(self, genome_id: Optional[str]) -> None:
         """Record a genome ID as held by a currently registered agent."""
-        if genome_id:
-            self._live_genome_id_set.add(str(genome_id))
+        if not genome_id:
+            return
+        genome_id = str(genome_id)
+        self._live_genome_id_counts[genome_id] = self._live_genome_id_counts.get(genome_id, 0) + 1
+        self._live_genome_id_set.add(genome_id)
 
     def _untrack_live_genome_id(self, genome_id: Optional[str]) -> None:
-        """Drop a genome ID from the live set after its agent is unregistered."""
-        if genome_id:
-            self._live_genome_id_set.discard(str(genome_id))
+        """Drop one holder of a genome ID after its agent is unregistered."""
+        if not genome_id:
+            return
+        genome_id = str(genome_id)
+        remaining = self._live_genome_id_counts.get(genome_id, 0) - 1
+        if remaining > 0:
+            self._live_genome_id_counts[genome_id] = remaining
+            return
+        self._live_genome_id_counts.pop(genome_id, None)
+        self._live_genome_id_set.discard(genome_id)
 
     def _remember_genome_id(self, genome_id: str) -> None:
         """Record a newly assigned genome ID in the cache and identity registry.
@@ -1061,10 +1073,11 @@ class Environment(AECEnv):
                     error=str(e),
                 )
 
-        if agent_id in self._agent_objects:
+        was_registered = agent_id in self._agent_objects
+        if was_registered:
             del self._agent_objects[agent_id]
+            self._untrack_live_genome_id(getattr(agent, "genome_id", None))
         self._alive_agents.discard(agent_id)
-        self._untrack_live_genome_id(getattr(agent, "genome_id", None))
         if agent_id in self.agents:
             self.agents.remove(agent_id)  # Remove from PettingZoo agents list
 
@@ -2823,6 +2836,7 @@ class Environment(AECEnv):
             self._agent_objects = {}
             self._alive_agents = set()
             self._live_genome_id_set.clear()
+            self._live_genome_id_counts.clear()
             self.agents = []
             self.agent_observations = {}
             for agent in options.get("agents", []):

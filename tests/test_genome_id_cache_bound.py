@@ -291,6 +291,24 @@ def test_buffered_dead_offspring_genome_ids_are_not_reissued(db_environment):
     }
 
 
+def test_shared_preset_genome_id_stays_live_after_one_holder_is_removed(no_db_environment):
+    environment, factory = no_db_environment
+    first = _add_agent(environment, factory, "shared_a", genome_id="shared-preset")
+    second = _add_agent(environment, factory, "shared_b", genome_id="shared-preset")
+    extras = _seed_live_agents(environment, factory, 6, "shared_extra")
+
+    for extra in extras[:3]:
+        environment.remove_agent(extra)
+
+    environment.remove_agent(first)
+    environment.remove_agent(first)  # already unregistered; must not drop the remaining holder
+
+    assert second.genome_id in environment._live_genome_ids()
+    environment._trim_genome_id_cache()
+    assert second.genome_id in environment._genome_id_cache
+    assert second.agent_id in environment._agent_objects
+
+
 def test_preset_parentless_genome_id_advances_generated_counter(no_db_environment):
     environment, factory = no_db_environment
     preset = _add_agent(environment, factory, "preset_five", genome_id="::5")
