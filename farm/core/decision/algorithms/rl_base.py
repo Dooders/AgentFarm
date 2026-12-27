@@ -15,6 +15,15 @@ import torch
 from farm.utils.logging import get_logger
 
 from .base import ActionAlgorithm
+from .observation_pack import (
+    UnpackingExperience,
+    copy_observation,
+    observations_bit_equal,
+    pack_observation,
+    stored_observation,
+    unpack_observation,
+    unpack_observation_batch,
+)
 
 logger = get_logger(__name__)
 
@@ -310,9 +319,7 @@ class PrioritizedReplayBuffer(ExperienceReplayBuffer):
         self.priorities: np.ndarray = np.zeros(max_size, dtype=np.float64)
         self.position = 0
         self._beta_step_count = 0
-        self._states: Optional[np.ndarray] = None
         self._obs_shape: Optional[tuple] = None
-        self._next_fallback: List[Optional[np.ndarray]] = [None] * max_size
         self._next_aliased: np.ndarray = np.zeros(max_size, dtype=bool)
 
     # ------------------------------------------------------------------
@@ -325,49 +332,17 @@ class PrioritizedReplayBuffer(ExperienceReplayBuffer):
     @staticmethod
     def _copy_observation(value: Union[np.ndarray, torch.Tensor, Any]) -> np.ndarray:
         """Return an owned contiguous float32 snapshot of an observation."""
-        if torch.is_tensor(value):
-            value = value.detach().to(device="cpu", dtype=torch.float32).numpy()
-        return np.array(value, dtype=np.float32, copy=True, order="C")
+        return copy_observation(value)
 
-    def _ensure_state_storage(self, observation: np.ndarray, min_count: int) -> None:
-        """Grow contiguous state storage so ``min_count`` slots are writable."""
-        shape = tuple(int(dim) for dim in observation.shape)
-        if self._states is None:
-            capacity = min(self.max_size, max(1, min_count))
-            self._states = np.empty((capacity, *shape), dtype=np.float32)
+    def _ensure_obs_shape_tuple(self, shape: tuple[int, ...]) -> None:
+        """Record or validate the observation shape stored by this buffer."""
+        if self._obs_shape is None:
             self._obs_shape = shape
             return
         if shape != self._obs_shape:
             raise ValueError(
                 f"observation shape {shape} does not match replay buffer shape {self._obs_shape}"
             )
-        if min_count <= int(self._states.shape[0]):
-            return
-
-        capacity = min(self.max_size, max(min_count, 2 * int(self._states.shape[0])))
-        if capacity < min_count:
-            raise ValueError("replay ring capacity is smaller than the write index")
-        states = np.empty((capacity, *shape), dtype=np.float32)
-        count = len(self.buffer)
-        states[:count] = self._states[:count]
-        self._states = states
-
-        # Existing transitions must reference the new allocation, including
-        # next states shared with the following transition's state row.
-        for index, experience in enumerate(self.buffer):
-            experience["state"] = states[index]
-            if self._next_aliased[index]:
-                experience["next_state"] = states[(index + 1) % self.max_size]
-
-    def _materialize_next_state(self, index: int) -> None:
-        """Replace an aliased ``next_state`` with an owned fallback copy."""
-        if not self._next_aliased[index]:
-            return
-        source = self.buffer[index]["next_state"]
-        fallback = np.array(source, dtype=np.float32, copy=True)
-        self._next_fallback[index] = fallback
-        self._next_aliased[index] = False
-        self.buffer[index]["next_state"] = fallback
 
     def _maybe_alias_previous_next_state(self, index: int, state: np.ndarray) -> None:
         """Share ``state`` as the previous transition's ``next_state`` when consecutive."""
@@ -383,12 +358,11 @@ class PrioritizedReplayBuffer(ExperienceReplayBuffer):
         previous_experience = self.buffer[previous]
         if previous_experience["done"]:
             return
-        previous_next = previous_experience["next_state"]
-        if previous_next.shape != state.shape or not np.array_equal(previous_next, state):
+        previous_next = unpack_observation(stored_observation(previous_experience, "next_state"))
+        if not observations_bit_equal(previous_next, state):
             return
         self._next_aliased[previous] = True
-        self._next_fallback[previous] = None
-        previous_experience["next_state"] = self._states[index]
+        dict.__setitem__(previous_experience, "next_state", stored_observation(self.buffer[index], "state"))
 
     def append(
         self,
@@ -401,10 +375,10 @@ class PrioritizedReplayBuffer(ExperienceReplayBuffer):
     ) -> None:
         """Add an experience to the buffer.
 
-        Observations are copied into contiguous float32 ring storage so later
-        caller mutations cannot rewrite historical transitions. When a
-        non-terminal ``next_state`` is bit-identical to the following stored
-        ``state``, the buffer keeps a single copy and aliases ``next_state``.
+        Observations are packed into owned compact storage so later caller
+        mutations cannot rewrite historical transitions. When a non-terminal
+        ``next_state`` is bit-identical to the following stored ``state``, the
+        buffer keeps a single packed copy and aliases ``next_state``.
 
         New transitions are assigned the current maximum priority (or 1.0 if
         the buffer is empty) so that they are sampled at least once.
@@ -422,34 +396,35 @@ class PrioritizedReplayBuffer(ExperienceReplayBuffer):
         done: bool,
         **kwargs: Any,
     ) -> None:
-        state_copy = self._copy_observation(state)
-        next_copy = self._copy_observation(next_state)
+        packed_state = pack_observation(state)
+        packed_next = pack_observation(next_state)
         filled = len(self.buffer)
         wrapping = filled == self.max_size
         index = self.position if wrapping else filled
 
         if wrapping:
             previous = (index - 1) % self.max_size
-            if self._next_aliased[previous]:
-                self._materialize_next_state(previous)
+            # Packed objects own their memory, so an aliased next_state keeps
+            # the previous packed snapshot even after this slot is overwritten.
+            self._next_aliased[previous] = False
 
-        if next_copy.shape != state_copy.shape:
+        if packed_next.shape != packed_state.shape:
             raise ValueError(
-                f"next_state shape {tuple(next_copy.shape)} does not match state shape {tuple(state_copy.shape)}"
+                f"next_state shape {packed_next.shape} does not match state shape {packed_state.shape}"
             )
-        self._ensure_state_storage(state_copy, index + 1)
+        self._ensure_obs_shape_tuple(packed_state.shape)
 
-        self._states[index] = state_copy
-        self._next_fallback[index] = next_copy
         self._next_aliased[index] = False
-        experience = {
-            "state": self._states[index],
-            "action": action,
-            "reward": reward,
-            "next_state": next_copy,
-            "done": done,
-            **kwargs,
-        }
+        experience = UnpackingExperience(
+            {
+                "state": packed_state,
+                "action": action,
+                "reward": reward,
+                "next_state": packed_next,
+                "done": done,
+                **kwargs,
+            }
+        )
 
         if priority is None:
             priority = float(self.priorities[:filled].max()) if filled else 1.0
@@ -458,7 +433,7 @@ class PrioritizedReplayBuffer(ExperienceReplayBuffer):
         else:
             self.buffer.append(experience)
 
-        self._maybe_alias_previous_next_state(index, self._states[index])
+        self._maybe_alias_previous_next_state(index, unpack_observation(packed_state))
         self.priorities[index] = priority
         self.position = (index + 1) % self.max_size
 
@@ -508,16 +483,23 @@ class PrioritizedReplayBuffer(ExperienceReplayBuffer):
             weights = (n * probs[indices]) ** (-self.beta)
             is_weights = (weights / weights.max()).astype(np.float32)
 
-        batch: Dict[str, Any] = {key: [] for key in self.buffer[0].keys()}
+        packed_states = [stored_observation(self.buffer[int(idx)], "state") for idx in indices]
+        packed_next_states = [stored_observation(self.buffer[int(idx)], "next_state") for idx in indices]
+        batch: Dict[str, Any] = {
+            "state": unpack_observation_batch(packed_states),
+            "next_state": unpack_observation_batch(packed_next_states),
+        }
+        extra_keys = [key for key in self.buffer[0] if key not in ("state", "next_state")]
+        for key in extra_keys:
+            batch[key] = []
         for idx in indices:
-            for key, value in self.buffer[idx].items():
-                cast(list, batch[key]).append(value)
+            entry = self.buffer[int(idx)]
+            for key in extra_keys:
+                cast(list, batch[key]).append(entry[key])
 
         # Convert lists to arrays (mirrors SimpleReplayBuffer behaviour)
-        for key in list(batch.keys()):
-            if key in ("state", "next_state"):
-                batch[key] = np.array(batch[key])
-            elif key in ("action", "done"):
+        for key in extra_keys:
+            if key in ("action", "done"):
                 batch[key] = np.array(batch[key])
             elif key == "reward":
                 batch[key] = np.array(batch[key], dtype=np.float32)
@@ -538,9 +520,7 @@ class PrioritizedReplayBuffer(ExperienceReplayBuffer):
         self.position = 0
         self._beta_step_count = 0
         self.beta = self.beta_start
-        self._states = None
         self._obs_shape = None
-        self._next_fallback = [None] * self.max_size
         self._next_aliased[:] = False
 
     # ------------------------------------------------------------------
@@ -687,14 +667,17 @@ class PrioritizedReplayBuffer(ExperienceReplayBuffer):
                 for i in range(slice_size)
             ]
 
-        # Deep-copy experiences to avoid aliasing issues
-        # (states/next_states might be numpy arrays or tensors)
+        # Deep-copy experiences to avoid aliasing issues. Packed observations
+        # unpack to owned float32 arrays so checkpoint/transfer formats stay
+        # unchanged.
         experiences = []
         for idx in indices:
             exp = self.buffer[idx]
             exp_copy = {}
             for key, value in exp.items():
-                if isinstance(value, (np.ndarray, torch.Tensor)):
+                if key in ("state", "next_state"):
+                    exp_copy[key] = unpack_observation(stored_observation(exp, key))
+                elif isinstance(value, (np.ndarray, torch.Tensor)):
                     exp_copy[key] = value.copy() if isinstance(value, np.ndarray) else value.clone()
                 else:
                     exp_copy[key] = value
