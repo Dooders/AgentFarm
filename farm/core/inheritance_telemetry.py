@@ -18,7 +18,7 @@ from typing import Any, Dict, Optional, Tuple
 
 from farm.core.policy_inheritance import WARMSTART_REASON_GATE_NOT_CLEARED
 
-# Steps after birth over which offspring decisions are counted.
+# Steps of life over which offspring decisions are counted, one decision per step.
 EARLY_LIFE_HORIZONS: Tuple[int, ...] = (10, 25, 50, 100)
 
 
@@ -82,7 +82,7 @@ class InheritanceTelemetry:
         self.decide_action_failure_reasons[error_type] += 1
 
     def record_newborn_decision(self, age: int, greedy: bool) -> None:
-        """Record one offspring decision made ``age`` steps after birth."""
+        """Record one offspring decision made after ``age`` earlier ones."""
         for horizon in EARLY_LIFE_HORIZONS:
             if age < horizon:
                 self.newborn_decisions[horizon] += 1

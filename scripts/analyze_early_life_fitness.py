@@ -221,10 +221,12 @@ def _greedy_share_lines(
             lines.append(f"| {profile} | {arm} | " + " | ".join(_fmt(shares.get(h), 3) for h in horizons) + " |")
     return lines + [
         "",
-        "_Share of offspring decisions chosen by the Q-network; the rest were random "
-        "exploration. Inherited weights only affect the network's share. If arms differ "
-        "here, part of any fitness gap can come from exploration. Counts every birth, "
-        "including those during warmup._",
+        (
+            "_Share of offspring decisions chosen by the Q-network; the rest were random "
+            "exploration. Inherited weights only affect the network's share. If arms differ "
+            "here, part of any fitness gap can come from exploration. Counts every birth, "
+            "including those during warmup._"
+        ),
         "",
     ]
 

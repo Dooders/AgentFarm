@@ -218,6 +218,8 @@ class AgentCore:
         self.environment = environment
         self.alive = True
         self.generation = generation
+        # Decisions made since birth. Offspring only; see _record_newborn_decision.
+        self._decisions_made = 0
 
         # Name of the most recently executed action this agent took.  Set in
         # ``_execute_action`` and used for lightweight behavioural telemetry
@@ -685,17 +687,20 @@ class AgentCore:
     def _record_newborn_decision(self) -> None:
         """Count whether an offspring's early decision used its Q-network.
 
-        Does nothing for founders or for runs without inheritance telemetry.
+        Age is the agent's own decision count, one per step, so it survives a
+        checkpoint resume. Founders and runs without inheritance telemetry are
+        not counted.
         """
         if self.generation <= 0:
             return
+        age = self._decisions_made
+        self._decisions_made += 1
         telemetry = getattr(self.environment, "inheritance_telemetry", None)
         if not isinstance(telemetry, InheritanceTelemetry):
             return
         algorithm = getattr(getattr(self.behavior, "decision_module", None), "algorithm", None)
         greedy = getattr(algorithm, "last_action_was_greedy", None)
         if isinstance(greedy, bool):
-            age = self.services.get_current_time() - self.birth_time
             telemetry.record_newborn_decision(age, greedy)
 
     def train_learning_if_ready(self) -> bool:

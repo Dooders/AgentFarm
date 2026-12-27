@@ -10,10 +10,11 @@ from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
-from farm.core.inheritance_telemetry import InheritanceTelemetry
+from farm.core.inheritance_telemetry import EARLY_LIFE_HORIZONS, InheritanceTelemetry
 from farm.runners.intrinsic_evolution_checkpoint import (
     CHECKPOINT_VERSION,
     CheckpointMeta,
+    _serialize_agent,
     clear_checkpoint,
     has_resumable_checkpoint,
     read_checkpoint_meta,
@@ -360,6 +361,40 @@ class TestRestoreEnvironmentPostconditions(unittest.TestCase):
         )
 
         self.assertEqual(env.inheritance_telemetry.to_dict(), saved.to_dict())
+
+    def test_agent_age_is_saved(self):
+        agent = SimpleNamespace(
+            agent_id="child", position=(1, 2), current_health=1.0, resource_level=1.0, _decisions_made=7
+        )
+        self.assertEqual(_serialize_agent(agent)["decisions_made"], 7)
+
+    @patch("farm.core.simulation.create_services_from_environment")
+    @patch("farm.core.agent.factory.AgentFactory")
+    @patch("farm.core.environment.Environment")
+    def test_agent_age_restored_without_restarting_early_life(self, mock_env_cls, mock_factory_cls, mock_services):
+        """Resuming must not count a grown agent's decisions as a newborn's."""
+        from farm.config import SimulationConfig
+        from farm.runners.intrinsic_evolution_experiment import IntrinsicEvolutionPolicy
+
+        # Older checkpoints have no saved age, so those agents are past early life.
+        for saved_age, expected in ((7, 7), (None, EARLY_LIFE_HORIZONS[-1])):
+            with self.subTest(saved_age=saved_age):
+                payload = self._make_payload()
+                if saved_age is not None:
+                    payload["agents"][0]["decisions_made"] = saved_age
+                mock_env_cls.return_value = self._build_mock_env()
+                agent = self._make_mock_agent()
+                mock_factory_cls.return_value.create_learning_agent.return_value = agent
+
+                restore_environment_from_checkpoint(
+                    payload,
+                    config=SimulationConfig(),
+                    path=None,
+                    policy=IntrinsicEvolutionPolicy(),
+                    policy_rng=random.Random(0),
+                )
+
+                self.assertEqual(agent._decisions_made, expected)
 
     @patch("farm.core.initial_diversity._apply_chromosome_to_agent")
     @patch("farm.core.simulation.create_services_from_environment")

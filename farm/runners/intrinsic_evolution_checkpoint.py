@@ -177,6 +177,7 @@ def _serialize_agent(agent: Any) -> Dict[str, Any]:
         "resources": float(resources_value or 0.0),
         "health": float(health_value) if health_value is not None else None,
         "generation": int(getattr(agent, "generation", 0) or 0),
+        "decisions_made": int(getattr(agent, "_decisions_made", 0) or 0),
         "genome_id": getattr(agent, "genome_id", None),
         "parent_ids": list(getattr(agent, "parent_ids", []) or []),
         "alive": bool(getattr(agent, "alive", True)),
@@ -346,7 +347,7 @@ def restore_environment_from_checkpoint(
     from farm.core.environment import Environment
     from farm.core.resources import Resource
     from farm.core.simulation import create_services_from_environment
-    from farm.core.inheritance_telemetry import InheritanceTelemetry
+    from farm.core.inheritance_telemetry import EARLY_LIFE_HORIZONS, InheritanceTelemetry
     from farm.database.database import InMemorySimulationDatabase
 
     # Copy first so applying the checkpoint's channel list cannot rewrite a
@@ -500,6 +501,9 @@ def restore_environment_from_checkpoint(
             agent_type=str(raw_agent.get("agent_type", "AgentCore")),
         )
         agent.generation = int(raw_agent.get("generation", 0) or 0)
+        # Checkpoints without a saved count cannot say how old an agent was, so
+        # treat it as past early life instead of counting it as a newborn again.
+        agent._decisions_made = int(raw_agent.get("decisions_made", EARLY_LIFE_HORIZONS[-1]))
         # Restore genome_id / parent_ids before add_agent so the lineage
         # recorded by Environment.add_agent connects to the preemption point.
         genome_id_raw = raw_agent.get("genome_id")

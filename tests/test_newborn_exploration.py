@@ -172,9 +172,7 @@ def test_apply_newborn_epsilon_reports_algorithms_without_a_schedule():
 def _deciding_agent(*, generation: int, age: int, greedy) -> AgentCore:
     agent = object.__new__(AgentCore)
     agent.generation = generation
-    agent.state = SimpleNamespace(birth_time=30)
-    agent.services = Mock()
-    agent.services.get_current_time.return_value = 30 + age
+    agent._decisions_made = age
     agent.environment = SimpleNamespace(inheritance_telemetry=InheritanceTelemetry())
     agent.behavior = SimpleNamespace(
         decision_module=SimpleNamespace(algorithm=SimpleNamespace(last_action_was_greedy=greedy))
@@ -182,7 +180,7 @@ def _deciding_agent(*, generation: int, age: int, greedy) -> AgentCore:
     return agent
 
 
-def test_offspring_decisions_are_counted_by_steps_since_birth():
+def test_offspring_decisions_are_counted_by_age():
     agent = _deciding_agent(generation=1, age=10, greedy=True)
     agent._record_newborn_decision()
 
@@ -222,6 +220,16 @@ def test_other_decisions_are_not_counted(overrides):
     agent._record_newborn_decision()
 
     assert not agent.environment.inheritance_telemetry.newborn_decisions
+
+
+def test_age_advances_with_each_decision():
+    agent = _deciding_agent(generation=1, age=0, greedy=True)
+    for _ in range(12):
+        agent._record_newborn_decision()
+
+    telemetry = agent.environment.inheritance_telemetry
+    assert telemetry.newborn_decisions[10] == 10
+    assert telemetry.newborn_decisions[25] == 12
 
 
 def test_recording_is_skipped_without_telemetry():
