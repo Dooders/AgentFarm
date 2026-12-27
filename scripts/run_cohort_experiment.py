@@ -49,6 +49,7 @@ from farm.runners import (  # noqa: E402
     EvolutionSelectionMethod,
 )
 from farm.runners.cohort_runner import _serialize_experiment_config  # noqa: E402
+from farm.runners.replication import MIN_RECOMMENDED_REPLICATES  # noqa: E402
 from farm.core.hyperparameter_chromosome import (  # noqa: E402
     BoundaryMode,
     BoundaryPenaltyConfig,
@@ -86,8 +87,20 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--num-seeds",
         type=int,
-        default=3,
-        help="Number of seeds to run in the cohort.",
+        default=MIN_RECOMMENDED_REPLICATES,
+        help=(
+            "Number of seeds to run in the cohort. "
+            f"Fewer than {MIN_RECOMMENDED_REPLICATES} seeds emits a "
+            "low-replication warning."
+        ),
+    )
+    parser.add_argument(
+        "--require-min-replicates",
+        action="store_true",
+        help=(
+            "Fail instead of warning when --num-seeds is below the "
+            f"recommended minimum of {MIN_RECOMMENDED_REPLICATES}."
+        ),
     )
     parser.add_argument(
         "--base-seed",
@@ -142,6 +155,15 @@ def main() -> int:
     logger = get_logger(__name__)
 
     seeds = list(range(args.base_seed, args.base_seed + args.num_seeds))
+
+    if args.require_min_replicates and args.num_seeds < MIN_RECOMMENDED_REPLICATES:
+        message = (
+            f"{args.num_seeds} seeds is below the recommended minimum of "
+            f"{MIN_RECOMMENDED_REPLICATES}."
+        )
+        logger.error("cohort_experiment_cli_failed", error_message=message)
+        print(f"Cohort experiment failed: {message}", file=sys.stderr)
+        return 1
 
     logger.info(
         "cohort_experiment_cli_start",
@@ -239,6 +261,7 @@ def main() -> int:
             experiment_config_template=experiment_config_template,
             seeds=seeds,
             output_dir=args.output_dir,
+            require_min_replicates=args.require_min_replicates,
         )
         aggregate = runner.run()
         elapsed = time.time() - start
@@ -258,6 +281,7 @@ def main() -> int:
             "lower_bound_occupancy_std": aggregate.lower_bound_occupancy_std,
             "mean_elapsed_seconds": aggregate.mean_elapsed_seconds,
             "total_elapsed_seconds": round(elapsed, 3),
+            "low_replication_warning": aggregate.low_replication_warning,
             "output_dir": args.output_dir,
         }
         print(json.dumps(summary, indent=2))

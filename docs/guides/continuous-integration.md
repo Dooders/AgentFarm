@@ -43,7 +43,7 @@ Dependabot (`.github/dependabot.yml`) opens weekly grouped minor/patch PRs for p
 
 | Job | What it runs | Blocking? |
 |-----|--------------|-----------|
-| `pytest (3.11, ubuntu-latest)`, `pytest (3.12, ubuntu-latest)` | `pytest -m "not slow and not integration" --ignore=tests/test_deterministic_pytest.py --cov=farm --cov-fail-under=90 --cov-report=xml`, two determinism/ID smoke tests, then `scripts/ci/api_smoke.sh` (starts `uvicorn farm.api.server:app`, probes `/openapi.json`, `/docs`, `/api/simulations`, `/api/analysis/modules`). Uploads `coverage.xml` as an artifact. | Yes, via `python` |
+| `pytest (3.11, ubuntu-latest)`, `pytest (3.12, ubuntu-latest)` | `pytest -m "not slow and not integration" --ignore=tests/test_deterministic_pytest.py --cov=farm --cov-fail-under=90 --cov-report=xml`, two determinism/ID smoke tests, `tests/integration/test_pettingzoo_api.py` (`pettingzoo.test.api_test` against the AEC adapter), then `scripts/ci/api_smoke.sh` (starts `uvicorn farm.api.server:app`, probes `/openapi.json`, `/docs`, `/api/simulations`, `/api/analysis/modules`). Uploads `coverage.xml` as an artifact. | Yes, via `python` |
 | `pytest (3.13, ubuntu-latest)`, `pytest (3.12, windows-latest)`, `pytest (3.12, macos-latest)` | Same suite without the coverage gate. `continue-on-error: true`. | No (informational) |
 | `package` | `python -m build`, `twine check dist/*`, install the wheel into a fresh venv constrained by the lock, run `scripts/ci/package_smoke.py` from outside the checkout (imports the main subsystems, checks the bundled YAML config ships, runs a 5-step simulation). Uploads `dist/`. | Yes, via `python` |
 | `lint` | `ruff check . --output-format=github` (Ruff `0.15.18`) and `make lock-check` (uv `0.14.0`). | Yes, via `python` |
@@ -137,7 +137,7 @@ EOF
 | `unit`, `ml`, `db`, `analysis` | Yes | `tests` → `pytest` legs; nightly; `latest-deps` |
 | `determinism`, `determinism_regression` | Yes (unless also `slow`/`integration`) | `Deterministic Simulation Check`; `tests` smoke step; nightly |
 | `slow` | No | nightly only |
-| `integration` | No | nightly; `Deterministic Simulation Check` (explicit module) |
+| `integration` | No | nightly; `Deterministic Simulation Check` (explicit module); PettingZoo API test (explicit `tests.yml` step) |
 | `evolution_regression` | Yes | `Evolution Regression`; nightly |
 
 Local equivalents are listed in [AGENTS.md](../../AGENTS.md) and [Development setup](development-setup.md).

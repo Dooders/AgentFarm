@@ -71,6 +71,9 @@ jobs:
       - name: Run integration and determinism smoke tests
         run: |
           pytest -q -vv --durations=20 tests/test_simulation_determinism_regression.py::test_simulation_repeatability_fixed_seed tests/test_simulation_id.py::TestSimulationID::test_simulation_id_generation
+      - name: Run PettingZoo API test
+        run: |
+          pytest -q -vv --durations=20 -m "" tests/integration/test_pettingzoo_api.py
       - name: API server startup smoke test
         if: matrix.required
         run: bash scripts/ci/api_smoke.sh

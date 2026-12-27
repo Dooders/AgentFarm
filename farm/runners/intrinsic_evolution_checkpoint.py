@@ -18,8 +18,8 @@ from dataclasses import dataclass
 from typing import Any, Dict, List, Optional
 
 from farm.core.channels import (
+    BUILTIN_CHANNEL_NAMES,
     observation_channel_world_source_usable,
-    registered_channel_names,
     resolve_observation_channels,
 )
 from farm.core.hyperparameter_chromosome import HyperparameterChromosome
@@ -378,11 +378,13 @@ def restore_environment_from_checkpoint(
             if name in ("GOAL", "LANDMARKS")
             and not observation_channel_world_source_usable(name, observation_config, config)
         ]
-        if missing_world_sources and restored_channels == registered_channel_names():
-            # Pre-#1300 default runs stored all 13 registry names. Those
+        if missing_world_sources and restored_channels == list(BUILTIN_CHANNEL_NAMES):
+            # Pre-#1300 default runs stored all 13 built-in registry names. Those
             # checkpoints never had a GOAL/LANDMARKS producer, so restore the
             # same zero planes instead of failing the new world-source check.
-            # Modern custom layouts still require their configured world sources.
+            # Extra custom channels registered in this process must not disable
+            # that legacy restore path. Modern custom layouts still require
+            # their configured world sources.
             config.observation.allow_missing_world_sources = True
     use_memory = bool(getattr(getattr(config, "database", None), "use_in_memory_db", False))
     db_path = ""

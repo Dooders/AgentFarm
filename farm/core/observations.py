@@ -990,38 +990,66 @@ def _local_offset_to_world(local_dy: float, local_dx: float, orientation: float)
     return world_dy, world_dx
 
 
-def _store_reprojected_value(plane: torch.Tensor, local_y: int, local_x: int, value: torch.Tensor) -> None:
-    """Write ``value`` into ``plane`` when the local index is inside the window."""
-    size = int(plane.shape[-1])
-    if 0 <= local_y < size and 0 <= local_x < size:
-        plane[local_y, local_x] = torch.maximum(plane[local_y, local_x], value)
+def _normalized_orientation(orientation: float) -> float:
+    """Return orientation in ``[0, 360)``, treating missing values as 0."""
+    return float(orientation or 0.0) % 360.0
 
 
-def reproject_egocentric_plane(
-    plane: torch.Tensor,
+def _is_right_angle_delta(delta_degrees: float) -> bool:
+    """Return True when ``delta_degrees`` is a multiple of 90 degrees."""
+    delta = float(delta_degrees or 0.0) % 360.0
+    nearest_quadrant = round(delta / 90.0) * 90.0
+    return abs(delta - nearest_quadrant) < 1e-6 or abs(delta - 360.0) < 1e-6
+
+
+def _is_cardinal_orientation(orientation: float) -> bool:
+    """Return True when orientation is an exact multiple of 90 degrees."""
+    return _is_right_angle_delta(orientation)
+
+
+def _scatter_amax(plane: torch.Tensor, dest_index: torch.Tensor, values: torch.Tensor) -> None:
+    """Write ``values`` into a flat plane, keeping the per-cell maximum."""
+    if dest_index.numel() == 0:
+        return
+    plane.scatter_reduce_(0, dest_index, values, reduce="amax", include_self=True)
+
+
+def _index_tensor(indices: List[int], device: torch.device) -> torch.Tensor:
+    """Convert a Python index list into a long tensor on ``device``."""
+    if not indices:
+        return torch.empty(0, dtype=torch.long, device=device)
+    return torch.tensor(indices, dtype=torch.long, device=device)
+
+
+def _build_reproject_maps(
+    size: int,
     previous_world_pos: Tuple[int, int],
     previous_orientation: float,
     current_world_pos: Tuple[int, int],
     current_orientation: float,
-) -> torch.Tensor:
-    """Resample persisted egocentric memory into the current agent window.
+    *,
+    device: torch.device,
+) -> Tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
+    """Build source/destination index maps for one pose change.
 
-    Integer world cells are projected with the same Python rounding used by
-    entity handlers, so remembered values stay aligned with the live world
-    projection. Local cells that are not the image of any integer world cell
-    are carried forward by inverting the previous pose, which keeps diagonal
-    memory from being dropped.
+    Maps use the same Python rounding as entity handlers, including the
+    absolute-position carry arithmetic, so later tensor gathers stay
+    bit-identical to the original scalar path.
     """
-    size = int(plane.shape[-1])
     radius = size // 2
-    aligned = torch.zeros_like(plane)
     reach = int(math.ceil(radius * math.sqrt(2.0))) + 1
     prev_y, prev_x = int(previous_world_pos[0]), int(previous_world_pos[1])
     curr_y, curr_x = int(current_world_pos[0]), int(current_world_pos[1])
     mapped_previous: set[Tuple[int, int]] = set()
+    src_indices: List[int] = []
+    dst_indices: List[int] = []
 
-    for world_y in range(min(prev_y, curr_y) - reach, max(prev_y, curr_y) + reach + 1):
-        for world_x in range(min(prev_x, curr_x) - reach, max(prev_x, curr_x) + reach + 1):
+    y_start = min(prev_y, curr_y) - reach
+    y_stop = max(prev_y, curr_y) + reach + 1
+    x_start = min(prev_x, curr_x) - reach
+    x_stop = max(prev_x, curr_x) + reach + 1
+    for world_y in range(y_start, y_stop):
+        for world_x in range(x_start, x_stop):
             previous_local = world_cell_to_local_index(
                 world_y,
                 world_x,
@@ -1041,19 +1069,14 @@ def reproject_egocentric_plane(
             )
             if current_local is None:
                 continue
-            _store_reprojected_value(
-                aligned,
-                current_local[0],
-                current_local[1],
-                plane[previous_local],
-            )
+            src_indices.append(previous_local[0] * size + previous_local[1])
+            dst_indices.append(current_local[0] * size + current_local[1])
 
+    carry_src: List[int] = []
+    carry_dst: List[int] = []
     for prev_local_y in range(size):
         for prev_local_x in range(size):
             if (prev_local_y, prev_local_x) in mapped_previous:
-                continue
-            value = plane[prev_local_y, prev_local_x]
-            if float(value) == 0.0:
                 continue
             world_dy, world_dx = _local_offset_to_world(
                 prev_local_y - radius,
@@ -1065,13 +1088,80 @@ def reproject_egocentric_plane(
                 (prev_x + world_dx) - curr_x,
                 current_orientation,
             )
-            _store_reprojected_value(
-                aligned,
-                int(round(radius + local_dy)),
-                int(round(radius + local_dx)),
-                value,
-            )
-    return aligned
+            dest_y = int(round(radius + local_dy))
+            dest_x = int(round(radius + local_dx))
+            if 0 <= dest_y < size and 0 <= dest_x < size:
+                carry_src.append(prev_local_y * size + prev_local_x)
+                carry_dst.append(dest_y * size + dest_x)
+
+    return (
+        _index_tensor(src_indices, device),
+        _index_tensor(dst_indices, device),
+        _index_tensor(carry_src, device),
+        _index_tensor(carry_dst, device),
+    )
+
+
+def reproject_egocentric_plane(
+    plane: torch.Tensor,
+    previous_world_pos: Tuple[int, int],
+    previous_orientation: float,
+    current_world_pos: Tuple[int, int],
+    current_orientation: float,
+) -> torch.Tensor:
+    """Resample persisted egocentric memory into the current agent window.
+
+    Integer world cells are projected with the same Python rounding used by
+    entity handlers, so remembered values stay aligned with the live world
+    projection. Local cells that are not the image of any integer world cell
+    are carried forward by inverting the previous pose, which keeps diagonal
+    memory from being dropped.
+    """
+    size = int(plane.shape[-1])
+    radius = size // 2
+    reach = int(math.ceil(radius * math.sqrt(2.0))) + 1
+    prev_y, prev_x = int(previous_world_pos[0]), int(previous_world_pos[1])
+    curr_y, curr_x = int(current_world_pos[0]), int(current_world_pos[1])
+    dy = curr_y - prev_y
+    dx = curr_x - prev_x
+    prev_ori = _normalized_orientation(previous_orientation)
+    curr_ori = _normalized_orientation(current_orientation)
+
+    # A rotated square window cannot reach another window whose origin is
+    # farther than the window plus the conservative diagonal reach.
+    if abs(dy) > size + reach or abs(dx) > size + reach:
+        return torch.zeros_like(plane)
+
+    if prev_ori == 0.0 and curr_ori == 0.0:
+        return shift_egocentric_plane(plane, dy, dx)
+
+    # rot90 matches world-cell reprojection only when both facings are cardinal.
+    # Non-cardinal 90° turns can split one remembered cell across two destinations.
+    if (
+        dy == 0
+        and dx == 0
+        and _is_cardinal_orientation(prev_ori)
+        and _is_cardinal_orientation(curr_ori)
+    ):
+        rotated = rotate_egocentric_plane(plane, (curr_ori - prev_ori) % 360.0)
+        return rotated if rotated is not plane else plane.clone()
+
+    src_index, dst_index, carry_src, carry_dst = _build_reproject_maps(
+        size,
+        (prev_y, prev_x),
+        prev_ori,
+        (curr_y, curr_x),
+        curr_ori,
+        device=plane.device,
+    )
+    aligned = torch.zeros(plane.numel(), dtype=plane.dtype, device=plane.device)
+    flat_plane = plane.reshape(-1)
+    _scatter_amax(aligned, dst_index, flat_plane[src_index])
+    if carry_src.numel() > 0:
+        carry_values = flat_plane[carry_src]
+        nonzero = carry_values != 0
+        _scatter_amax(aligned, carry_dst[nonzero], carry_values[nonzero])
+    return aligned.view_as(plane)
 
 
 def rotate_egocentric_plane(plane: torch.Tensor, delta_clockwise: float) -> torch.Tensor:

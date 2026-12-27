@@ -45,12 +45,17 @@ The aggregate JSON includes per-control seed results and paired
 ## Command-line flags
 
 All evolution flags from `run_evolution_experiment.py` are available plus
-two cohort-specific flags:
+these cohort-specific flags:
 
 | Flag | Default | Description |
 |------|---------|-------------|
-| `--num-seeds` | `3` | Number of seeds to run |
+| `--num-seeds` | `5` | Number of seeds to run |
 | `--base-seed` | `0` | Seeds are `[base_seed, …, base_seed+num_seeds-1]` |
+| `--require-min-replicates` | off | Fail instead of warning when fewer than 5 seeds are configured |
+
+Runs with fewer than five seeds emit a `logger.warning` and record a
+`low_replication_warning` string in `cohort_aggregate.json`. At five or
+more seeds that field is `null`.
 
 Every other flag (generations, population-size, preset, adaptive-mutation,
 convergence, etc.) applies identically to each seed run.
@@ -124,6 +129,7 @@ convergence, etc.) applies identically to each seed run.
 | `lower_bound_occupancy_std` | float\|null | Standard deviation of the same |
 | `mean_elapsed_seconds` | float | Average wall-clock seconds per seed |
 | `total_elapsed_seconds` | float | Total wall-clock seconds for the cohort |
+| `low_replication_warning` | string\|null | Caveat when fewer than 5 seeds were run; `null` otherwise |
 | `seed_results` | list | One entry per seed (see below) |
 
 **`seed_results` entry**

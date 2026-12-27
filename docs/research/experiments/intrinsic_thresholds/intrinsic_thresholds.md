@@ -69,12 +69,17 @@ before a critical transition, even while mean population still looks stable.
 
 ```bash
 python scripts/run_intrinsic_threshold_experiment.py \
-  --num-steps 200 --seeds 42 7 19 \
+  --num-steps 200 --seeds 42 7 19 101 137 \
   --output-dir experiments/intrinsic_thresholds
 
 python scripts/analyze_intrinsic_thresholds.py \
   --sweep-dir experiments/intrinsic_thresholds
 ```
+
+The CLI defaults to five seeds (`42 7 19 101 137`). Fewer than five seeds
+emit a warning and record `low_replication_warning` in
+`intrinsic_threshold_summary.json`. Pass `--require-min-replicates` to
+fail instead of warning. `--smoke` still forces a single-seed matrix.
 
 Inspect the matrix first:
 

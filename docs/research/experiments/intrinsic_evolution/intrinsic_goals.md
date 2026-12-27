@@ -122,9 +122,16 @@ python scripts/run_intrinsic_goals_experiment.py \
     --output-dir experiments/intrinsic_goals
 ```
 
+The runner defaults to five paired replicates. Fewer than five replicates
+emit a warning and record `low_replication_warning` in
+`intrinsic_goals_summary.json`. Pass `--require-min-replicates` to fail
+instead of warning.
+
 Useful flags:
 
 - `--num-steps` — simulation length per arm.
+- `--num-replicates` — paired seeds to run (default `5`).
+- `--require-min-replicates` — fail when `--num-replicates` is below `5`.
 - `--selection-pressure` — `none` / `low` / `medium` / `high` (or a float in
   `[0, 1]`); density-dependent reproduction cost. A little pressure makes
   selection on goals matter.
