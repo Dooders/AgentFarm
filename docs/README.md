@@ -39,7 +39,6 @@ Navigation hub for tutorials, guides, concepts, reference material, and research
 ## Concepts
 
 - [Architecture](concepts/architecture.md)
-- [Agents and decisions](concepts/agents-and-decisions.md)
 - [Actions](concepts/actions.md) · [Observation channels](concepts/observation-channels.md)
 - [Spatial indexing](concepts/spatial/spatial_indexing.md)
 - [Deep Q-learning](concepts/deep-q-learning.md)
@@ -62,6 +61,7 @@ Navigation hub for tutorials, guides, concepts, reference material, and research
 ## Design & archive
 
 - [Design RFCs](design/README.md)
+- [Agents and decisions (proposal)](design/proposals/agents-and-decisions.md)
 - [On-chain run provenance](design/onchain_run_provenance.md)
 - [Documentation style guide](STYLE.md)
 - [Archived features](archive/features/) · [Archived analysis notes](archive/analysis-extensions/)

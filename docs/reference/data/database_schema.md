@@ -19,7 +19,7 @@ The data model is structured hierarchically to support complex research workflow
 
 - **Agent**: Individual entities within a simulation. Represented by `AgentModel`.
   - Attributes: agent_id, birth/death time, type, position, resources, health, genome, generation.
-  - Relationships: One-to-many with States, Actions, Health Incidents, Learning Experiences.
+  - Relationships: One-to-many with States, Actions, and Health Incidents. Learning-module actions are stored on `agent_actions` rows whose `module_type` is set.
 
 This hierarchy allows storing multiple simulations (with their agents and data) in a single database file via `ExperimentDatabase`, using `simulation_id` to differentiate data.
 
@@ -344,7 +344,6 @@ Records reproduction attempts and outcomes in the simulation.
 - `AgentActions.state_before_id` → `AgentStates.id`: Links actions to prior state
 - `AgentActions.state_after_id` → `AgentStates.id`: Links actions to resulting state
 - `HealthIncidents.agent_id` → `Agents.agent_id`: Links health incidents to agents
-- `LearningExperiences.agent_id` → `Agents.agent_id`: Links learning experiences to agents
 - `ReproductionEvents.parent_id` → `Agents.agent_id`: Links reproduction events to parent agents
 - `ReproductionEvents.offspring_id` → `Agents.agent_id`: Links reproduction events to offspring agents
 
@@ -355,8 +354,7 @@ The schema includes optimized indexes for common queries:
 - Agents: agent_type, birth_time, death_time, simulation_id
 - AgentStates: agent_id, step_number, simulation_id
 - ResourceStates: step_number, resource_id, simulation_id
-- AgentActions: step_number, agent_id, action_type, simulation_id
-- LearningExperiences: step_number, agent_id, module_type, simulation_id
+- AgentActions: step_number, agent_id, action_type, module_type, simulation_id
 - HealthIncidents: step_number, agent_id, simulation_id
 - ReproductionEvents: step_number, parent_id, success, simulation_id
 

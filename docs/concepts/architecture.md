@@ -52,7 +52,7 @@ Agents are built from **AgentCore** plus pluggable **components** (movement, per
 
 Decision-making lives in `farm.core.decision` (DQN and related training/distillation tooling). Hyperparameters can be encoded in a typed **HyperparameterChromosome** inherited at reproduction.
 
-Deep dives: [Agents and decisions](agents-and-decisions.md) · [Actions](actions.md) · [Deep Q-learning](deep-q-learning.md) · [Initial diversity](initial-diversity.md)
+Deep dives: [Agents and decisions (proposal)](../design/proposals/agents-and-decisions.md) · [Actions](actions.md) · [Deep Q-learning](deep-q-learning.md) · [Initial diversity](initial-diversity.md)
 
 ## Observation and channel system
 

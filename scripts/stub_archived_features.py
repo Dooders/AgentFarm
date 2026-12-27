@@ -18,7 +18,7 @@ STUBS: dict[str, tuple[str, str]] = {
     "agent_based_modeling_analysis.md": (
         "Agent-Based Modeling & Analysis",
         "[Architecture](../../concepts/architecture.md) · "
-        "[Agents and decisions](../../concepts/agents-and-decisions.md) · "
+        "[Agents and decisions](../../design/proposals/agents-and-decisions.md) · "
         "[Experiment analysis](../../guides/experiment-analysis.md)",
     ),
     "customization_flexibility.md": (

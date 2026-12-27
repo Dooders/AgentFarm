@@ -274,9 +274,15 @@ class DecisionConfig(BaseDQNConfig):
         default=0.7, description="Threshold for reproduction resource requirements"
     )
 
-    # Curriculum learning
+    # Curriculum learning. Empty list and None are equivalent: AgentCore treats
+    # both as "no curriculum" and leaves every action enabled.
     curriculum_phases: Optional[List[Dict[str, Any]]] = Field(
-        default=None, description="List of curriculum learning phases with restricted action sets"
+        default_factory=list,
+        description=(
+            "List of curriculum learning phases with restricted action sets. "
+            "An empty list and None both mean no curriculum (every action stays enabled). "
+            "SimulationConfig.curriculum.curriculum_phases defaults to [] and is copied here."
+        ),
     )
 
     @field_validator(
