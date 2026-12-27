@@ -161,6 +161,40 @@ class TestChartExperience(unittest.TestCase):
         self.assertEqual(dataframe.iloc[0]["action_taken"], 2)
         self.assertEqual(dataframe.iloc[0]["reward"], 0.5)
 
+    @patch("farm.charts.chart_experience.plt")
+    def test_main_runs_on_agent_actions_rows(self, mock_plt):
+        """main() finishes on agent_actions rows that lack loss and raw states."""
+        engine = create_engine("sqlite:///:memory:")
+        with engine.begin() as connection:
+            connection.execute(
+                text(
+                    "CREATE TABLE agent_actions ("
+                    "action_id INTEGER PRIMARY KEY, "
+                    "simulation_id TEXT, "
+                    "step_number INTEGER, "
+                    "agent_id TEXT, "
+                    "action_type TEXT, "
+                    "action_target_id TEXT, "
+                    "reward REAL, "
+                    "details TEXT, "
+                    "module_type TEXT, "
+                    "module_id TEXT)"
+                )
+            )
+            connection.execute(
+                text(
+                    "INSERT INTO agent_actions "
+                    "(simulation_id, step_number, agent_id, action_type, reward, details, module_type) "
+                    "VALUES ('sim', 1, 'a1', 'gather', 0.5, '{\"action_taken\": 2}', 'dqn')"
+                )
+            )
+
+        dataframe = chart_experience.load_learning_experiences(engine)
+        chart_experience.main(dataframe)
+
+        mock_plt.scatter.assert_called()
+        mock_plt.plot.assert_called()
+
 
 if __name__ == "__main__":
     unittest.main()

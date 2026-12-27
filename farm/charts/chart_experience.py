@@ -113,37 +113,49 @@ def load_learning_experiences(engine):
     dataframe["action_taken"] = dataframe.apply(_action_taken, axis=1)
     return dataframe
 
-# Load the dataset
-def main(dataframe):  # pragma: no cover
+def main(dataframe):
+    """Run the experience charts that the loaded columns can support.
 
+    Rows loaded from ``agent_actions`` include reward, action, and module
+    metadata. ``loss``, ``state_before``, and ``state_after`` are plotted only
+    when those columns are present.
+    """
     try:
-
-        # Specify an agent ID for focused analysis
-        agent_id = 1
-
         print("Plotting rewards associated with actions...")
         plot_action_rewards(dataframe)
 
         print("Plotting experience distribution by module type...")
         plot_module_type_distribution(dataframe)
 
-        print("Plotting average loss over time...")
-        plot_loss_over_time(dataframe)
+        if "loss" in dataframe.columns:
+            print("Plotting average loss over time...")
+            plot_loss_over_time(dataframe)
+        else:
+            print("Skipping loss-over-time plot: loaded rows have no loss column.")
 
         print("Plotting cumulative rewards over time...")
         plot_rewards_over_time(dataframe)
 
-        print(f"Plotting state transitions for agent {agent_id}...")
-        plot_state_transitions(dataframe, agent_id)
+        if {"state_before", "state_after", "agent_id"}.issubset(dataframe.columns):
+            agent_id = dataframe["agent_id"].iloc[0] if not dataframe.empty else None
+            if agent_id is not None:
+                print(f"Plotting state transitions for agent {agent_id}...")
+                plot_state_transitions(dataframe, agent_id)
+        else:
+            print("Skipping state-transition plot: loaded rows have no raw state columns.")
 
-        print("Plotting loss vs rewards...")
-        plot_loss_vs_rewards(dataframe)
+        if "loss" in dataframe.columns:
+            print("Plotting loss vs rewards...")
+            plot_loss_vs_rewards(dataframe)
+        else:
+            print("Skipping loss-vs-rewards plot: loaded rows have no loss column.")
 
         print("Analyzing experience details...")
         analyze_experience_details(dataframe)
 
     except Exception as e:
         print(f"An error occurred: {e}")
+        raise
 
 # Run the analysis
 if __name__ == "__main__":
