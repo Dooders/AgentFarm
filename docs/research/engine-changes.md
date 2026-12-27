@@ -53,6 +53,7 @@ evolution search, or GPU placement stayed the same.
 | 2026-12-24 | [#1203](https://github.com/Dooders/AgentFarm/pull/1203) | Default non-memmap RESOURCES observations fill the square Chebyshev window, including corners, and no longer clamp a resource at `R+1` onto the edge. Default HYBRID storage persists and decays `KNOWN_EMPTY`. | Changes observations, and therefore learning and any policy that used RESOURCES or `KNOWN_EMPTY`. Training fingerprints diverge from the previous `dev`. | Learning runs, default development runs, and any analysis of resource perception or known-empty memory. Memmap resource runs already filled the square window. |
 | 2026-12-24 | [#1205](https://github.com/Dooders/AgentFarm/pull/1205) | A starvation death or an off-turn death before the agent acts writes one `pass` row to `agent_actions`, if that agent was alive at the start of the step. A death after the agent already acted, including through `Environment.step`, keeps the executed-action row. A child born during the step and killed before its first turn writes no row. | Fingerprint matched against the previous `dev`. Recorded `agent_actions` counts rise by one row per death that previously wrote none. | Analyses that count, group, or threshold `agent_actions`, including runs with starvation or combat deaths. |
 | 2026-12-27 | [#1300](https://github.com/Dooders/AgentFarm/pull/1300) | Default observation channels dropped from 13 to 6 (`SELF_HP`, `ALLIES_HP`, `ENEMIES_HP`, `RESOURCES`, `VISIBILITY`, `KNOWN_EMPTY`). The global registry stays at 13. Enabling `GOAL` or `LANDMARKS` without a world source raises at environment creation. | Changes observation shape, conv input, replay payload, and default trajectories. Existing 13-channel replay buffers and checkpoints will not load with the 6-channel default. Runs with different channel sets are not directly comparable and cannot share weights or replay. | Default development and learning runs, checkpoint restore, replay analysis, and any comparison across the 13-channel and 6-channel defaults. |
+| 2026-12-27 | [#1303](https://github.com/Dooders/AgentFarm/pull/1303) | `KNOWN_EMPTY` now shifts egocentrically when an agent moves. Previously observed empty cells translate by `(-dx, -dy)` in the local window, decay by `gamma_known`, and can appear as decayed memory in the corners of the `(S, S)` window. | Changes default observation tensors and trajectories. Fingerprint diverges from the previous `dev`. The PR requires `allow-fingerprint-change`. | Default development and learning runs, and any analysis of known-empty memory. |
 
 ## M0 gate on `dev`
 
@@ -63,8 +64,9 @@ exit criterion: 53 agents moved, the RESOURCES channel maximum was
 Attack and share rows were present. `tests/integration/test_engine_semantics.py`
 has no remaining xfail markers, and that suite passed.
 
-Egocentric shifting of DYNAMIC maps on movement remains a separate design
-choice. It is not an open M0 gate item.
+`KNOWN_EMPTY` now shifts egocentrically when an agent moves. Other DYNAMIC
+maps that are supplied as world layers stay aligned by cropping the world
+grid at the agent's new position.
 
 When a later merge closes an open item, add a row to the table above.
 
