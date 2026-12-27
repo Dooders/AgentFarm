@@ -56,7 +56,7 @@ The system combines:
 
 ### Multi-Channel Observations
 
-The system uses **13 default channels** (indices 0-12) that can be extended:
+The global registry defines **13 channels** (indices 0-12). A default environment run enables the six active channels `SELF_HP`, `ALLIES_HP`, `ENEMIES_HP`, `RESOURCES`, `VISIBILITY`, and `KNOWN_EMPTY`. Optional channels can be enabled per run, and custom channels can be added:
 
 **Entity Channels** (Sparse storage, INSTANT behavior):
 
@@ -244,7 +244,7 @@ config.environment.width = 100
 config.environment.height = 100
 ```
 
-All 13 default channels are always included. Custom channels can be added through the dynamic channel registry system.
+When `observation.channels` is omitted, a run uses the six default active channels. Optional registered channels such as `OBSTACLES` or `DAMAGE_HEAT` can be enabled with an explicit list. Custom channels can be added through the dynamic channel registry system. Enabling `GOAL` or `LANDMARKS` at environment creation requires a configured world source.
 
 `R` is the single source of truth for how far agents perceive. `AgentComponentConfig.from_simulation_config` sets `PerceptionConfig.perception_radius` to `observation.R`, and `PerceptionComponent` always builds the RESOURCES, OBSTACLES and TERRAIN_COST layers at the window radius, so they match the observation whatever `perception_radius` an agent was built with. When `observation` is unset, the environment and the agents both use the `ObservationConfig()` defaults.
 
@@ -497,7 +497,7 @@ agent_obs.perceive_world(
 )
 
 # Get observation tensor for neural network input
-observation_tensor = agent_obs.tensor()  # Shape: (13, 13, 13)
+observation_tensor = agent_obs.tensor()  # Shape: (num_channels, 13, 13); default runs use 6 channels
 ```
 
 ### Channel Registration

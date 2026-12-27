@@ -425,7 +425,7 @@ observation:
   random_max: 1.0           # Random init maximum
 ```
 
-When `observation.channels` is omitted or `null`, a run uses every currently registered channel. Custom channels can be added through the dynamic channel registry system.
+When `observation.channels` is omitted or `null`, a run uses the six default active channels. Custom channels can be added through the dynamic channel registry system.
 
 ---
 
@@ -435,12 +435,12 @@ A simulation can fix which observation channels are active for that run through 
 
 ### Default
 
-`None` (or omitting the field) means every currently registered channel, in global registry order. With the built-in set that is the 13 default channels. The environment resolves the list once at construction and keeps it for the whole run.
+`None` (or omitting the field) means the six default active channels: `SELF_HP`, `ALLIES_HP`, `ENEMIES_HP`, `RESOURCES`, `VISIBILITY`, and `KNOWN_EMPTY`. The global registry still holds all 13 built-in handlers. The environment resolves the list once at construction and keeps it for the whole run. Enabling `GOAL` or `LANDMARKS` without a configured world source raises `ValueError`.
 
 ```python
 from farm.core.observations import ObservationConfig
 
-# Default: all registered channels
+# Default: six active channels
 config = ObservationConfig(R=6)
 
 # Compact custom set, in the order the run should use
@@ -483,7 +483,7 @@ observation:
 The observation system uses dense tensor storage for all channels. Memory usage scales with:
 
 - **Observation radius (R)**: Memory scales as O(R²) per channel
-- **Number of channels**: Currently 13 default channels
+- **Number of channels**: Default runs use 6 active channels; the global registry holds 13 built-in channels
 - **Tensor precision**: float32 (default) or float16 for memory efficiency
 
 ### Channel Storage Patterns

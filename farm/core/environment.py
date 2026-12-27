@@ -52,6 +52,7 @@ from farm.core.channels import (
     build_channel_registry,
     get_channel_registry,
     registered_channel_names,
+    require_observation_channel_world_sources,
     resolve_observation_channels,
 )
 from farm.core.geometry import discretize_position_continuous
@@ -2004,6 +2005,7 @@ class Environment(AECEnv):
         """Resolve ``observation.channels`` and persist the list on ``config``."""
         observation_config = resolve_observation_config(config)
         resolved = resolve_observation_channels(observation_config.channels)
+        require_observation_channel_world_sources(resolved, observation_config, config)
         if getattr(config, "observation", None) is None:
             config.observation = ObservationConfig(channels=list(resolved))
         else:
@@ -2051,6 +2053,12 @@ class Environment(AECEnv):
         """
         observation_config = resolve_observation_config(config)
         resolved_channels = resolve_observation_channels(observation_config.channels)
+        require_observation_channel_world_sources(
+            resolved_channels,
+            observation_config,
+            config,
+            self,
+        )
         # ``enable_metrics`` only drives benchmarking instrumentation
         # (per-store ``.item()`` syncs and non-zero counts) that is never
         # consumed during a live simulation. It is a measurable cost on the hot

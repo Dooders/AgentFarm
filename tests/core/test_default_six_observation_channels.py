@@ -1,0 +1,146 @@
+"""Default six-channel observation set (issue #1229)."""
+
+from __future__ import annotations
+
+import numpy as np
+import pytest
+import torch
+
+from farm.config import SimulationConfig
+from farm.config.config import EnvironmentConfig, PopulationConfig, ResourceConfig
+from farm.core.agent import AgentComponentConfig, AgentFactory, AgentServices
+from farm.core.channels import (
+    DEFAULT_NUM_OBSERVATION_CHANNELS,
+    DEFAULT_OBSERVATION_CHANNELS,
+    NUM_CHANNELS,
+    get_channel_registry,
+    registered_channel_names,
+    resolve_observation_channels,
+)
+from farm.core.environment import Environment
+from farm.core.observations import AgentObservation, ObservationConfig
+
+GOLD_CHANNEL_ORDER = registered_channel_names()
+THIRTEEN_CHANNEL_ENV = [name for name in GOLD_CHANNEL_ORDER if name not in ("GOAL", "LANDMARKS")]
+
+
+def _sim_config(*, channels=None, seed: int = 11) -> SimulationConfig:
+    config = SimulationConfig(
+        environment=EnvironmentConfig(width=20, height=20),
+        population=PopulationConfig(system_agents=0, independent_agents=0, control_agents=0),
+        resources=ResourceConfig(initial_resources=4, max_resource_amount=10),
+        max_steps=4,
+        seed=seed,
+    )
+    if channels is None:
+        config.observation = ObservationConfig(R=6, fov_radius=6)
+    else:
+        config.observation = ObservationConfig(R=6, fov_radius=6, channels=list(channels))
+    return config
+
+
+def _make_env(config: SimulationConfig) -> Environment:
+    return Environment(
+        width=config.environment.width,
+        height=config.environment.height,
+        resource_distribution={"amount": 3},
+        config=config,
+        db_path=":memory:",
+        seed=config.seed,
+    )
+
+
+def _add_learning_agent(env: Environment, agent_id: str = "learner"):
+    services = AgentServices(
+        spatial_service=env.spatial_service,
+        time_service=getattr(env, "time_service", None),
+        metrics_service=getattr(env, "metrics_service", None),
+        logging_service=getattr(env, "logging_service", None),
+        validation_service=getattr(env, "validation_service", None),
+        lifecycle_service=getattr(env, "lifecycle_service", None),
+    )
+    agent = AgentFactory(services).create_learning_agent(
+        agent_id,
+        (6.0, 6.0),
+        initial_resources=8.0,
+        config=AgentComponentConfig.from_simulation_config(env.config),
+        environment=env,
+    )
+    env.add_agent(agent)
+    return agent
+
+
+@pytest.mark.unit
+def test_default_environment_observation_space_and_tensor_are_six_channels():
+    env = _make_env(_sim_config())
+    try:
+        assert resolve_observation_channels(None) == list(DEFAULT_OBSERVATION_CHANNELS)
+        assert env.resolved_observation_channels == list(DEFAULT_OBSERVATION_CHANNELS)
+        assert env.num_observation_channels == DEFAULT_NUM_OBSERVATION_CHANNELS == 6
+        assert env.observation_space().shape == (6, 13, 13)
+        assert get_channel_registry().num_channels == NUM_CHANNELS == 13
+
+        agent = _add_learning_agent(env)
+        live = agent.get_component("perception").get_observation_tensor()
+        observed = env.observe(agent.agent_id)
+        assert tuple(live.shape) == (6, 13, 13)
+        assert observed.shape == (6, 13, 13)
+    finally:
+        env.cleanup()
+
+
+@pytest.mark.unit
+def test_six_default_planes_match_thirteen_channel_environment():
+    env_six = _make_env(_sim_config(seed=19))
+    env_full = _make_env(_sim_config(channels=THIRTEEN_CHANNEL_ENV, seed=19))
+    try:
+        agent_six = _add_learning_agent(env_six, "six")
+        agent_full = _add_learning_agent(env_full, "full")
+        env_six.spatial_index.update()
+        env_full.spatial_index.update()
+
+        live_six = (
+            agent_six.get_component("perception").get_observation_tensor().detach().cpu().numpy()
+        )
+        live_full = (
+            agent_full.get_component("perception").get_observation_tensor().detach().cpu().numpy()
+        )
+        observed_six = np.ascontiguousarray(env_six.observe(agent_six.agent_id))
+        observed_full = np.ascontiguousarray(env_full.observe(agent_full.agent_id))
+
+        assert live_six.shape[0] == 6
+        assert live_full.shape[0] == len(THIRTEEN_CHANNEL_ENV)
+        for compact_index, name in enumerate(DEFAULT_OBSERVATION_CHANNELS):
+            full_index = env_full.channel_registry.get_index(name)
+            np.testing.assert_array_equal(live_six[compact_index], live_full[full_index])
+            np.testing.assert_array_equal(observed_six[compact_index], observed_full[full_index])
+    finally:
+        env_six.cleanup()
+        env_full.cleanup()
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("channel", ["GOAL", "LANDMARKS"])
+def test_enabling_goal_or_landmarks_without_world_source_raises(channel):
+    channels = list(DEFAULT_OBSERVATION_CHANNELS) + [channel]
+    with pytest.raises(ValueError, match=rf"{channel}.*world source"):
+        _make_env(_sim_config(channels=channels))
+
+
+@pytest.mark.unit
+def test_direct_perceive_world_still_accepts_goal_and_landmarks():
+    observation = AgentObservation(ObservationConfig(R=3, fov_radius=3, storage_mode="dense"))
+    world = torch.zeros(8, 8)
+    observation.perceive_world(
+        world_layers={"RESOURCES": world, "OBSTACLES": world},
+        agent_world_pos=(4, 4),
+        self_hp01=1.0,
+        allies=[],
+        enemies=[],
+        goal_world_pos=(5, 5),
+        landmarks_world=[(4, 6, 1.0)],
+    )
+    tensor = observation.tensor()
+    assert tensor.shape[0] == NUM_CHANNELS
+    assert tensor[observation.registry.get_index("GOAL"), 4, 4].item() == pytest.approx(1.0)
+    assert tensor[observation.registry.get_index("LANDMARKS"), 3, 5].item() == pytest.approx(1.0)

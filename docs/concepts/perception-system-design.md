@@ -513,7 +513,7 @@ def _decay_sparse_channel(self, channel_idx, decay_factor):
 sparse_obs = torch.sparse_coo_tensor(
     indices=sparse_indices,
     values=sparse_values,
-    size=(13, 13, 13)
+    size=(6, 13, 13)
 )
 ```
 
@@ -575,7 +575,7 @@ class DenseTensorPool:
 ```python
 # Sparse convolution layers
 sparse_conv = torch.nn.Conv2d(
-    in_channels=13,
+    in_channels=6,
     out_channels=32,
     kernel_size=3,
     sparse_input=True  # Future PyTorch feature

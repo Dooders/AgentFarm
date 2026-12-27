@@ -29,6 +29,10 @@ ACTIVE_CHANNELS = [
     "VISIBILITY",
     "KNOWN_EMPTY",
 ]
+WORLD_GRID_RUN_CHANNELS = ACTIVE_CHANNELS + list(WORLD_GRID_CHANNELS)
+ENV_CHANNELS_WITHOUT_NAVIGATION = [
+    name for name in registered_channel_names() if name not in ("GOAL", "LANDMARKS")
+]
 AGENT_POS = (4.0, 4.0)
 WRITE_Y = 5
 WRITE_X = 5
@@ -144,6 +148,16 @@ def learning_world():
         env.cleanup()
 
 
+@pytest.fixture
+def world_grid_learning():
+    env = _make_env(_sim_config(channels=WORLD_GRID_RUN_CHANNELS))
+    try:
+        agent = _add_learning_agent(env)
+        yield env, agent
+    finally:
+        env.cleanup()
+
+
 @pytest.mark.unit
 def test_default_untouched_live_observation_matches_environment(learning_world):
     env, agent = learning_world
@@ -154,12 +168,11 @@ def test_default_untouched_live_observation_matches_environment(learning_world):
 
     perception = agent.get_component("perception")
     layers = perception._create_world_layers()
-    assert layers["OBSTACLES"].shape == (7, 7)
-    assert layers["TERRAIN_COST"].shape == (7, 7)
-    assert torch.count_nonzero(layers["OBSTACLES"]) == 0
-    assert torch.count_nonzero(layers["TERRAIN_COST"]) == 0
-    for name in TEMPORAL_CHANNELS:
+    assert "RESOURCES" in layers
+    for name in WORLD_GRID_CHANNELS:
         assert name not in layers
+        assert name not in env.resolved_observation_channels
+    for name in TEMPORAL_CHANNELS:
         assert env.temporal_grids.has_any_data(name) is False
 
 
@@ -200,8 +213,8 @@ def test_untouched_default_run_skips_grid_window_reads(learning_world):
 
 @pytest.mark.unit
 @pytest.mark.parametrize("channel_name", WORLD_GRID_CHANNELS)
-def test_enabled_world_grid_channel_reaches_learning_agent(learning_world, channel_name):
-    env, agent = learning_world
+def test_enabled_world_grid_channel_reaches_learning_agent(world_grid_learning, channel_name):
+    env, agent = world_grid_learning
     value = CHANNEL_VALUES[channel_name]
     _write_channel(env, channel_name, value)
 
@@ -223,8 +236,8 @@ def test_enabled_world_grid_channel_reaches_learning_agent(learning_world, chann
 
 
 @pytest.mark.unit
-def test_obstacles_known_empty_and_rotation_match_environment(learning_world):
-    env, agent = learning_world
+def test_obstacles_known_empty_and_rotation_match_environment(world_grid_learning):
+    env, agent = world_grid_learning
     _write_channel(env, "OBSTACLES", 1.0, y=4, x=5)
 
     unrotated_live = _live_tensor(agent)
@@ -255,7 +268,7 @@ def test_obstacles_known_empty_and_rotation_match_environment(learning_world):
 @pytest.mark.unit
 @pytest.mark.parametrize("disabled_channel", WORLD_GRID_CHANNELS)
 def test_disabled_world_grid_channel_is_skipped_without_reads(disabled_channel):
-    enabled = [name for name in registered_channel_names() if name != disabled_channel]
+    enabled = [name for name in ENV_CHANNELS_WITHOUT_NAVIGATION if name != disabled_channel]
     env = _make_env(_sim_config(channels=enabled))
     try:
         agent = _add_learning_agent(env)
@@ -319,8 +332,8 @@ def test_all_world_grid_channels_disabled_still_builds_observation():
 
 
 @pytest.mark.unit
-def test_perception_reuses_buffers_after_world_grid_writes(learning_world):
-    env, agent = learning_world
+def test_perception_reuses_buffers_after_world_grid_writes(world_grid_learning):
+    env, agent = world_grid_learning
     perception = agent.get_component("perception")
     first = perception._create_world_layers()
     obstacle_ptr = first["OBSTACLES"].data_ptr()
