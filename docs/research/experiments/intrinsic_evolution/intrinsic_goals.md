@@ -127,6 +127,14 @@ emit a warning and record `low_replication_warning` in
 `intrinsic_goals_summary.json`. Pass `--require-min-replicates` to fail
 instead of warning.
 
+**Migration:** the default used to be one replicate, which wrote arm
+artifacts directly under `--output-dir`. The default is now five replicates,
+so each replicate writes into a `rep_XX/` subdirectory (`rep_00/`,
+`rep_01/`, …) and the top-level summary includes aggregate statistics.
+Scripts that still read `<output_dir>/<arm>/…` from a default run should
+either pass `--num-replicates 1` or read `rep_00/` (and the other
+`rep_XX/` folders).
+
 Useful flags:
 
 - `--num-steps` — simulation length per arm.

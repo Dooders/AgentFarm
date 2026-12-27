@@ -6,6 +6,7 @@ RFC-style design notes for AgentFarm subsystems. These describe intent and evolu
 
 | Document | Status | Summary |
 |----------|--------|---------|
+| [Agents and decisions](proposals/agents-and-decisions.md) | **Proposed** | Research design for system vs individual agent populations |
 | [Agent loop](agent_loop.md) | **Proposed** | Observation → perception → cognition → action loop (aspirational) |
 | [Agent model](Agent.md) | **Accepted** | AgentCore, components, and behavior extension |
 | [Hyperparameter chromosome](hyperparameter_chromosome.md) | **Accepted** | Typed genes, bounds, reproduction-time mutation |

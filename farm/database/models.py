@@ -8,8 +8,7 @@ Main Models:
 - AgentState: Tracks agent state changes over time
 - ResourceState: Tracks resource states in the environment
 - SimulationStep: Stores simulation-wide metrics per step
-- AgentAction: Records actions taken by agents
-- LearningExperience: Stores agent learning data
+- AgentAction: Records actions taken by agents, including learning-module metadata
 - HealthIncident: Tracks changes in agent health
 - SimulationConfig: Stores simulation configuration data
 - ExperimentModel: Stores experiment metadata and groups related simulations
@@ -44,6 +43,7 @@ from sqlalchemy import (
 )
 from sqlalchemy.orm import declarative_base
 from sqlalchemy.orm import relationship
+from sqlalchemy.orm import synonym
 
 from farm.utils.logging import get_logger
 
@@ -337,8 +337,11 @@ class SimulationStepModel(Base):
         Mean age of all agents
     average_reward : float
         Mean reward received by agents
+    lineage_diversity : float
+        Unique lineages divided by population size (canonical metric name)
     genetic_diversity : float
-        Measure of genetic variation in population
+        Deprecated alias for ``lineage_diversity``. The persisted column keeps
+        this historical name so existing databases and readers stay compatible.
     dominant_genome_ratio : float
         Proportion of agents sharing most common genome
     resources_consumed : float
@@ -373,6 +376,9 @@ class SimulationStepModel(Base):
     average_agent_age = Column(Integer)
     average_reward = Column(Float)
     genetic_diversity = Column(Float)
+    # Canonical name for the unique-lineages / population metric. Maps onto the
+    # existing ``genetic_diversity`` column so the schema stays unchanged.
+    lineage_diversity = synonym("genetic_diversity")
     dominant_genome_ratio = Column(Float)
     resources_consumed = Column(Float, default=0.0)
 
@@ -380,6 +386,7 @@ class SimulationStepModel(Base):
         """Convert simulation step to dictionary."""
         # Extract individual counts from JSON for backwards compatibility
         agent_counts = self.agent_type_counts or {}
+        diversity = self.genetic_diversity
         return {
             "total_agents": self.total_agents,
             "agent_type_counts": agent_counts,
@@ -398,10 +405,26 @@ class SimulationStepModel(Base):
             "average_agent_health": self.average_agent_health,
             "average_agent_age": self.average_agent_age,
             "average_reward": self.average_reward,
-            "genetic_diversity": self.genetic_diversity,
+            "lineage_diversity": diversity,
+            "genetic_diversity": diversity,
             "dominant_genome_ratio": self.dominant_genome_ratio,
             "resources_consumed": self.resources_consumed,
         }
+
+
+def metrics_for_simulation_step(metrics: Dict[str, Any]) -> Dict[str, Any]:
+    """Return a copy of step metrics safe to persist on ``SimulationStepModel``.
+
+    ``lineage_diversity`` is the canonical metric name. The database column
+    remains ``genetic_diversity``, so this helper copies the canonical value
+    onto that column when needed and drops the non-column alias before ORM
+    construction.
+    """
+    stored = dict(metrics)
+    lineage_diversity = stored.pop("lineage_diversity", None)
+    if stored.get("genetic_diversity") is None and lineage_diversity is not None:
+        stored["genetic_diversity"] = lineage_diversity
+    return stored
 
 
 class ActionModel(Base):

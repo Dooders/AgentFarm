@@ -3,7 +3,7 @@
 
 ## Overview
 
-The decision module provides a flexible framework for agent action selection in the AgentFarm simulation. It supports both traditional machine learning (ML) algorithms and reinforcement learning (RL) algorithms through integration with Stable Baselines3. The module enables agents to make intelligent decisions based on their state and environment, with support for training, benchmarking, and easy algorithm switching.
+The decision module provides a flexible framework for agent action selection in the AgentFarm simulation. It supports both traditional machine learning (ML) algorithms and reinforcement learning (RL) algorithms through Tianshou. The module enables agents to make intelligent decisions based on their state and environment, with support for training, benchmarking, and easy algorithm switching.
 
 Key features:
 - Unified interface for ML and RL algorithms
@@ -18,7 +18,7 @@ Key features:
 - **ActionAlgorithm**: Abstract base class for all algorithms, defining select_action, train, and predict_proba methods.
 - **AlgorithmRegistry**: Factory for creating algorithm instances by name.
 - **RLAlgorithm**: Extension for RL-specific methods like store_experience and train_on_batch.
-- **StableBaselinesWrapper**: Base wrapper for integrating Stable Baselines3 algorithms.
+- **DQNWrapper**: Live Tianshou wrapper used by `DecisionModule` for discrete DQN training.
 - **FeatureEngineer**: Utility for extracting normalized features from agent and environment states.
 - **AlgorithmBenchmark**: Tool for comparing algorithm performance.
 - **DecisionModule**: High-level module that uses configured algorithms for action selection.
@@ -31,7 +31,7 @@ farm/core/decision/
 │   ├── ensemble.py      # Tree-based and ensemble ML algorithms
 │   ├── mlp.py           # Neural network classifier
 │   ├── rl_base.py       # RL base classes
-│   ├── stable_baselines.py # Stable Baselines3 wrappers
+│   ├── tianshou.py      # Tianshou DQN wrapper and isolated RL wrappers
 │   ├── svm.py           # Support vector machine
 │   └── benchmark.py     # Benchmarking utilities
 ├── config.py            # Configuration classes

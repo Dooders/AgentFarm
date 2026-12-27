@@ -104,8 +104,10 @@ class SimulationState:
         Number of successful attack actions
     resources_shared : float
         Amount of resources shared between agents
+    lineage_diversity : float
+        Unique lineages divided by population size
     genetic_diversity : float
-        Measure of genetic variation in population
+        Deprecated alias for ``lineage_diversity``
     dominant_genome_ratio : float
         Ratio of agents sharing the most common genome
     resources_consumed : float
@@ -138,6 +140,14 @@ class SimulationState:
     resources_consumed: float
     order_agents: int = 0
     chaos_agents: int = 0
+    lineage_diversity: Optional[float] = None
+
+    def __post_init__(self) -> None:
+        """Keep the canonical lineage metric aligned with the deprecated alias."""
+        if self.lineage_diversity is None:
+            self.lineage_diversity = self.genetic_diversity
+        elif self.genetic_diversity != self.lineage_diversity:
+            self.genetic_diversity = self.lineage_diversity
 
 
 @dataclass

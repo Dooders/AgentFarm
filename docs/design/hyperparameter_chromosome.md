@@ -93,7 +93,15 @@ On `AgentCore.reproduce()`:
    source of inheritable hyperparameters.
    - If that attribute is missing, derive it from `self.config.decision` and
      sync it back onto the parent.
-2. Mutate evolvable genes via `mutate_chromosome(...)`.
+2. Derive the child chromosome:
+   - When no enabled `IntrinsicEvolutionPolicy` is attached, the child inherits
+     the parent chromosome unchanged (`deepcopy`). Default simulations and
+     outer-loop experiments therefore stay clonal and deterministic.
+   - When an enabled `IntrinsicEvolutionPolicy` is attached, optional crossover
+     with a co-parent runs first, then evolvable genes are mutated via
+     `mutate_chromosome(...)` using the policy's knobs.
+   - Initial genotype diversity is a separate opt-in via `InitialDiversityConfig`
+     (default mode `NONE`), so ordinary runs also start homogeneous.
 3. Deep-copy parent config.
 4. Apply chromosome values to child decision config via `apply_chromosome_to_learning_config(...)`.
 5. Deduct the reproduction resource cost (`offspring_cost`) from the parent agent.
@@ -108,7 +116,12 @@ On `AgentCore.reproduce()`:
 
 This keeps:
 - existing action/module-state genome behavior intact
-- hyperparameter evolution explicit and typed
+- hyperparameter evolution explicit, typed, and opt-in
+- default `reproduce()` clonal unless an enabled evolution policy is attached
+
+`MetricsTracker` reports `lineage_diversity` as unique lineages divided by
+population size. The historical name `genetic_diversity` remains a deprecated
+alias for that same lineage-count ratio; it is not a genotype-distance measure.
 
 ## Mutation behavior
 
@@ -400,8 +413,9 @@ They are parallel tracks today; a future unification step can compose both into 
 ## Current limitations
 
 - only real-valued genes are implemented
-- runtime integration currently mutates during `AgentCore.reproduce()` only
-- mutation rate is currently a constant in `AgentCore` (`DEFAULT_HYPERPARAMETER_MUTATION_RATE`)
+- mutation and crossover run during `AgentCore.reproduce()` only when an enabled `IntrinsicEvolutionPolicy` is attached; otherwise the child is a `deepcopy` of the parent chromosome
+- mutation rate and scale come from the attached policy or per-gene defaults, not from a module-level `AgentCore` constant
+- initial genotype diversity is opt-in via `InitialDiversityConfig` (default `NONE`)
 - log-scale encoding requires strictly positive gene bounds; genes with `min_value ≤ 0` must use `GeneEncodingScale.LINEAR`
 
 The schema now supports three continuously evolvable genes (`learning_rate`, `gamma`, `epsilon_decay`).  `memory_size` remains fixed pending integer-gene support.

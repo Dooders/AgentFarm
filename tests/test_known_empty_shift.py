@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import math
-import time
+from unittest.mock import patch
 
 import pytest
 import torch
@@ -17,6 +17,8 @@ from farm.core.observations import (
     AgentObservation,
     ObservationConfig,
     StorageMode,
+    _build_reproject_maps,
+    _scatter_amax,
     make_disk_mask,
     reproject_egocentric_plane,
     rotate_egocentric_plane,
@@ -105,6 +107,33 @@ def test_orientation_zero_reproject_matches_shift_for_truncated_float_coords():
     torch.testing.assert_close(reprojected, shifted, atol=0.0, rtol=0.0)
 
 
+def _scalar_world_cell_reproject(
+    plane: torch.Tensor,
+    previous_world_pos: tuple[int, int],
+    previous_orientation: float,
+    current_world_pos: tuple[int, int],
+    current_orientation: float,
+) -> torch.Tensor:
+    """Reproject with the pre-#1309 scalar world-cell maps and scatter path."""
+    size = int(plane.shape[-1])
+    src_index, dst_index, carry_src, carry_dst = _build_reproject_maps(
+        size,
+        previous_world_pos,
+        previous_orientation,
+        current_world_pos,
+        current_orientation,
+        device=plane.device,
+    )
+    aligned = torch.zeros(plane.numel(), dtype=plane.dtype, device=plane.device)
+    flat_plane = plane.reshape(-1)
+    _scatter_amax(aligned, dst_index, flat_plane[src_index])
+    if carry_src.numel() > 0:
+        carry_values = flat_plane[carry_src]
+        nonzero = carry_values != 0
+        _scatter_amax(aligned, carry_dst[nonzero], carry_values[nonzero])
+    return aligned.view_as(plane)
+
+
 @pytest.mark.unit
 @pytest.mark.parametrize("previous_orientation, current_orientation", [(0.0, 90.0), (90.0, 180.0), (270.0, 0.0)])
 def test_cardinal_right_angle_pure_turn_matches_rotate(previous_orientation, current_orientation):
@@ -119,6 +148,29 @@ def test_cardinal_right_angle_pure_turn_matches_rotate(previous_orientation, cur
     delta = (current_orientation - previous_orientation) % 360.0
     rotated = rotate_egocentric_plane(plane, delta)
     torch.testing.assert_close(reprojected, rotated, atol=0.0, rtol=0.0)
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("previous_orientation, current_orientation", [(0.0, 90.0), (90.0, 180.0), (270.0, 0.0)])
+def test_cardinal_right_angle_pure_turn_matches_scalar_world_cell_maps(
+    previous_orientation, current_orientation
+):
+    plane = _patterned_plane(13)
+    reprojected = reproject_egocentric_plane(
+        plane,
+        (20, 20),
+        previous_orientation,
+        (20, 20),
+        current_orientation,
+    )
+    scalar = _scalar_world_cell_reproject(
+        plane,
+        (20, 20),
+        previous_orientation,
+        (20, 20),
+        current_orientation,
+    )
+    torch.testing.assert_close(reprojected, scalar, atol=0.0, rtol=0.0)
 
 
 @pytest.mark.unit
@@ -141,18 +193,12 @@ def test_teleport_beyond_window_and_reach_returns_zero_plane_cheaply():
     jump = size + reach + 1
     plane = torch.ones(size, size)
 
-    started = time.perf_counter()
-    aligned = reproject_egocentric_plane(plane, (0, 0), 0.0, (jump, 0), 0.0)
-    nearby_elapsed = time.perf_counter() - started
+    with patch("farm.core.observations._build_reproject_maps") as build_maps:
+        aligned = reproject_egocentric_plane(plane, (0, 0), 0.0, (jump, 0), 0.0)
+        huge = reproject_egocentric_plane(plane, (0, 0), 45.0, (0, 5000), 45.0)
+        build_maps.assert_not_called()
     assert torch.count_nonzero(aligned) == 0
-
-    started = time.perf_counter()
-    huge = reproject_egocentric_plane(plane, (0, 0), 45.0, (0, 5000), 45.0)
-    huge_elapsed = time.perf_counter() - started
     assert torch.count_nonzero(huge) == 0
-    # Walking the jump span would scale with the 5000-cell displacement.
-    assert huge_elapsed < 0.05
-    assert nearby_elapsed < 0.05
 
 
 @pytest.mark.unit

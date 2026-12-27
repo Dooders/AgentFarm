@@ -101,6 +101,18 @@ class TestChartSimulation(unittest.TestCase):
         result = chart_simulation.plot_evolutionary_metrics(df)
         mock_plt.figure.assert_called_once()
         self.assertIs(result, mock_plt)
+        labels = [call.kwargs.get("label") for call in mock_plt.plot.call_args_list]
+        self.assertIn("Lineage Diversity", labels)
+        self.assertNotIn("Genetic Diversity", labels)
+
+    @patch("farm.charts.chart_simulation.plt")
+    def test_plot_evolutionary_metrics_prefers_lineage_diversity_column(self, mock_plt):
+        """Charts use lineage_diversity when both canonical and alias columns exist."""
+        df = _make_simulation_df()
+        df["lineage_diversity"] = [0.1, 0.2, 0.3, 0.4, 0.5]
+        chart_simulation.plot_evolutionary_metrics(df)
+        plotted_series = mock_plt.plot.call_args_list[0].args[1]
+        self.assertEqual(list(plotted_series), [0.1, 0.2, 0.3, 0.4, 0.5])
 
     @patch("farm.charts.chart_simulation.plt")
     def test_plot_resource_distribution_entropy(self, mock_plt):

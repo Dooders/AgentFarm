@@ -150,6 +150,55 @@ class TestMetricsTracker(unittest.TestCase):
         self.assertEqual(summary["total_resources_shared"], 10.0)
 
 
+class _StubAgent:
+    """Minimal alive agent used to exercise lineage-diversity aggregation."""
+
+    def __init__(self, genome_id: str, alive: bool = True):
+        self.genome_id = genome_id
+        self.alive = alive
+        self.agent_type = "system"
+        self.birth_time = 0
+        self.total_reward = 0.0
+        self.resource_level = 1.0
+        self.generation = 0
+
+    def get_component(self, name):
+        return None
+
+
+class TestLineageDiversity(unittest.TestCase):
+    """Tests for lineage_diversity and the deprecated genetic_diversity alias."""
+
+    def setUp(self):
+        self.tracker = MetricsTracker()
+
+    def test_calculate_lineage_diversity_ratio(self):
+        self.assertEqual(MetricsTracker.calculate_lineage_diversity(2, 4), 0.5)
+        self.assertEqual(MetricsTracker.calculate_lineage_diversity(0, 0), 0.0)
+
+    def test_calculate_metrics_exposes_lineage_diversity_and_alias(self):
+        agents = {
+            "a1": _StubAgent("founderA:"),
+            "a2": _StubAgent("founderA::1"),
+            "a3": _StubAgent("founderB:"),
+            "dead": _StubAgent("founderC:", alive=False),
+        }
+        metrics = self.tracker.calculate_metrics(agents, [], time=1)
+
+        # Two unique base lineages among three living agents.
+        self.assertAlmostEqual(metrics["lineage_diversity"], 2 / 3)
+        self.assertEqual(metrics["genetic_diversity"], metrics["lineage_diversity"])
+        self.assertEqual(self.tracker.lineage_diversity, metrics["lineage_diversity"])
+        self.assertEqual(self.tracker.genetic_diversity, metrics["lineage_diversity"])
+
+    def test_reset_clears_lineage_diversity(self):
+        agents = {"a1": _StubAgent("founderA:")}
+        self.tracker.calculate_metrics(agents, [], time=1)
+        self.tracker.reset()
+        self.assertEqual(self.tracker.lineage_diversity, 0.0)
+        self.assertEqual(self.tracker.genetic_diversity, 0.0)
+
+
 class TestStepMetrics(unittest.TestCase):
     """Test cases for StepMetrics dataclass."""
 

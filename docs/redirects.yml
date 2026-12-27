@@ -8,7 +8,8 @@ files:
   PROFILING_AND_BENCHMARKING_PLAN.md: archive/profiling-and-benchmarking-plan
   action_data.md: concepts/action-data
   action_system.md: concepts/actions
-  agents.md: concepts/agents-and-decisions
+  agents.md: design/proposals/agents-and-decisions
+  concepts/agents-and-decisions.md: design/proposals/agents-and-decisions
   alien_invasion_combat_simulation.md: research/alien-invasion-combat-simulation
   api_reference.md: reference/api-reference
   architectural_recommendations.md: design/architectural-recommendations

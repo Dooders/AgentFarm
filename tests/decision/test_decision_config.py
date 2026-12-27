@@ -191,6 +191,12 @@ class TestDecisionConfig(unittest.TestCase):
         self.assertEqual(config.attack_starvation_threshold, 0.5)
         self.assertEqual(config.attack_defense_threshold, 0.3)
         self.assertEqual(config.reproduce_resource_threshold, 0.7)
+        self.assertEqual(config.curriculum_phases, [])
+
+    def test_curriculum_phases_none_is_accepted(self):
+        """None remains valid and is equivalent to an empty curriculum."""
+        config = DecisionConfig(curriculum_phases=None)
+        self.assertIsNone(config.curriculum_phases)
 
     def test_custom_algorithm_settings(self):
         """Test custom algorithm settings."""
