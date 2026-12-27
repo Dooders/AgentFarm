@@ -13,6 +13,7 @@ This script validates:
 import logging
 import os
 import sys
+from types import SimpleNamespace
 from typing import Any, Dict, List
 
 import numpy as np
@@ -21,8 +22,11 @@ import torch
 # Add the farm module to the path
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "farm"))
 
-from farm.core.agent import BaseAgent
-from farm.core.channels import NUM_CHANNELS, get_channel_registry
+from farm.core.channels import (
+    DEFAULT_NUM_OBSERVATION_CHANNELS,
+    NUM_CHANNELS,
+    get_channel_registry,
+)
 from farm.core.decision.config import DecisionConfig
 from farm.core.decision.decision import DecisionModule
 from farm.core.observations import AgentObservation, ObservationConfig
@@ -66,7 +70,7 @@ class PipelineValidator:
         self.errors.append(f"{test_name}: {error}")
 
     def validate_channel_registry(self):
-        """Validate the 13-channel observation system."""
+        """Validate the 13-channel global registry."""
         try:
             registry = get_channel_registry()
             num_channels = registry.num_channels
@@ -157,7 +161,7 @@ class PipelineValidator:
         try:
             # Test each algorithm's network creation
             algorithms = ["dqn"]
-            observation_shape = (13, 13, 13)  # 13 channels, 13x13 spatial
+            observation_shape = (DEFAULT_NUM_OBSERVATION_CHANNELS, 13, 13)  # default C=6, 13x13 spatial
             num_actions = 8
 
             for algorithm in algorithms:
@@ -167,7 +171,7 @@ class PipelineValidator:
 
                     # Create mock agent
                     mock_spatial = MockSpatialService()
-                    mock_agent = BaseAgent(
+                    mock_agent = SimpleNamespace(
                         agent_id=f"test_agent_{algorithm}",
                         position=(50.0, 50.0),
                         resource_level=10,
@@ -237,7 +241,7 @@ class PipelineValidator:
             obs = AgentObservation(config)
 
             # Create test observation data
-            test_state = torch.randn(13, 13, 13)  # 13 channels, 13x13 spatial
+            test_state = torch.randn(NUM_CHANNELS, 13, 13)  # direct AgentObservation uses the 13-channel registry
 
             # Test batch dimension handling
             # Single observation (no batch dim)
@@ -274,7 +278,7 @@ class PipelineValidator:
         try:
             config = DecisionConfig(algorithm_type="dqn")
             mock_spatial = MockSpatialService()
-            mock_agent = BaseAgent(
+            mock_agent = SimpleNamespace(
                 agent_id="test_agent_masking",
                 position=(50.0, 50.0),
                 resource_level=10,
@@ -285,12 +289,14 @@ class PipelineValidator:
             decision_module = DecisionModule(
                 agent=mock_agent,
                 action_space=type("MockSpace", (), {"n": 8, "shape": (8,)})(),
-                observation_space=type("MockSpace", (), {"shape": (13, 13, 13)})(),
+                observation_space=type(
+                    "MockSpace", (), {"shape": (DEFAULT_NUM_OBSERVATION_CHANNELS, 13, 13)}
+                )(),
                 config=config,
             )
 
             # Test action masking
-            test_state = torch.randn(13, 13, 13)
+            test_state = torch.randn(DEFAULT_NUM_OBSERVATION_CHANNELS, 13, 13)
             enabled_actions = [0, 2, 4, 6]  # Only even actions enabled
 
             # Test action selection with masking
@@ -331,7 +337,7 @@ class PipelineValidator:
             obs = AgentObservation(config)
 
             mock_spatial = MockSpatialService()
-            mock_agent = BaseAgent(
+            mock_agent = SimpleNamespace(
                 agent_id="test_agent_pipeline",
                 position=(50.0, 50.0),
                 resource_level=10,
@@ -342,13 +348,13 @@ class PipelineValidator:
             decision_module = DecisionModule(
                 agent=mock_agent,
                 action_space=type("MockSpace", (), {"n": 8, "shape": (8,)})(),
-                observation_space=type("MockSpace", (), {"shape": (13, 13, 13)})(),
+                observation_space=type("MockSpace", (), {"shape": (NUM_CHANNELS, 13, 13)})(),
                 config=decision_config,
             )
 
             # Step 1: Create observation tensor
             observation_tensor = obs.tensor()
-            if observation_tensor.shape != (13, 13, 13):
+            if observation_tensor.shape != (NUM_CHANNELS, 13, 13):
                 self.log_failure(
                     "Integration Step 1",
                     f"Observation tensor shape mismatch: {observation_tensor.shape}",
@@ -412,7 +418,7 @@ class PipelineValidator:
                 return False
 
             # Test tensor device consistency
-            test_tensor = torch.randn(13, 13, 13)
+            test_tensor = torch.randn(NUM_CHANNELS, 13, 13)
             if test_tensor.device.type not in ["cpu", "cuda"]:
                 self.log_failure(
                     "Tensor Device Consistency",
@@ -447,7 +453,7 @@ class PipelineValidator:
             try:
                 config = DecisionConfig(algorithm_type="invalid_algorithm")
                 mock_spatial = MockSpatialService()
-                mock_agent = BaseAgent(
+                mock_agent = SimpleNamespace(
                     agent_id="test_agent_error",
                     position=(50.0, 50.0),
                     resource_level=10,
@@ -457,7 +463,9 @@ class PipelineValidator:
                 decision_module = DecisionModule(
                     agent=mock_agent,
                     action_space=type("MockSpace", (), {"n": 8, "shape": (8,)})(),
-                    observation_space=type("MockSpace", (), {"shape": (13, 13, 13)})(),
+                    observation_space=type(
+                        "MockSpace", (), {"shape": (DEFAULT_NUM_OBSERVATION_CHANNELS, 13, 13)}
+                    )(),
                     config=config,
                 )
 

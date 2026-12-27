@@ -27,7 +27,7 @@ def decision_module():
     return DecisionModule(
         agent=SimpleNamespace(agent_id="test_agent"),
         action_space=SimpleNamespace(n=NUM_ACTIONS),
-        observation_space=SimpleNamespace(shape=(13, 13, 13)),
+        observation_space=SimpleNamespace(shape=(6, 13, 13)),
         config=DecisionConfig(algorithm_type="fallback"),
     )
 
@@ -52,7 +52,7 @@ def test_decision_module_initialization_with_fallback(decision_module):
     assert decision_module.algorithm is not None
     assert decision_module.num_actions == NUM_ACTIONS
     assert decision_module.state_dim > 0
-    assert decision_module.observation_shape == (13, 13, 13)
+    assert decision_module.observation_shape == (6, 13, 13)
 
 
 def test_observation_to_action_flow(decision_module):
@@ -75,7 +75,7 @@ def test_observation_to_action_flow(decision_module):
 
 def test_curriculum_action_masking_restricts_selection(decision_module):
     enabled_actions = [0, 2, 4]
-    test_obs = np.random.rand(1, 13, 13, 13).astype(np.float32)
+    test_obs = np.random.rand(1, 6, 13, 13).astype(np.float32)
 
     # decide_action returns an index into enabled_actions when a curriculum
     # mask is active, so it must stay within [0, len(enabled_actions)).

@@ -5,7 +5,7 @@ import json
 import random
 from unittest.mock import patch
 
-from farm.core.channels import NUM_CHANNELS
+from farm.core.channels import DEFAULT_NUM_OBSERVATION_CHANNELS
 from farm.core.hyperparameter_chromosome import (
     BoundaryMode,
     BoundaryPenaltyConfig,
@@ -1291,7 +1291,7 @@ class TestMemorySizeGeneBound(unittest.TestCase):
             gene = chromosome.get_gene("memory_size")
             payload = transition_payload_bytes(
                 observation_radius=radius,
-                num_channels=NUM_CHANNELS,
+                num_channels=DEFAULT_NUM_OBSERVATION_CHANNELS,
             )
             self.assertLessEqual(gene.max_value * payload, budget)
             self.assertEqual(

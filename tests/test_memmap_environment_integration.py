@@ -14,6 +14,23 @@ import numpy as np
 from farm.config import SimulationConfig
 from farm.config.config import EnvironmentConfig, MemmapConfig, ResourceConfig
 from farm.core.environment import Environment
+from farm.core.observations import ObservationConfig
+
+# Default runs omit unused world-grid channels. These tests deposit or set
+# those layers, so they enable the channels explicitly.
+MEMMAP_OBSERVATION_CHANNELS = [
+    "SELF_HP",
+    "ALLIES_HP",
+    "ENEMIES_HP",
+    "RESOURCES",
+    "OBSTACLES",
+    "TERRAIN_COST",
+    "VISIBILITY",
+    "KNOWN_EMPTY",
+    "DAMAGE_HEAT",
+    "TRAILS",
+    "ALLY_SIGNAL",
+]
 
 
 class TestEnvironmentMemmapIntegration(unittest.TestCase):
@@ -33,6 +50,7 @@ class TestEnvironmentMemmapIntegration(unittest.TestCase):
             ),
             seed=42,
         )
+        self.cfg.observation = ObservationConfig(channels=list(MEMMAP_OBSERVATION_CHANNELS))
         self.env = Environment(
             width=self.cfg.environment.width,
             height=self.cfg.environment.height,
@@ -96,13 +114,11 @@ class TestEnvironmentMemmapIntegration(unittest.TestCase):
         self.env.add_agent(agent)
 
         obs = self.env.observe(agent.agent_id)
-        # Channel 8 is DAMAGE_HEAT in the dynamic registry; assert the
-        # agent center (R, R) has the deposited value reflected.
-        from farm.core.channels import Channel
-
+        # Compact run indices follow the enabled channel list, not Channel enum values.
         R = self.env.observation_config.R
+        damage_idx = self.env.channel_registry.get_index("DAMAGE_HEAT")
         self.assertAlmostEqual(
-            float(obs[Channel.DAMAGE_HEAT, R, R]), 0.9, places=4
+            float(obs[damage_idx, R, R]), 0.9, places=4
         )
 
     def test_temporal_grid_decays_on_environment_update(self):
@@ -162,6 +178,7 @@ class TestEnvironmentMemmapDisabled(unittest.TestCase):
             memmap=MemmapConfig(),  # everything off
             seed=7,
         )
+        self.cfg.observation = ObservationConfig(channels=list(MEMMAP_OBSERVATION_CHANNELS))
         self.env = Environment(
             width=24, height=24, resource_distribution={}, config=self.cfg, db_path=":memory:"
         )

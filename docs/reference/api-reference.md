@@ -217,14 +217,14 @@ ObservationConfig(
 - `storage_mode` (StorageMode): HYBRID or DENSE
 - `enable_metrics` (bool): Enable metrics collection
 - `high_frequency_channels` (List[str]): Channels to prebuild densely for faster dense construction
-- `channels` (Optional[List[str]]): Per-run observation channels. `None` uses every registered channel in registry order.
+- `channels` (Optional[List[str]]): Per-run observation channels. `None` uses the six default active channels.
 
 #### Properties
 
 - `R` (int): Observation radius
 - `fov_radius` (int): Field-of-view radius
 - `high_frequency_channels` (List[str]): Prebuilt channel names for frequent access
-- `channels` (Optional[List[str]]): Enabled observation channels for a run, or `None` for the full registered set
+- `channels` (Optional[List[str]]): Enabled observation channels for a run, or `None` for the six default active channels
 
 ### AgentObservation Class
 
@@ -545,7 +545,7 @@ Return registered channel names in registry index order. Uses the global registr
 ```python
 resolve_observation_channels(channels: Optional[Sequence[str]] = None) -> List[str]
 ```
-Validate and resolve a per-run observation channel list. `None` means every currently registered channel, in global registry order. A provided list must be non-empty, unique, and contain only registered names. The returned order is the compact index order `0..C-1`.
+Validate and resolve a per-run observation channel list. `None` means the six default active channels (`SELF_HP`, `ALLIES_HP`, `ENEMIES_HP`, `RESOURCES`, `VISIBILITY`, `KNOWN_EMPTY`). A provided list must be non-empty, unique, and contain only registered names. The returned order is the compact index order `0..C-1`. The global registry remains at 13 channels.
 
 ```python
 build_channel_registry(channel_names: Sequence[str]) -> ChannelRegistry

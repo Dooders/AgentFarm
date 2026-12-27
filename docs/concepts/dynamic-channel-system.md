@@ -174,9 +174,10 @@ See `farm/core/custom_channel_example.py` for comprehensive examples including:
 The system maintains full backward compatibility:
 
 - Original `Channel` enum still works
-- `NUM_CHANNELS` reflects total channel count
-- All existing code continues to work unchanged
-- Core channel indices remain fixed (0-11)
+- `NUM_CHANNELS` reflects total registered channel count (13 built-in handlers)
+- Direct `AgentObservation` callers still see the global registry
+- Default environment runs resolve to the six active channels
+- Core channel indices remain fixed (0-12)
 
 ## Best Practices
 
