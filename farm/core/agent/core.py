@@ -42,6 +42,7 @@ from farm.core.policy_inheritance import (
     P4_BLEND_ALPHA,
     P4_FITNESS_GATE_MIN_RESOURCES,
     apply_lamarckian_policy_warmstart,
+    apply_newborn_epsilon,
     apply_p2_policy_warmstart,
     apply_p3_policy_warmstart,
     apply_p4_policy_warmstart,
@@ -648,6 +649,7 @@ class AgentCore:
             # comparisons can flag arms with elevated failure rates.
             try:
                 action = self.behavior.decide_action(self, state_tensor, enabled_actions)
+                self._record_newborn_decision()
                 self._execute_action(action, state_tensor)
             except Exception as exc:
                 logger.warning(
@@ -679,6 +681,22 @@ class AgentCore:
             self._pre_metabolism_reward_state = None
             self._post_metabolism_reward_state = None
             self._pre_step_component_resources = None
+
+    def _record_newborn_decision(self) -> None:
+        """Count whether an offspring's early decision used its Q-network.
+
+        Does nothing for founders or for runs without inheritance telemetry.
+        """
+        if self.generation <= 0:
+            return
+        telemetry = getattr(self.environment, "inheritance_telemetry", None)
+        if not isinstance(telemetry, InheritanceTelemetry):
+            return
+        algorithm = getattr(getattr(self.behavior, "decision_module", None), "algorithm", None)
+        greedy = getattr(algorithm, "last_action_was_greedy", None)
+        if isinstance(greedy, bool):
+            age = self.services.get_current_time() - self.birth_time
+            telemetry.record_newborn_decision(age, greedy)
 
     def train_learning_if_ready(self) -> bool:
         """Run one deferred learning update if the behavior exposes it."""
@@ -1765,15 +1783,20 @@ class AgentCore:
         return True
 
     def _apply_policy_inheritance_if_enabled(self, offspring: "AgentCore") -> None:
-        """Apply optional policy warm-start from parent to child.
+        """Apply optional policy warm-start and newborn exploration to a child.
 
         Dispatches to the appropriate variant hook based on the runner's
         configured ``inheritance_mode``:
 
+        - ``"baldwinian"``: no warm-start.
         - ``"lamarckian"`` (P1): copy policy weights.
         - ``"p2"``: weights + plasticity damping (lower child LR/ε).
         - ``"p3"``: weights + optimizer state + bounded replay slice.
         - ``"p4"``: gated/blended transfer (fitness gate + weight blend).
+
+        A configured ``newborn_epsilon`` is applied last and in every mode, so
+        it also replaces P2's damped ε and covers children whose warm-start was
+        skipped.
 
         When the runner has attached an :class:`InheritanceTelemetry` to the
         environment, outcome counters are updated through it (one applied or
@@ -1787,6 +1810,14 @@ class AgentCore:
         if policy is None or not getattr(policy, "enabled", False):
             return
 
+        self._apply_policy_warmstart(offspring, policy)
+
+        newborn_epsilon = getattr(policy, "newborn_epsilon", None)
+        if newborn_epsilon is not None:
+            apply_newborn_epsilon(offspring, newborn_epsilon)
+
+    def _apply_policy_warmstart(self, offspring: "AgentCore", policy: Any) -> None:
+        """Run the warm-start hook for the configured mode and record its outcome."""
         inheritance_mode = getattr(policy, "inheritance_mode", "baldwinian")
         warmstart_hook = _WARMSTART_DISPATCH.get(inheritance_mode)
         if warmstart_hook is None:

@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import json
+import random
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
+from farm.core.inheritance_telemetry import InheritanceTelemetry
 from farm.runners.intrinsic_evolution_checkpoint import (
     CHECKPOINT_VERSION,
     CheckpointMeta,
@@ -330,6 +332,34 @@ class TestRestoreEnvironmentPostconditions(unittest.TestCase):
         state = captured_state[0]
         self.assertEqual(state.genome_id, genome_id)
         self.assertEqual(state.parent_ids, ["parent-0"])
+
+    @patch("farm.core.simulation.create_services_from_environment")
+    @patch("farm.core.agent.factory.AgentFactory")
+    @patch("farm.core.environment.Environment")
+    def test_newborn_decision_counts_restored(self, mock_env_cls, mock_factory_cls, mock_services):
+        """Early-life counters must carry on from the checkpoint, not restart."""
+        saved = InheritanceTelemetry()
+        saved.record_newborn_decision(0, True)
+        saved.record_newborn_decision(20, False)
+        payload = self._make_payload()
+        payload["agents"] = []
+        # The payload is JSON-shaped, so horizons arrive as strings.
+        payload["inheritance_telemetry"] = json.loads(json.dumps(saved.to_dict()))
+        env = self._build_mock_env()
+        mock_env_cls.return_value = env
+
+        from farm.config import SimulationConfig
+        from farm.runners.intrinsic_evolution_experiment import IntrinsicEvolutionPolicy
+
+        restore_environment_from_checkpoint(
+            payload,
+            config=SimulationConfig(),
+            path=None,
+            policy=IntrinsicEvolutionPolicy(),
+            policy_rng=random.Random(0),
+        )
+
+        self.assertEqual(env.inheritance_telemetry.to_dict(), saved.to_dict())
 
     @patch("farm.core.initial_diversity._apply_chromosome_to_agent")
     @patch("farm.core.simulation.create_services_from_environment")

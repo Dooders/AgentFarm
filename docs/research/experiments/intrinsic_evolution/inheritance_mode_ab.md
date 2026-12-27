@@ -29,6 +29,30 @@ Issue: [#849](https://github.com/Dooders/AgentFarm/issues/849)
 - Initial diversity: independent mutation (`rate=1.0`, `scale=0.25`)
 - Speciation: GMM, `max_k=4`
 
+## Newborn exploration
+
+Live DQN actions are epsilon-greedy, so inherited weights only affect the
+decisions a newborn makes greedily. By default the arms do not start newborns at
+the same exploration rate:
+
+| Arm | Exploration rate at birth |
+| --- | --- |
+| `baldwinian`, `lamarckian`, `p3`, `p4` | the child's `epsilon_start` gene |
+| `p2` | the parent's current rate × `--warmstart-plasticity-damping` |
+
+Pass `--newborn-epsilon VALUE` to start every newborn in every arm at `VALUE`.
+It replaces the gene and P2's damped rate. The child's `epsilon_decay` and
+`epsilon_min` genes still apply from there. The value is saved in each run's
+metadata under `policy.newborn_epsilon`.
+
+A high value gives cold-start children time to explore but hides inherited
+behavior. A low value shows inherited behavior but handicaps children that start
+from a random network. Choose it before running, and report it with the results.
+
+`analyze_early_life_fitness.py` reports the share of newborn decisions the
+network made in each arm over the first 10, 25, 50 and 100 steps of life. Check
+that table before reading a fitness gap as an effect of inheritance.
+
 ## Ecology regime and divergence from the gate
 
 The inheritance A/B runs with **reproduction enabled** and a starting
@@ -132,7 +156,8 @@ Primary readouts:
 - Stability: `startup_transient.peak_death_rate`,
   `startup_transient.oscillation_amplitude`, `lineage.churn_rate`
 - Diversity impact: `speciation_final`, `speciation_slope`
-- Mechanism coverage: `warmstart_rate`, `gate_hit_rate` (P4), `blend_alpha` (P4)
+- Mechanism coverage: `warmstart_rate`, `gate_hit_rate` (P4), `blend_alpha` (P4),
+  `newborn_greedy_share`
 
 Per-profile recommendation categories (label-aware):
 

@@ -4,7 +4,8 @@ The intrinsic-evolution runner attaches one :class:`InheritanceTelemetry`
 instance to the live :class:`farm.core.environment.Environment` for the
 duration of a run.  Reproduction code paths in :mod:`farm.core.agent.core`
 record warm-start outcomes through it, and the agent step records
-``decide_action`` failures through :meth:`record_decide_action_failure`.
+``decide_action`` failures through :meth:`record_decide_action_failure` and
+offspring decisions through :meth:`record_newborn_decision`.
 The runner serialises the resulting counts into the per-run metadata JSON
 (``policy_inheritance_metrics``).
 """
@@ -13,9 +14,12 @@ from __future__ import annotations
 
 from collections import Counter
 from dataclasses import dataclass, field
-from typing import Any, Dict, Optional
+from typing import Any, Dict, Optional, Tuple
 
 from farm.core.policy_inheritance import WARMSTART_REASON_GATE_NOT_CLEARED
+
+# Steps after birth over which offspring decisions are counted.
+EARLY_LIFE_HORIZONS: Tuple[int, ...] = (10, 25, 50, 100)
 
 
 @dataclass
@@ -43,6 +47,12 @@ class InheritanceTelemetry:
     ``decide_action_failure_reasons`` is a multiset keyed by the offending
     exception class name so common failure modes are easy to triage from
     the persisted metadata.
+
+    ``newborn_decisions`` and ``newborn_greedy_decisions`` count offspring
+    decisions made within each of :data:`EARLY_LIFE_HORIZONS` steps of birth,
+    in total and by the Q-network rather than an exploration draw. Inherited
+    weights can only affect the greedy ones. Every birth counts, including
+    those during a runner's warmup.
     """
 
     warmstart_applied: int = 0
@@ -51,6 +61,8 @@ class InheritanceTelemetry:
     blend_alpha: Optional[float] = None
     decide_action_failures: int = 0
     decide_action_failure_reasons: Counter = field(default_factory=Counter)
+    newborn_decisions: Counter = field(default_factory=Counter)
+    newborn_greedy_decisions: Counter = field(default_factory=Counter)
 
     def record_applied(self) -> None:
         self.warmstart_applied += 1
@@ -68,6 +80,24 @@ class InheritanceTelemetry:
         """Record one agent-step decision failure attributed to ``error_type``."""
         self.decide_action_failures += 1
         self.decide_action_failure_reasons[error_type] += 1
+
+    def record_newborn_decision(self, age: int, greedy: bool) -> None:
+        """Record one offspring decision made ``age`` steps after birth."""
+        for horizon in EARLY_LIFE_HORIZONS:
+            if age < horizon:
+                self.newborn_decisions[horizon] += 1
+                self.newborn_greedy_decisions[horizon] += int(greedy)
+
+    def _newborn_greedy_share(self) -> Dict[str, Optional[float]]:
+        """Greedy share of offspring decisions within each horizon of birth."""
+        return {
+            str(horizon): (
+                self.newborn_greedy_decisions[horizon] / self.newborn_decisions[horizon]
+                if self.newborn_decisions[horizon]
+                else None
+            )
+            for horizon in EARLY_LIFE_HORIZONS
+        }
 
     def _coverage(self) -> Optional[float]:
         """Fraction of warm-start attempts that applied a payload."""
@@ -114,4 +144,9 @@ class InheritanceTelemetry:
             "decide_action_failure_reasons": dict(
                 self.decide_action_failure_reasons
             ),
+            "newborn_decisions": {str(h): int(self.newborn_decisions[h]) for h in EARLY_LIFE_HORIZONS},
+            "newborn_greedy_decisions": {
+                str(h): int(self.newborn_greedy_decisions[h]) for h in EARLY_LIFE_HORIZONS
+            },
+            "newborn_greedy_share": self._newborn_greedy_share(),
         }

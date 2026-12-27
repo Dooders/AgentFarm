@@ -36,6 +36,7 @@ def _expected(mode: str, **overrides) -> dict:
         "warmstart_replay_buffer_limit": P3_REPLAY_BUFFER_LIMIT,
         "warmstart_blend_alpha": P4_BLEND_ALPHA,
         "warmstart_fitness_gate_min_resources": P4_FITNESS_GATE_MIN_RESOURCES,
+        "newborn_epsilon": None,
     }
     base.update(overrides)
     return base
@@ -94,6 +95,7 @@ class TestWarmstartTuningFlags(unittest.TestCase):
                 "--warmstart-replay-buffer-limit", "64",
                 "--warmstart-blend-alpha", "0.75",
                 "--warmstart-fitness-gate-min-resources", "5.0",
+                "--newborn-epsilon", "0.2",
             ]
         )
         self.assertEqual(
@@ -104,6 +106,7 @@ class TestWarmstartTuningFlags(unittest.TestCase):
                 warmstart_replay_buffer_limit=64,
                 warmstart_blend_alpha=0.75,
                 warmstart_fitness_gate_min_resources=5.0,
+                newborn_epsilon=0.2,
             ),
         )
 

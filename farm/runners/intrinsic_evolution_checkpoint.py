@@ -478,6 +478,10 @@ def restore_environment_from_checkpoint(
             telemetry.decide_action_failure_reasons.update(
                 {str(k): int(v) for k, v in failure_reasons.items()}
             )
+        for name in ("newborn_decisions", "newborn_greedy_decisions"):
+            counts = telemetry_raw.get(name) or {}
+            if isinstance(counts, dict):
+                getattr(telemetry, name).update({int(k): int(v) for k, v in counts.items()})
     environment.inheritance_telemetry = telemetry
 
     services = create_services_from_environment(environment)

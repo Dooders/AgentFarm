@@ -1,8 +1,8 @@
-"""Shared CLI plumbing for the P2–P4 warm-start tuning knobs.
+"""Shared CLI plumbing for the offspring inheritance tuning knobs.
 
 The intrinsic-evolution runner scripts (`run_intrinsic_evolution_experiment`,
 `run_stable_profile_seed_sweep`, and the `run_inheritance_mode_ab` orchestrator)
-all expose the same four warm-start tuning flags and forward them identically to
+all expose the same warm-start and newborn-exploration flags and forward them identically to
 :class:`farm.runners.intrinsic_evolution_experiment.IntrinsicEvolutionPolicy`.
 Centralising the argparse definitions and the args→kwargs extraction here keeps
 the flag names, defaults, and help text in one place so a new knob is added once.
@@ -25,7 +25,7 @@ from farm.core.policy_inheritance import (
 
 
 def add_warmstart_tuning_arguments(parser: argparse.ArgumentParser) -> None:
-    """Register the four P2–P4 warm-start tuning flags on ``parser``."""
+    """Register the P2–P4 warm-start and newborn-exploration flags on ``parser``."""
     parser.add_argument(
         "--warmstart-plasticity-damping",
         type=float,
@@ -50,14 +50,24 @@ def add_warmstart_tuning_arguments(parser: argparse.ArgumentParser) -> None:
         default=P4_FITNESS_GATE_MIN_RESOURCES,
         help="P4 minimum parent resource level (>= 0) to clear the fitness gate.",
     )
+    parser.add_argument(
+        "--newborn-epsilon",
+        type=float,
+        default=None,
+        help=(
+            "Exploration rate in [0, 1] that every offspring starts with, in every "
+            "inheritance mode. Unset keeps each mode's own starting value."
+        ),
+    )
 
 
 def warmstart_tuning_kwargs(args: argparse.Namespace) -> Dict[str, Any]:
-    """Extract the warm-start tuning values from ``args`` as policy kwargs.
+    """Extract the inheritance tuning values from ``args`` as policy kwargs.
 
     Uses ``getattr`` with the module defaults so callers that build a partial
     ``Namespace`` (or omit the flags entirely) still get the documented values.
     """
+    newborn_epsilon = getattr(args, "newborn_epsilon", None)
     return {
         "warmstart_plasticity_damping": float(
             getattr(args, "warmstart_plasticity_damping", P2_PLASTICITY_DAMPING)
@@ -75,4 +85,5 @@ def warmstart_tuning_kwargs(args: argparse.Namespace) -> Dict[str, Any]:
                 P4_FITNESS_GATE_MIN_RESOURCES,
             )
         ),
+        "newborn_epsilon": None if newborn_epsilon is None else float(newborn_epsilon),
     }
