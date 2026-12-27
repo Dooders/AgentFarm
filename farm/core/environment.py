@@ -658,13 +658,22 @@ class Environment(AECEnv):
         return live_ids
 
     def _remember_genome_id(self, genome_id: str) -> None:
-        """Record a newly assigned genome ID in the in-memory cache.
+        """Record a newly assigned genome ID in the cache and identity registry.
 
-        Generated IDs are also tracked by ``Identity._genome_id_registry``.
-        This method does not update that registry, so preset genome IDs keep
-        the same assignment behavior as before the cache was bounded.
+        Generated IDs already update ``Identity._genome_id_registry``. Preset
+        IDs that match the generated format must do the same: after eviction,
+        and when no database is attached, that registry is the uniqueness
+        backstop, and its counters only increase.
         """
-        self._genome_id_cache.add(str(genome_id))
+        genome_id = str(genome_id)
+        self._genome_id_cache.add(genome_id)
+        parsed = self._parse_generated_genome_id(genome_id)
+        if parsed is None:
+            return
+        base_genome_id, counter = parsed
+        current = self.identity._genome_id_registry.get(base_genome_id, 0)
+        if counter > current:
+            self.identity._genome_id_registry[base_genome_id] = counter
 
     @staticmethod
     def _parse_generated_genome_id(genome_id: str) -> Optional[Tuple[str, int]]:

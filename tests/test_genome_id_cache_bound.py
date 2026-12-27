@@ -30,7 +30,7 @@ def _make_environment(*, db_path: str | None, cache_cap: int = 6) -> tuple[Envir
     return environment, factory
 
 
-def _add_agent(environment: Environment, factory: AgentFactory, agent_id: str):
+def _add_agent(environment: Environment, factory: AgentFactory, agent_id: str, genome_id: str | None = None):
     agent = factory.create_default_agent(
         agent_id=agent_id,
         position=(1.0, 1.0),
@@ -38,6 +38,8 @@ def _add_agent(environment: Environment, factory: AgentFactory, agent_id: str):
         config=AgentComponentConfig.from_simulation_config(environment.config),
         environment=environment,
     )
+    if genome_id is not None:
+        agent.state._state = agent.state._state.model_copy(update={"genome_id": genome_id})
     environment.add_agent(agent, flush_immediately=True)
     return agent
 
@@ -150,4 +152,28 @@ def test_dead_genome_id_is_not_reassigned_without_database(no_db_environment):
 
     newborn = _add_agent(environment, factory, "nodb_after_eviction")
     assert newborn.genome_id != dead_genome_id
+    assert newborn.genome_id not in historical_ids
+
+
+def test_dead_preset_genome_id_is_not_reassigned_without_database(no_db_environment):
+    environment, factory = no_db_environment
+    preset = _add_agent(environment, factory, "preset_agent", genome_id="::10")
+    live = [preset] + _seed_live_agents(environment, factory, 5, "nodb_preset")
+    historical_ids = {agent.genome_id for agent in live}
+
+    for cycle in range(20):
+        victim = live.pop(0)
+        environment.remove_agent(victim)
+        newborn = _add_agent(environment, factory, f"nodb_preset_cycle_{cycle}")
+        assert newborn.genome_id != "::10"
+        assert newborn.genome_id not in historical_ids
+        historical_ids.add(newborn.genome_id)
+        live.append(newborn)
+
+    assert "::10" not in environment._genome_id_cache
+    assert environment._genome_id_cache_complete is False
+    assert environment.identity._genome_id_registry.get("::", 0) >= 10
+
+    newborn = _add_agent(environment, factory, "nodb_preset_after_eviction")
+    assert newborn.genome_id != "::10"
     assert newborn.genome_id not in historical_ids
