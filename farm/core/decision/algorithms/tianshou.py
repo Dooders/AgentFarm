@@ -1330,32 +1330,42 @@ class TianshouWrapper(RLAlgorithm):
         action_weights: np.ndarray | None = None,
         prior_strength: float = 0.0,
     ) -> int:
-        """Select an action using the Tianshou policy with action masking support."""
+        """Select an action using the Tianshou policy with action masking support.
+
+        DQN draws the epsilon-greedy roll before evaluating the Q-network, so
+        exploration steps skip the forward pass. The forward consumes no NumPy
+        randomness, so the draw order and the selected actions are the same as
+        evaluating it first. A failing Q-network therefore raises on the first
+        greedy step rather than during exploration.
+        """
         if self.policy is None:
             raise RuntimeError("Policy not initialized")
 
-        logits = self._policy_q_values(state)
         if action_mask is None:
             valid_mask = np.ones(self.num_actions, dtype=bool)
         else:
             valid_mask = np.asarray(action_mask, dtype=bool)
 
         if self.algorithm_name == "DQN":
+            prior: np.ndarray | None = None
             if prior_strength > 0 and action_weights is not None:
                 weights = np.asarray(action_weights, dtype=np.float64)
                 if weights.shape != (self.num_actions,) or not np.isfinite(weights).all() or (weights < 0).any():
                     raise ValueError("action_weights must be finite non-negative weights for each action")
                 if weights.any():
-                    logits = logits + prior_strength * np.log(np.maximum(weights, 1e-12))
+                    prior = prior_strength * np.log(np.maximum(weights, 1e-12))
             valid_actions = np.where(valid_mask)[0]
             if valid_actions.size == 0:
                 action = 0
             elif np.random.random() < self.epsilon:
                 action = int(np.random.choice(valid_actions))
             else:
-                action = self._select_greedy_action(logits, valid_mask)
+                q_values = self._policy_q_values(state)
+                if prior is not None:
+                    q_values = q_values + prior
+                action = self._select_greedy_action(q_values, valid_mask)
         else:
-            action = self._sample_from_logits(logits, valid_mask)
+            action = self._sample_from_logits(self._policy_q_values(state), valid_mask)
 
         if apply_epsilon_decay:
             self._decay_eps()
