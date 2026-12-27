@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import random
+import sys
 import tempfile
 import unittest
 from types import SimpleNamespace
@@ -30,6 +31,15 @@ from farm.runners.intrinsic_goals_experiment import (
     assign_unique_goals,
     sample_goal_chromosome,
 )
+from farm.runners.replication import MIN_RECOMMENDED_REPLICATES
+
+_REPO_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
+_SCRIPT_PATH = os.path.join(_REPO_ROOT, "scripts")
+for _path in (_REPO_ROOT, _SCRIPT_PATH):
+    if _path not in sys.path:
+        sys.path.insert(0, _path)
+
+import run_intrinsic_goals_experiment as intrinsic_goals_cli  # noqa: E402
 
 
 def test_sample_goal_chromosome_randomizes_only_goal_genes():
@@ -140,6 +150,14 @@ class TestIntrinsicGoalsExperimentConfig(unittest.TestCase):
     def test_rejects_unknown_control_arm(self) -> None:
         with self.assertRaises(ValueError):
             IntrinsicGoalsExperimentConfig(control_arms=("unknown",))
+
+    def test_default_num_replicates_matches_recommended_minimum(self) -> None:
+        self.assertEqual(
+            IntrinsicGoalsExperimentConfig().num_replicates,
+            MIN_RECOMMENDED_REPLICATES,
+        )
+        self.assertEqual(MIN_RECOMMENDED_REPLICATES, 5)
+        self.assertFalse(IntrinsicGoalsExperimentConfig().require_min_replicates)
 
 
 class TestArmResult(unittest.TestCase):
@@ -259,6 +277,7 @@ class TestIntrinsicGoalsRunnerOrchestration(unittest.TestCase):
             cfg = IntrinsicGoalsExperimentConfig(
                 num_steps=3,
                 seed=9,
+                num_replicates=1,
                 output_dir=output_dir,
                 record_interval=1,
                 selection_pressure="none",
@@ -284,6 +303,9 @@ class TestIntrinsicGoalsRunnerOrchestration(unittest.TestCase):
             self.assertIsNone(result.aggregate)
             self.assertEqual(len(result.replicates), 1)
             self.assertTrue(result.figure_path and os.path.exists(result.figure_path))
+            self.assertIsNotNone(result.low_replication_warning)
+            self.assertIn("low_replication_warning", payload)
+            self.assertIn("recommended minimum of 5", payload["low_replication_warning"])
 
     def test_unique_arm_assigns_distinct_goals_on_environment_ready(self) -> None:
         captured: dict[str, list[float]] = {"share_values": []}
@@ -311,6 +333,7 @@ class TestIntrinsicGoalsRunnerOrchestration(unittest.TestCase):
             cfg = IntrinsicGoalsExperimentConfig(
                 num_steps=1,
                 seed=3,
+                num_replicates=1,
                 output_dir=output_dir,
                 selection_pressure="none",
             )
@@ -368,6 +391,8 @@ class TestIntrinsicGoalsRunnerOrchestration(unittest.TestCase):
                 result.figure_path
                 and result.figure_path.endswith("intrinsic_goals_aggregate.png")
             )
+            self.assertIsNotNone(result.low_replication_warning)
+            self.assertIn("low_replication_warning", result.aggregate)
 
     def test_build_run_config_disables_startup_diversity(self) -> None:
         experiment = IntrinsicGoalsExperiment(SimulationConfig())
@@ -375,6 +400,121 @@ class TestIntrinsicGoalsRunnerOrchestration(unittest.TestCase):
         self.assertEqual(run_config.initial_diversity.mode.value, "none")
         self.assertEqual(run_config.agent_behavior.initial_resource_level, 12.0)
         self.assertEqual(run_config.resources.initial_resources, 60)
+
+
+class TestIntrinsicGoalsReplicationPolicy(unittest.TestCase):
+    def _stub_run_simulation(self, *, num_agents: int = 2, num_steps: int = 2):
+        def _side_effect(*_args, **_kwargs):
+            on_ready = _kwargs.get("on_environment_ready")
+            on_step_end = _kwargs.get("on_step_end")
+            seed = _kwargs.get("seed", 0)
+            agents = [
+                _FakeAgent(
+                    f"a{i}-s{seed}",
+                    last_action=TRACKED_ACTIONS[(i + seed) % len(TRACKED_ACTIONS)],
+                )
+                for i in range(num_agents)
+            ]
+            env = _FakeEnvironment(agents)
+            if on_ready is not None:
+                on_ready(env)
+            for step in range(num_steps):
+                if on_step_end is not None:
+                    on_step_end(env, step)
+            return env
+
+        return _side_effect
+
+    def _run(self, output_dir: str, **cfg_kwargs):
+        cfg = IntrinsicGoalsExperimentConfig(
+            num_steps=2,
+            seed=11,
+            output_dir=output_dir,
+            selection_pressure="none",
+            **cfg_kwargs,
+        )
+        with patch(
+            "farm.runners.intrinsic_goals_experiment.run_simulation",
+            side_effect=self._stub_run_simulation(),
+        ):
+            return IntrinsicGoalsExperiment(SimulationConfig(), cfg).run()
+
+    def test_low_replicate_counts_warn_and_record_summary_field(self) -> None:
+        for count in (1, 3):
+            with self.subTest(num_replicates=count), tempfile.TemporaryDirectory() as output_dir:
+                with patch("farm.runners.replication.logger") as mock_logger:
+                    result = self._run(output_dir, num_replicates=count)
+                mock_logger.warning.assert_called()
+                warning_kwargs = mock_logger.warning.call_args.kwargs
+                self.assertEqual(warning_kwargs["count"], count)
+                self.assertEqual(warning_kwargs["min_recommended"], 5)
+                self.assertIsNotNone(result.low_replication_warning)
+                with open(result.summary_path, encoding="utf-8") as handle:
+                    payload = json.load(handle)
+                self.assertIn("low_replication_warning", payload)
+                self.assertIn("recommended minimum of 5", payload["low_replication_warning"])
+                if count == 1:
+                    self.assertIsNone(payload["aggregate"])
+                else:
+                    self.assertIn("low_replication_warning", payload["aggregate"])
+
+    def test_recommended_replicate_count_omits_warning(self) -> None:
+        with tempfile.TemporaryDirectory() as output_dir:
+            with patch("farm.runners.replication.logger") as mock_logger:
+                result = self._run(output_dir, num_replicates=MIN_RECOMMENDED_REPLICATES)
+            mock_logger.warning.assert_not_called()
+            self.assertIsNone(result.low_replication_warning)
+            self.assertIsNotNone(result.aggregate)
+            assert result.aggregate is not None
+            self.assertNotIn("low_replication_warning", result.aggregate)
+            with open(result.summary_path, encoding="utf-8") as handle:
+                payload = json.load(handle)
+            self.assertNotIn("low_replication_warning", payload)
+
+    def test_require_min_replicates_rejects_low_counts(self) -> None:
+        with tempfile.TemporaryDirectory() as output_dir:
+            with self.assertRaises(ValueError):
+                self._run(
+                    output_dir,
+                    num_replicates=3,
+                    require_min_replicates=True,
+                )
+
+    def test_require_min_replicates_allows_recommended_count(self) -> None:
+        with tempfile.TemporaryDirectory() as output_dir:
+            result = self._run(
+                output_dir,
+                num_replicates=MIN_RECOMMENDED_REPLICATES,
+                require_min_replicates=True,
+            )
+        self.assertEqual(len(result.replicates), MIN_RECOMMENDED_REPLICATES)
+        self.assertIsNone(result.low_replication_warning)
+
+
+class TestIntrinsicGoalsCLIDefaults(unittest.TestCase):
+    def test_parser_num_replicates_default_is_five(self) -> None:
+        args = intrinsic_goals_cli._build_parser().parse_args([])
+        self.assertEqual(args.num_replicates, MIN_RECOMMENDED_REPLICATES)
+        self.assertFalse(args.require_min_replicates)
+
+    def test_parser_require_min_replicates_flag(self) -> None:
+        args = intrinsic_goals_cli._build_parser().parse_args(["--require-min-replicates"])
+        self.assertTrue(args.require_min_replicates)
+
+    def test_cli_require_min_replicates_fails_below_minimum(self) -> None:
+        with tempfile.TemporaryDirectory() as output_dir:
+            argv = [
+                "run_intrinsic_goals_experiment.py",
+                "--num-steps",
+                "1",
+                "--num-replicates",
+                "1",
+                "--require-min-replicates",
+                "--output-dir",
+                output_dir,
+            ]
+            with patch.object(sys, "argv", argv):
+                self.assertEqual(intrinsic_goals_cli.main(), 1)
 
 
 @pytest.mark.integration
@@ -388,6 +528,7 @@ def test_short_experiment_runs_and_writes_artifacts(tmp_path):
     config = IntrinsicGoalsExperimentConfig(
         num_steps=12,
         seed=5,
+        num_replicates=1,
         output_dir=str(tmp_path / "goals"),
         selection_pressure="none",
     )

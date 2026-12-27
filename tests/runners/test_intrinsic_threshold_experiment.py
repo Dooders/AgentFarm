@@ -25,6 +25,7 @@ from farm.runners.intrinsic_threshold_experiment import (
     hysteresis_phase,
     split_population,
 )
+from farm.runners.replication import DEFAULT_EXPERIMENT_SEEDS, MIN_RECOMMENDED_REPLICATES
 from scripts import run_intrinsic_threshold_experiment as cli_mod
 
 
@@ -229,6 +230,8 @@ def test_runner_writes_summary_with_mocked_simulation():
             payload = json.load(handle)
         assert payload["n_runs"] == 2
         assert "ecological_productivity" in payload["family_summaries"]
+        assert result.low_replication_warning is not None
+        assert "recommended minimum of 5" in payload["low_replication_warning"]
         trajectory = os.path.join(
             tmp,
             "ecological_productivity",
@@ -383,3 +386,128 @@ def test_default_families_cover_article_threshold_types():
     assert "habitat_fragmentation" in DRIVER_FAMILIES
     assert "population_mvp" in DRIVER_FAMILIES
     assert "community_mix" in DRIVER_FAMILIES
+
+
+def test_default_seeds_match_recommended_minimum():
+    assert IntrinsicThresholdExperimentConfig().seeds == DEFAULT_EXPERIMENT_SEEDS
+    assert len(DEFAULT_EXPERIMENT_SEEDS) == MIN_RECOMMENDED_REPLICATES
+    args = cli_mod._build_parser().parse_args([])
+    assert args.seeds == list(DEFAULT_EXPERIMENT_SEEDS)
+    assert args.require_min_replicates is False
+
+
+def test_threshold_low_seed_counts_warn_and_record_summary_field():
+    for seeds in ((42,), (42, 7, 19)):
+        with tempfile.TemporaryDirectory() as tmp:
+            config = IntrinsicThresholdExperimentConfig(
+                num_steps=3,
+                seeds=seeds,
+                output_dir=tmp,
+                families=("ecological_productivity",),
+                protocols=("sweep",),
+                driver_levels={"ecological_productivity": (0.16,)},
+            )
+            experiment = IntrinsicThresholdExperiment(
+                SimulationConfig.from_centralized_config(environment="testing"),
+                config,
+            )
+            with patch("farm.runners.replication.logger") as mock_logger, patch(
+                "farm.runners.intrinsic_threshold_experiment.run_simulation",
+                side_effect=_stub_run_simulation(num_agents=6, num_steps=3),
+            ):
+                result = experiment.run()
+            mock_logger.warning.assert_called()
+            assert result.low_replication_warning is not None
+            with open(os.path.join(tmp, "intrinsic_threshold_summary.json"), encoding="utf-8") as handle:
+                payload = json.load(handle)
+            assert "recommended minimum of 5" in payload["low_replication_warning"]
+
+
+def test_threshold_recommended_seed_count_omits_warning():
+    with tempfile.TemporaryDirectory() as tmp:
+        config = IntrinsicThresholdExperimentConfig(
+            num_steps=3,
+            seeds=DEFAULT_EXPERIMENT_SEEDS,
+            output_dir=tmp,
+            families=("ecological_productivity",),
+            protocols=("sweep",),
+            driver_levels={"ecological_productivity": (0.16,)},
+        )
+        experiment = IntrinsicThresholdExperiment(
+            SimulationConfig.from_centralized_config(environment="testing"),
+            config,
+        )
+        with patch("farm.runners.replication.logger") as mock_logger, patch(
+            "farm.runners.intrinsic_threshold_experiment.run_simulation",
+            side_effect=_stub_run_simulation(num_agents=6, num_steps=3),
+        ):
+            result = experiment.run()
+        mock_logger.warning.assert_not_called()
+        assert result.low_replication_warning is None
+        with open(os.path.join(tmp, "intrinsic_threshold_summary.json"), encoding="utf-8") as handle:
+            payload = json.load(handle)
+        assert payload["low_replication_warning"] is None
+
+
+def test_threshold_require_min_replicates_rejects_low_seed_counts():
+    config = IntrinsicThresholdExperimentConfig(
+        num_steps=3,
+        seeds=(42,),
+        require_min_replicates=True,
+        output_dir=None,
+        families=("ecological_productivity",),
+        protocols=("sweep",),
+        driver_levels={"ecological_productivity": (0.16,)},
+    )
+    experiment = IntrinsicThresholdExperiment(
+        SimulationConfig.from_centralized_config(environment="testing"),
+        config,
+    )
+    with pytest.raises(ValueError, match="recommended minimum of 5"):
+        experiment.run()
+
+
+def test_threshold_require_min_replicates_allows_recommended_seed_count():
+    config = IntrinsicThresholdExperimentConfig(
+        num_steps=3,
+        seeds=DEFAULT_EXPERIMENT_SEEDS,
+        require_min_replicates=True,
+        output_dir=None,
+        families=("ecological_productivity",),
+        protocols=("sweep",),
+        driver_levels={"ecological_productivity": (0.16,)},
+    )
+    experiment = IntrinsicThresholdExperiment(
+        SimulationConfig.from_centralized_config(environment="testing"),
+        config,
+    )
+    with patch(
+        "farm.runners.intrinsic_threshold_experiment.run_simulation",
+        side_effect=_stub_run_simulation(num_agents=6, num_steps=3),
+    ):
+        result = experiment.run()
+    assert len(result.runs) == len(DEFAULT_EXPERIMENT_SEEDS)
+    assert result.low_replication_warning is None
+
+
+def test_cli_require_min_replicates_fails_below_minimum(tmp_path):
+    exit_code = cli_mod.main(
+        [
+            "--num-steps",
+            "3",
+            "--seeds",
+            "42",
+            "--require-min-replicates",
+            "--families",
+            "ecological_productivity",
+            "--protocols",
+            "sweep",
+            "--productivity-levels",
+            "0.16",
+            "--environment",
+            "testing",
+            "--output-dir",
+            str(tmp_path),
+        ]
+    )
+    assert exit_code == 1

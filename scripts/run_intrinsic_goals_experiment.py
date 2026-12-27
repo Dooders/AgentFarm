@@ -46,6 +46,7 @@ from farm.runners.intrinsic_goals_experiment import (  # noqa: E402
     IntrinsicGoalsExperiment,
     IntrinsicGoalsExperimentConfig,
 )
+from farm.runners.replication import MIN_RECOMMENDED_REPLICATES  # noqa: E402
 from farm.utils.logging import configure_logging, get_logger  # noqa: E402
 
 
@@ -66,11 +67,21 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--num-replicates",
         type=int,
-        default=1,
+        default=MIN_RECOMMENDED_REPLICATES,
         help=(
             "Number of paired replicates. Replicate r runs both arms with "
             "seed+r. Use >1 to get per-arm mean/std and paired t-tests on the "
-            "unique-vs-uniform deltas (required to statistically assess the effect)."
+            "unique-vs-uniform deltas (required to statistically assess the effect). "
+            f"Fewer than {MIN_RECOMMENDED_REPLICATES} replicates emits a "
+            "low-replication warning."
+        ),
+    )
+    parser.add_argument(
+        "--require-min-replicates",
+        action="store_true",
+        help=(
+            "Fail instead of warning when --num-replicates is below the "
+            f"recommended minimum of {MIN_RECOMMENDED_REPLICATES}."
         ),
     )
     parser.add_argument(
@@ -163,6 +174,7 @@ def main() -> int:
         num_steps=args.num_steps,
         seed=args.seed,
         num_replicates=args.num_replicates,
+        require_min_replicates=args.require_min_replicates,
         output_dir=args.output_dir,
         record_interval=args.record_interval,
         mutation_rate=args.mutation_rate,
@@ -184,17 +196,32 @@ def main() -> int:
     ) as handle:
         json.dump(manifest, handle, indent=2, default=str)
 
+    if args.require_min_replicates and args.num_replicates < MIN_RECOMMENDED_REPLICATES:
+        message = (
+            f"{args.num_replicates} replicates is below the recommended minimum of "
+            f"{MIN_RECOMMENDED_REPLICATES}."
+        )
+        logger.error("intrinsic_goals_cli_failed", error_message=message)
+        print(f"Intrinsic-goals experiment failed: {message}", file=sys.stderr)
+        return 1
+
     logger.info(
         "intrinsic_goals_cli_start",
         environment=args.environment,
         num_steps=args.num_steps,
         seed=args.seed,
         num_replicates=args.num_replicates,
+        require_min_replicates=args.require_min_replicates,
         output_dir=args.output_dir,
     )
 
     start = time.time()
-    result = IntrinsicGoalsExperiment(base_config, config).run()
+    try:
+        result = IntrinsicGoalsExperiment(base_config, config).run()
+    except ValueError as exc:
+        logger.error("intrinsic_goals_cli_failed", error_message=str(exc))
+        print(f"Intrinsic-goals experiment failed: {exc}", file=sys.stderr)
+        return 1
     elapsed = time.time() - start
 
     print(
@@ -206,6 +233,7 @@ def main() -> int:
                 "figure_path": result.figure_path,
                 "comparisons": result.comparisons,
                 "aggregate": result.aggregate,
+                "low_replication_warning": result.low_replication_warning,
             },
             indent=2,
             default=str,

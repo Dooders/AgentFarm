@@ -34,6 +34,10 @@ from farm.runners.intrinsic_threshold_experiment import (  # noqa: E402
     IntrinsicThresholdExperimentConfig,
     copy_driver_levels,
 )
+from farm.runners.replication import (  # noqa: E402
+    DEFAULT_EXPERIMENT_SEEDS,
+    MIN_RECOMMENDED_REPLICATES,
+)
 from farm.utils.logging import configure_logging, get_logger  # noqa: E402
 
 
@@ -57,7 +61,25 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--environment", type=str, default="development")
     parser.add_argument("--profile", type=str, default=None)
     parser.add_argument("--num-steps", type=int, default=200)
-    parser.add_argument("--seeds", type=int, nargs="+", default=[42])
+    parser.add_argument(
+        "--seeds",
+        type=int,
+        nargs="+",
+        default=list(DEFAULT_EXPERIMENT_SEEDS),
+        help=(
+            "Replicate seeds. "
+            f"Fewer than {MIN_RECOMMENDED_REPLICATES} seeds emits a "
+            "low-replication warning."
+        ),
+    )
+    parser.add_argument(
+        "--require-min-replicates",
+        action="store_true",
+        help=(
+            "Fail instead of warning when fewer than "
+            f"{MIN_RECOMMENDED_REPLICATES} seeds are configured."
+        ),
+    )
     parser.add_argument(
         "--output-dir",
         type=str,
@@ -167,6 +189,7 @@ def _config_from_args(args: argparse.Namespace) -> IntrinsicThresholdExperimentC
     return IntrinsicThresholdExperimentConfig(
         num_steps=num_steps,
         seeds=seeds,
+        require_min_replicates=bool(args.require_min_replicates),
         output_dir=args.output_dir,
         families=families,
         protocols=protocols,
@@ -193,6 +216,15 @@ def main(argv: list[str] | None = None) -> int:
     logger = get_logger(__name__)
 
     config = _config_from_args(args)
+    if config.require_min_replicates and len(config.seeds) < MIN_RECOMMENDED_REPLICATES:
+        message = (
+            f"{len(config.seeds)} seeds is below the recommended minimum of "
+            f"{MIN_RECOMMENDED_REPLICATES}."
+        )
+        logger.error("intrinsic_threshold_cli_failed", error_message=message)
+        print(f"Intrinsic-threshold experiment failed: {message}", file=sys.stderr)
+        return 1
+
     base_config = SimulationConfig.from_centralized_config(
         environment=args.environment,
         profile=args.profile,
@@ -205,7 +237,12 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     started = time.time()
-    result = experiment.run()
+    try:
+        result = experiment.run()
+    except ValueError as exc:
+        logger.error("intrinsic_threshold_cli_failed", error_message=str(exc))
+        print(f"Intrinsic-threshold experiment failed: {exc}", file=sys.stderr)
+        return 1
     elapsed = time.time() - started
     logger.info(
         "intrinsic_threshold_cli_finished",

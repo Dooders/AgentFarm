@@ -59,6 +59,7 @@ from farm.core.initial_diversity import InitialDiversityConfig, SeedingMode
 from farm.core.simulation import run_simulation
 from farm.provenance.preregistration import record_preregistration
 from farm.runners.intrinsic_evolution_experiment import IntrinsicEvolutionPolicy
+from farm.runners.replication import MIN_RECOMMENDED_REPLICATES, check_replication
 from farm.stats import cohens_dz, paired_ttest
 from farm.utils.logging import get_logger
 
@@ -243,7 +244,10 @@ class IntrinsicGoalsExperimentConfig:
     # run-to-run stochasticity.  ``num_replicates > 1`` unlocks the aggregate
     # statistics (per-arm mean/std and paired t-tests on the unique-vs-uniform
     # deltas) that are required to actually *assess* the effect.
-    num_replicates: int = 1
+    # Default matches MIN_RECOMMENDED_REPLICATES; fewer replicates emit a
+    # low-replication warning unless ``require_min_replicates`` is set.
+    num_replicates: int = MIN_RECOMMENDED_REPLICATES
+    require_min_replicates: bool = False
 
     # Genes that define an agent's goal and are diversified in the ``unique`` arm.
     goal_genes: Tuple[str, ...] = INTRINSIC_REWARD_GENE_NAMES
@@ -368,6 +372,7 @@ class IntrinsicGoalsResult:
     aggregate: Optional[Dict[str, Any]] = None
     summary_path: Optional[str] = None
     figure_path: Optional[str] = None
+    low_replication_warning: Optional[str] = None
 
     @property
     def uniform(self) -> ArmResult:
@@ -404,6 +409,11 @@ class IntrinsicGoalsExperiment:
         correction_method: Optional[str] = None,
     ) -> IntrinsicGoalsResult:
         """Run every paired replicate and write the summary + figure(s)."""
+        low_replication_warning = check_replication(
+            self.config.num_replicates,
+            require_min_replicates=self.config.require_min_replicates,
+            unit="replicates",
+        )
         os.makedirs(self.config.output_dir, exist_ok=True)
         seeds = [self.config.seed + index for index in range(self.config.num_replicates)]
         arm_names = (*GOAL_ARM_NAMES, *self.config.control_arms)
@@ -439,12 +449,15 @@ class IntrinsicGoalsExperiment:
         aggregate = (
             self._aggregate(replicates) if self.config.num_replicates > 1 else None
         )
+        if aggregate is not None and low_replication_warning is not None:
+            aggregate["low_replication_warning"] = low_replication_warning
 
         result = IntrinsicGoalsResult(
             arms=first.arms,
             comparisons=first.comparisons,
             replicates=replicates,
             aggregate=aggregate,
+            low_replication_warning=low_replication_warning,
         )
 
         summary_payload = {
@@ -474,6 +487,10 @@ class IntrinsicGoalsExperiment:
             **{arm: first.arms[arm].summary() for arm in arm_names},
             "comparisons": first.comparisons,
         }
+        # Record the caveat even when num_replicates == 1, where aggregate
+        # statistics are not computed.
+        if low_replication_warning is not None:
+            summary_payload["low_replication_warning"] = low_replication_warning
         result.summary_path = os.path.join(
             self.config.output_dir, "intrinsic_goals_summary.json"
         )
