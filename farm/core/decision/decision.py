@@ -558,6 +558,9 @@ class DecisionModule:
 
         Returns:
             bool: True when a training update executed, otherwise False.
+            Algorithms that report failure by returning ``False`` leave
+            ``_is_trained`` unchanged. Legacy ``train()`` implementations
+            that return ``None`` still count as success when they do not raise.
         """
         if self.algorithm is None or not self._should_train_algorithm():
             return False
@@ -567,7 +570,9 @@ class DecisionModule:
             return False
 
         try:
-            train_fn(batch=None)
+            trained = train_fn(batch=None)
+            if trained is False:
+                return False
             self._is_trained = True
             return True
         except Exception as exc:
