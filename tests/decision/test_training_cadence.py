@@ -249,6 +249,69 @@ def test_legacy_checkpoint_resets_stale_last_train_step_count():
 
 @pytest.mark.unit
 @pytest.mark.ml
+def test_weights_only_load_preserves_cadence():
+    wrapper = _make_wrapper(batch_size=10, train_freq=4)
+    assert _fill_and_maybe_train(wrapper, 10) == [10]
+    recorded = wrapper._last_train_step_count
+    policy_state = wrapper.get_model_state()["policy_state_dict"]
+
+    wrapper.load_model_state({"policy_state_dict": policy_state})
+
+    assert wrapper.step_count == 10
+    assert wrapper._last_train_step_count == recorded
+    assert wrapper.should_train() is False
+
+
+@pytest.mark.unit
+@pytest.mark.ml
+def test_flattened_unit_observation_batch_trains():
+    """Flattened (1,) replay rows must stay batched when observation_shape is (1, 1)."""
+    wrapper = DQNWrapper(
+        num_actions=4,
+        state_dim=1,
+        observation_shape=(1, 1),
+        batch_size=2,
+        train_freq=1,
+    )
+    for index in range(2):
+        state = np.array([float(index)], dtype=np.float32)
+        wrapper.store_experience(state, 0, 0.0, state, False)
+
+    sampled = wrapper.replay_buffer.sample(2)
+    states = torch.tensor(np.asarray(sampled["state"]), dtype=torch.float32)
+    q_values, _ = wrapper.policy.model(states)
+    metrics = wrapper.train_on_batch({})
+
+    assert tuple(q_values.shape) == (2, 4)
+    assert "replay_beta" in metrics
+    assert wrapper._last_train_step_count == 2
+
+
+@pytest.mark.unit
+@pytest.mark.ml
+def test_bookkeeping_failure_after_learn_still_records_cadence():
+    wrapper = _make_wrapper(batch_size=10, train_freq=4)
+    for index in range(10):
+        _store(wrapper, float(index))
+
+    original_diagnostics = wrapper.replay_buffer.diagnostics
+
+    def failing_diagnostics():
+        raise RuntimeError("forced diagnostics failure")
+
+    wrapper.replay_buffer.diagnostics = failing_diagnostics
+    try:
+        metrics = wrapper.train_on_batch({})
+    finally:
+        wrapper.replay_buffer.diagnostics = original_diagnostics
+
+    assert metrics == {"loss": 0.0}
+    assert wrapper._last_train_step_count == 10
+    assert wrapper.should_train() is False
+
+
+@pytest.mark.unit
+@pytest.mark.ml
 def test_include_latest_train_on_batch_leaves_cadence_unchanged():
     wrapper = _make_wrapper(batch_size=6, train_freq=4)
     assert _fill_and_maybe_train(wrapper, 6) == [6]

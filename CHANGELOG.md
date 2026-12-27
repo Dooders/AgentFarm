@@ -48,16 +48,19 @@ Baseline packaged release at `0.1.0`. Detailed history is captured in the dated 
 #### Fixed
 
 - **Legacy RL checkpoints reset training cadence** — loading a checkpoint that
-  omits `last_train_step_count` now clears `_last_train_step_count`, so a
-  previously trained wrapper cannot stall `should_train()` behind a stale step.
-- **Failed RL updates no longer consume the cadence slot** — `train()` records
-  the last trained store only after a successful non-terminal `train_on_batch()`
-  update, so a raised or internally failed update can retry on the next eligible
-  pass.
+  restores `step_count` without `last_train_step_count` now clears
+  `_last_train_step_count`, so a previously trained wrapper cannot stall
+  `should_train()` behind a stale step. Weights-only payloads leave the current
+  cadence marker unchanged.
+- **Failed RL updates no longer consume the cadence slot** — cadence advances
+  once a non-terminal `train_on_batch()` call finishes `policy.learn()`. A
+  failure before that point can retry on the next eligible pass; later
+  bookkeeping errors still keep the slot consumed because the weights already
+  changed.
 - **DQN batches whose size equals the observation width now train** —
-  `AdaptiveQNet` treats a tensor as unbatched only when its rank matches
-  `observation_shape`, so a square `(batch_size, features)` batch is no longer
-  mistaken for a single observation.
+  `AdaptiveQNet` treats non-spatial inputs as feature vectors, so a square
+  `(batch_size, features)` batch and a flattened `(batch, 1)` batch for
+  `observation_shape=(1, 1)` are no longer mistaken for a single observation.
 
 ---
 
