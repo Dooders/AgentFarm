@@ -14,10 +14,11 @@ The AgentFarm observation channels system provides a flexible, extensible framew
 4. [Custom Channel Development](#custom-channel-development)
 5. [Channel Registry & Management](#channel-registry--management)
 6. [Configuration](#configuration)
-7. [Performance Characteristics](#performance-characteristics)
-8. [Integration & Usage](#integration--usage)
-9. [Examples & Use Cases](#examples--use-cases)
-10. [References & Technical Details](#references--technical-details)
+7. [Per-run observation channels](#per-run-observation-channels)
+8. [Performance Characteristics](#performance-characteristics)
+9. [Integration & Usage](#integration--usage)
+10. [Examples & Use Cases](#examples--use-cases)
+11. [References & Technical Details](#references--technical-details)
 
 ---
 
@@ -424,7 +425,54 @@ observation:
   random_max: 1.0           # Random init maximum
 ```
 
-All 13 default channels are always included. Custom channels can be added through the dynamic channel registry system.
+When `observation.channels` is omitted or `null`, a run uses every currently registered channel. Custom channels can be added through the dynamic channel registry system.
+
+---
+
+## Per-run observation channels
+
+A simulation can fix which observation channels are active for that run through `observation.channels`.
+
+### Default
+
+`None` (or omitting the field) means every currently registered channel, in global registry order. With the built-in set that is the 13 default channels. The environment resolves the list once at construction and keeps it for the whole run.
+
+```python
+from farm.core.observations import ObservationConfig
+
+# Default: all registered channels
+config = ObservationConfig(R=6)
+
+# Compact custom set, in the order the run should use
+config = ObservationConfig(
+    R=6,
+    channels=["SELF_HP", "RESOURCES", "VISIBILITY", "KNOWN_EMPTY"],
+)
+```
+
+### Compact indices
+
+The resolved list becomes a compact `ChannelRegistry` view. Channel `i` in that list is tensor index `i`, so observation tensors have shape `(C, 2R+1, 2R+1)` with indices `0..C-1`. The order of a custom list is the tensor channel order; it does not have to follow global registry order.
+
+### Validation
+
+`resolve_observation_channels` (called when the environment is created) requires:
+
+- a non-empty list when channels are provided
+- unique names
+- names that are currently registered
+
+An empty list, a duplicate name, or an unknown name raises `ValueError`. Agents whose perception layout does not match the run's resolved list are rejected when they are added.
+
+### Writes to disabled channels
+
+Environment methods that write environmental or temporal layers check the run's enabled set. Writing a registered channel that is not enabled raises `ValueError`. Unknown temporal names stay no-ops.
+
+```yaml
+observation:
+  R: 6
+  channels: ["SELF_HP", "RESOURCES", "VISIBILITY", "KNOWN_EMPTY"]
+```
 
 ---
 

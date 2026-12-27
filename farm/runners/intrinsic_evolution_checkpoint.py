@@ -345,6 +345,12 @@ def restore_environment_from_checkpoint(
     from farm.core.inheritance_telemetry import InheritanceTelemetry
     from farm.database.database import InMemorySimulationDatabase
 
+    # Copy first so applying the checkpoint's channel list cannot rewrite a
+    # SimulationConfig the caller still holds for a later fresh run.
+    copy_config = getattr(config, "copy", None)
+    if callable(copy_config):
+        config = copy_config()
+
     simulation_id = str(payload.get("simulation_id") or "intrinsic-resume")
     checkpoint_channels = payload.get("observation_channels")
     if checkpoint_channels:

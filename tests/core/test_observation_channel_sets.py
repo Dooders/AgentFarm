@@ -20,7 +20,10 @@ from farm.core.channels import (
 from farm.core.environment import Environment
 from farm.core.observations import AgentObservation, ObservationConfig
 from farm.core.policy_inheritance import apply_lamarckian_policy_warmstart
-from farm.runners.intrinsic_evolution_checkpoint import restore_environment_from_checkpoint
+from farm.runners.intrinsic_evolution_checkpoint import (
+    build_checkpoint_payload,
+    restore_environment_from_checkpoint,
+)
 
 ACTIVE_CHANNELS = [
     "SELF_HP",
@@ -350,3 +353,67 @@ def test_checkpoint_restore_rejects_mismatched_channel_order():
             policy=None,
             policy_rng=None,
         )
+
+
+@pytest.mark.unit
+def test_legacy_checkpoint_without_observation_channels_restores_default_set():
+    config = _sim_config(channels=None)
+    payload = {
+        "simulation_id": "legacy-channel-resume",
+        "resources": [],
+        "agents": [],
+    }
+    env = restore_environment_from_checkpoint(
+        payload,
+        config=config,
+        path=None,
+        policy=None,
+        policy_rng=None,
+    )
+    try:
+        expected = registered_channel_names()
+        assert len(expected) == NUM_CHANNELS
+        assert env.resolved_observation_channels == expected
+        assert env.num_observation_channels == NUM_CHANNELS
+        assert env.observation_space().shape[0] == NUM_CHANNELS
+        assert config.observation.channels is None
+    finally:
+        env.cleanup()
+
+
+@pytest.mark.unit
+def test_checkpoint_restore_applies_saved_channels_without_mutating_caller_config():
+    saved_config = _sim_config(channels=CUSTOM_SUBSET)
+    saved_env = _make_env(saved_config)
+    try:
+        payload = build_checkpoint_payload(
+            environment=saved_env,
+            logical_step=0,
+            num_steps_configured=8,
+            total_sim_steps=8,
+            effective_warmup=0,
+            simulation_id="custom-channel-resume",
+            policy_rng=None,
+        )
+    finally:
+        saved_env.cleanup()
+
+    assert payload["observation_channels"] == CUSTOM_SUBSET
+
+    restore_config = _sim_config(channels=None)
+    assert restore_config.observation.channels is None
+    env = restore_environment_from_checkpoint(
+        payload,
+        config=restore_config,
+        path=None,
+        policy=None,
+        policy_rng=None,
+    )
+    try:
+        assert env.resolved_observation_channels == CUSTOM_SUBSET
+        assert env.num_observation_channels == len(CUSTOM_SUBSET)
+        assert env.observation_space().shape[0] == len(CUSTOM_SUBSET)
+        assert env.config.observation.channels == CUSTOM_SUBSET
+        assert restore_config.observation.channels is None
+    finally:
+        env.cleanup()

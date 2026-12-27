@@ -806,6 +806,17 @@
           "default": [],
           "description": "Channel names to prebuild densely for frequent access"
         },
+        "channels": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "default": null,
+          "description": "Observation channels enabled for a run. None uses every registered channel in registry order. Resolved at environment creation and fixed for the whole run.",
+          "items": {
+            "type": "string"
+          }
+        },
         "gamma_dmg": {
           "type": "number",
           "default": 0.85,
