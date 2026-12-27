@@ -114,6 +114,101 @@ def test_dead_agent_stays_until_final_none_step(adapter):
     assert victim not in adapter.agents
     assert victim not in adapter.rewards
     assert victim not in adapter.terminations
+    assert adapter.agent_selection in adapter.agents
+
+
+def _kill_adapter_agent(adapter, aec_id: str) -> None:
+    env_id = adapter._aec_to_env[aec_id]
+    agent_obj = adapter.env._agent_objects[env_id]
+    agent_obj.alive = False
+    adapter.env.remove_agent(agent_obj)
+
+
+def _advance_until_selected(adapter, target: str) -> None:
+    for _ in range(len(adapter.agents) + 1):
+        adapter._sync_population()
+        if adapter.agent_selection == target:
+            return
+        _obs, _reward, terminated, truncated, _info = adapter.last()
+        adapter.step(None if terminated or truncated else 0)
+    raise AssertionError(f"{target} was not selected")
+
+
+def _run_agent_iter_cycles(adapter, cycles: int, *, forbidden: set[str] | None = None) -> None:
+    remaining_agents = max(len(adapter.agents), 1)
+    steps_needed = remaining_agents * cycles
+    seen_steps = 0
+    for agent in adapter.agent_iter(max_iter=steps_needed + remaining_agents + 2):
+        if forbidden:
+            assert agent not in forbidden
+        assert agent in adapter.agents
+        _obs, _reward, terminated, truncated, _info = adapter.last()
+        adapter.step(None if terminated or truncated else 0)
+        seen_steps += 1
+        if seen_steps >= steps_needed or not adapter.agents:
+            break
+    if adapter.agents:
+        assert adapter.agent_selection in adapter.agents
+        assert seen_steps >= steps_needed
+
+
+def test_single_mid_episode_death_resumes_live_agent_iter(adapter):
+    adapter.reset(seed=42)
+    victim = adapter.agents[1]
+    expected_next = adapter.agents[2]
+    _kill_adapter_agent(adapter, victim)
+    _advance_until_selected(adapter, victim)
+
+    _obs, _reward, terminated, truncated, _info = adapter.last()
+    assert terminated or truncated
+    adapter.step(None)
+
+    assert victim not in adapter.agents
+    assert adapter.agent_selection in adapter.agents
+    assert adapter.agent_selection == expected_next
+    _run_agent_iter_cycles(adapter, cycles=2, forbidden={victim})
+
+
+def test_two_simultaneous_deaths_drain_then_resume_live_agent_iter(adapter):
+    adapter.reset(seed=42)
+    first_dead = adapter.agents[1]
+    second_dead = adapter.agents[2]
+    remaining_live = adapter.agents[0]
+    _kill_adapter_agent(adapter, first_dead)
+    _kill_adapter_agent(adapter, second_dead)
+    _advance_until_selected(adapter, first_dead)
+
+    drained = []
+    for _ in range(2):
+        selected = adapter.agent_selection
+        _obs, _reward, terminated, truncated, _info = adapter.last()
+        assert terminated or truncated
+        drained.append(selected)
+        adapter.step(None)
+
+    assert drained == [first_dead, second_dead]
+    assert first_dead not in adapter.agents
+    assert second_dead not in adapter.agents
+    assert adapter.agent_selection == remaining_live
+    assert adapter.agent_selection in adapter.agents
+    _run_agent_iter_cycles(adapter, cycles=2, forbidden={first_dead, second_dead})
+
+
+def test_all_agents_dead_terminates_agent_iter(adapter):
+    adapter.reset(seed=42)
+    for aec_id in list(adapter.agents):
+        _kill_adapter_agent(adapter, aec_id)
+
+    yielded = []
+    for agent in adapter.agent_iter():
+        yielded.append(agent)
+        _obs, _reward, terminated, truncated, _info = adapter.last()
+        assert terminated or truncated
+        adapter.step(None)
+
+    assert set(yielded) == {"agent_0", "agent_1", "agent_2"}
+    assert adapter.agents == []
+    assert adapter.agent_selection is None
 
 
 def test_reset_restores_agents_after_deaths(adapter):

@@ -27,6 +27,7 @@ Navigation hub for tutorials, guides, concepts, reference material, and research
 
 - [Configuration](reference/config/configuration_guide.md)
 - [Usage examples](guides/usage-examples.md)
+- [PettingZoo AEC adapter](guides/pettingzoo-adapter.md)
 - [Experiment runner](guides/experiment-runner.md)
 - [Experiment analysis](guides/experiment-analysis.md)
 - [Deterministic simulations](guides/deterministic-simulations.md)

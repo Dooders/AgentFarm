@@ -182,6 +182,7 @@ class PettingZooAECAdapter(AECEnv):
         self._known_agent_objects: dict[str, Any] = {}
         self._credited_terminal_rewards: set[str] = set()
         self._next_agent_index = 0
+        self._skip_agent_selection: Optional[str] = None
         self._refresh_spaces()
 
     @classmethod
@@ -322,6 +323,23 @@ class PettingZooAECAdapter(AECEnv):
             else:
                 self.terminations[aec_id] = True
 
+    def _agent_is_done(self, agent: str) -> bool:
+        return bool(self.terminations.get(agent, False) or self.truncations.get(agent, False))
+
+    def _next_live_agent_after(self, current: Optional[str]) -> Optional[str]:
+        """Return the next live agent in round-robin order after ``current``."""
+        if not self.agents:
+            return None
+        if current in self.agents:
+            index = self.agents.index(current)
+            ordered = self.agents[index + 1 :] + self.agents[:index]
+        else:
+            ordered = list(self.agents)
+        for candidate in ordered:
+            if not self._agent_is_done(candidate):
+                return candidate
+        return None
+
     def _advance_agent_selection(self, current: Optional[str]) -> None:
         if not self.agents:
             self.agent_selection = None
@@ -331,6 +349,30 @@ class PettingZooAECAdapter(AECEnv):
             self.agent_selection = self.agents[(index + 1) % len(self.agents)]
             return
         self.agent_selection = self.agents[0]
+
+    def _resume_after_dead_step(self, removed_index: int) -> None:
+        """Keep ``agent_selection`` on a remaining agent after a dead ``step(None)``.
+
+        PettingZoo's ``_was_dead_step`` restores ``_skip_agent_selection`` only
+        when that field was set. If it was left unset, or saved as the agent
+        being removed, selection can still name a retired ID. Fall back to the
+        next remaining agent in round-robin order from the removed index.
+        """
+        if not self.agents:
+            self.agent_selection = None
+            self._skip_agent_selection = None
+            return
+        if self.agent_selection in self.agents:
+            return
+        start = removed_index % len(self.agents)
+        for offset in range(len(self.agents)):
+            candidate = self.agents[(start + offset) % len(self.agents)]
+            if not self._agent_is_done(candidate):
+                self.agent_selection = candidate
+                self._skip_agent_selection = None
+                return
+        self.agent_selection = self.agents[start]
+        self._skip_agent_selection = None
 
     def _rebuild_from_environment(self) -> None:
         self.possible_agents = []
@@ -398,13 +440,24 @@ class PettingZooAECAdapter(AECEnv):
 
         self._sync_population()
         agent = self.agent_selection
-        if self.terminations.get(agent, False) or self.truncations.get(agent, False):
+        if agent not in self.agents:
+            self._advance_agent_selection(agent)
+            return
+        if self._agent_is_done(agent):
+            # _was_dead_step only resumes a live agent through _skip_agent_selection.
+            # Seed that field with the next live agent so a single death, or a drain
+            # of several simultaneous deaths, cannot leave selection on a removed ID.
+            if self._skip_agent_selection is None:
+                self._skip_agent_selection = self._next_live_agent_after(agent)
+            removed_index = self.agents.index(agent)
             self._was_dead_step(action)
-            if not self.agents:
-                self.agent_selection = None
+            self._resume_after_dead_step(removed_index)
             return
 
-        env_id = self._aec_to_env[agent]
+        env_id = self._aec_to_env.get(agent)
+        if env_id is None:
+            self._advance_agent_selection(agent)
+            return
         self.env.agent_selection = env_id
         env_action = None if action is None else int(action)
 

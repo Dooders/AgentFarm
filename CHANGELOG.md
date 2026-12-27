@@ -38,6 +38,10 @@ Baseline packaged release at `0.1.0`. Detailed history is captured in the dated 
 
 #### Added
 
+- **PettingZoo AEC adapter** — `farm.core.pettingzoo_adapter` wraps
+  `Environment` for PettingZoo callers. See
+  [PettingZoo AEC adapter](docs/guides/pettingzoo-adapter.md).
+
 - **Per-run `observation.channels`** — a simulation can fix which observation
   channels are active. After #1300, `None` (the default) resolves to the six
   default active channels. The environment builds a compact registry with
@@ -77,6 +81,11 @@ Baseline packaged release at `0.1.0`. Detailed history is captured in the dated 
   (`DAMAGE_HEAT`, `TRAILS`, `ALLY_SIGNAL`) when those channels are enabled,
   matching `Environment._get_observation()`. Default six-channel runs skip
   those reads.
+- **Intrinsic-goals default is five replicates** — `num_replicates` now
+  defaults to `5` instead of `1`. Default runs take about 5× as long, write
+  each replicate into a `rep_XX/` subdirectory instead of a flat
+  `output_dir`, and turn on aggregate statistics. Pass `--num-replicates 1`
+  to keep the old single-run layout.
 
 #### Performance
 
@@ -116,6 +125,18 @@ Baseline packaged release at `0.1.0`. Detailed history is captured in the dated 
 - **DQN accepts 2D non-spatial observation shapes** — `AdaptiveQNet` sizes its
   linear input from the full flattened observation and batches tensors such as
   `(4, 3)` or `(B, 4, 3)` instead of assuming `observation_shape[0]` features.
+- **PettingZoo adapter resumes after mid-episode death (#1314)** — after a
+  dead agent's final `step(None)`, `PettingZooAECAdapter` now advances
+  `agent_selection` to the next live agent. Simultaneous deaths drain each
+  `step(None)` and then resume on a remaining live agent, so the standard
+  `agent_iter()` / `last()` loop no longer raises `KeyError`.
+
+#### Docs
+
+- **PettingZoo AEC adapter guide** — documents `make_pettingzoo_environment`,
+  `agent_<n>` ID remapping, and off-turn death-reward semantics.
+- **Intrinsic-goals replication layout** — notes that the default five
+  replicates write `rep_XX/` subdirectories.
 
 ---
 

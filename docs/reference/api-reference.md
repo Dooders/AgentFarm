@@ -7,13 +7,20 @@ High-level map of major entry points in AgentFarm. For authoritative signatures,
 A quick map of core modules and primary entry points:
 
 ### farm/core/environment.py
-- Environment (PettingZoo AEC): orchestrates the simulation
+- Environment: orchestrates the simulation
   - action_space(agent?): Discrete action space (dynamic mapping)
   - observation_space(agent?): Box observation space (channels, (C, S, S))
-  - reset(seed?, options?): initializes resources, PettingZoo state
-  - step(action?): AEC-compliant step; updates once per cycle
+  - reset(seed?, options?): initializes resources and agent state
+  - step(action?): Gymnasium-style 5-tuple; updates once per cycle and removes dead agents
   - get_nearby_agents/resources, get_nearest_resource: spatial queries
   - update(): cycle-level updates (regeneration, metrics, time)
+
+### farm/core/pettingzoo_adapter.py
+- `make_pettingzoo_environment` / `PettingZooAECAdapter`: AEC wrapper around `Environment`
+  - remaps agent IDs to `agent_<n>`
+  - keeps terminated agents until `step(None)`
+  - credits off-turn death rewards through `last()`
+  - see [PettingZoo AEC adapter](../guides/pettingzoo-adapter.md)
 
 ### farm/core/state.py
 - BaseState: abstract interface for to_tensor/to_dict
