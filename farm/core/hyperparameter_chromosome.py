@@ -18,7 +18,7 @@ from dataclasses import dataclass
 from enum import Enum
 from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple, Union
 
-from farm.core.channels import NUM_CHANNELS
+from farm.core.channels import NUM_CHANNELS, resolve_observation_channels
 
 
 def validate_non_negative_mapping(label: str, mapping: Mapping[str, float]) -> None:
@@ -535,6 +535,44 @@ def observation_radius_from_sources(
         if radius is not None:
             return radius
     return DEFAULT_OBSERVATION_RADIUS
+
+
+def observation_num_channels_from_sources(
+    *,
+    environment: Any = None,
+    config: Any = None,
+) -> int:
+    """Resolve the observation channel count from an environment or config.
+
+    Falls back to :data:`NUM_CHANNELS` when neither source exposes a usable
+    channel set.
+    """
+    if environment is not None:
+        count = getattr(environment, "num_observation_channels", None)
+        if isinstance(count, int) and not isinstance(count, bool) and count > 0:
+            return count
+        observation_config = getattr(environment, "observation_config", None)
+        resolved = _channel_count_from_observation(observation_config)
+        if resolved is not None:
+            return resolved
+    if config is not None:
+        resolved = _channel_count_from_observation(getattr(config, "observation", None))
+        if resolved is not None:
+            return resolved
+    return NUM_CHANNELS
+
+
+def _channel_count_from_observation(observation: Any) -> Optional[int]:
+    """Return a usable channel count from an observation config, if present."""
+    channels = getattr(observation, "channels", None)
+    if channels is None:
+        return None
+    if isinstance(channels, (str, bytes)) or not isinstance(channels, (list, tuple)):
+        return None
+    try:
+        return len(resolve_observation_channels(channels))
+    except (TypeError, ValueError):
+        return None
 
 
 

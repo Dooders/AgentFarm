@@ -14,6 +14,7 @@ import torch
 
 from farm.core.agent.config.component_configs import PerceptionConfig
 from farm.core.agent.services import AgentServices
+from farm.core.channels import ChannelRegistry
 from farm.core.geometry import discretize_position_continuous
 from farm.core.observations import AgentObservation, ObservationConfig
 from farm.core.perception import PerceptionData
@@ -84,7 +85,13 @@ class PerceptionComponent(AgentComponent):
             and hasattr(core.environment, "observation_config")
             and core.environment.observation_config
         ):
-            self.agent_observation = AgentObservation(core.environment.observation_config)
+            channel_registry = getattr(core.environment, "channel_registry", None)
+            if not isinstance(channel_registry, ChannelRegistry):
+                channel_registry = None
+            self.agent_observation = AgentObservation(
+                core.environment.observation_config,
+                channel_registry,
+            )
         else:
             logger.warning("Environment has no observation_config - observation system not initialized")
             self.agent_observation = None
