@@ -405,6 +405,26 @@ def test_legacy_thirteen_channel_checkpoint_restores_zero_goal_and_landmark_plan
 
 
 @pytest.mark.unit
+def test_modern_goal_checkpoint_without_world_source_still_raises():
+    channels = list(DEFAULT_OBSERVATION_CHANNELS) + ["GOAL"]
+    payload = {
+        "simulation_id": "modern-goal-resume",
+        "observation_channels": channels,
+        "resources": [],
+        "agents": [],
+    }
+    config = _sim_config(channels=channels)
+    with pytest.raises(ValueError, match="GOAL.*world source"):
+        restore_environment_from_checkpoint(
+            payload,
+            config=config,
+            path=None,
+            policy=None,
+            policy_rng=None,
+        )
+
+
+@pytest.mark.unit
 def test_legacy_checkpoint_without_observation_channels_restores_default_set():
     config = _sim_config(channels=None)
     payload = {

@@ -15,7 +15,9 @@ from farm.core.observations import (
     ObservationConfig,
     StorageMode,
     make_disk_mask,
+    reproject_egocentric_plane,
     shift_egocentric_plane,
+    world_cell_to_local_index,
 )
 
 STORAGE_MODES = [StorageMode.HYBRID, StorageMode.DENSE]
@@ -223,6 +225,104 @@ def test_reset_clears_known_empty_pose_and_memory():
 
 
 @pytest.mark.unit
+def test_in_place_turn_does_not_corrupt_known_empty_memory():
+    config = ObservationConfig(R=3, fov_radius=3, gamma_known=0.98)
+    observation = AgentObservation(config)
+    world = _empty_world()
+    first = _observe(observation, world, (10, 10), orientation=0.0).clone()
+    turned = _observe(observation, world, (10, 10), orientation=90.0).clone()
+    expected = reproject_egocentric_plane(
+        first[Channel.KNOWN_EMPTY],
+        (10, 10),
+        0.0,
+        (10, 10),
+        90.0,
+    ) * config.gamma_known
+    currently_visible_empty = turned[Channel.VISIBILITY] > 0.5
+    expected[currently_visible_empty] = 1.0
+    torch.testing.assert_close(turned[Channel.KNOWN_EMPTY], expected)
+    # Remembered cells must survive the turn instead of being overwritten by a
+    # shared rot90 view.
+    assert first[Channel.KNOWN_EMPTY, 3, 3] == pytest.approx(1.0)
+    assert turned[Channel.KNOWN_EMPTY].max() == pytest.approx(1.0)
+
+
+@pytest.mark.unit
+def test_diagonal_orientation_keeps_known_empty_aligned_with_world_cells():
+    config = ObservationConfig(R=3, fov_radius=3, gamma_known=0.98)
+    observation = AgentObservation(config)
+    world = _empty_world()
+    first = _observe(observation, world, (10, 10), orientation=45.0).clone()
+    assert world_cell_to_local_index(10, 12, (10, 10), 45.0, 3) == (2, 4)
+    assert world_cell_to_local_index(10, 12, (10, 11), 45.0, 3) == (2, 4)
+
+    second = _observe(observation, world, (10, 11), orientation=45.0).clone()
+    expected = reproject_egocentric_plane(
+        first[Channel.KNOWN_EMPTY],
+        (10, 10),
+        45.0,
+        (10, 11),
+        45.0,
+    ) * config.gamma_known
+    currently_visible_empty = second[Channel.VISIBILITY] > 0.5
+    expected[currently_visible_empty] = 1.0
+    torch.testing.assert_close(second[Channel.KNOWN_EMPTY], expected)
+    # The world cell stays at local (2, 4) after the +x step, so decayed memory
+    # remains there unless the cell is visible again.
+    if second[Channel.VISIBILITY, 2, 4] <= 0.5:
+        assert second[Channel.KNOWN_EMPTY, 2, 4] == pytest.approx(
+            first[Channel.KNOWN_EMPTY, 2, 4] * config.gamma_known
+        )
+
+
+@pytest.mark.unit
+def test_diagonal_reprojection_keeps_unmapped_local_memory():
+    plane = torch.zeros(7, 7)
+    plane[0, 1] = 1.0
+    aligned = reproject_egocentric_plane(plane, (10, 10), 45.0, (10, 11), 45.0)
+    assert float(aligned.max()) == pytest.approx(1.0)
+    assert int(torch.count_nonzero(aligned)) == 1
+
+
+@pytest.mark.unit
+def test_reprojection_matches_python_handler_rounding_at_thirty_degrees():
+    radius = 6
+    plane = torch.zeros(13, 13)
+    previous = world_cell_to_local_index(13, 20, (20, 20), 30.0, radius)
+    current = world_cell_to_local_index(13, 20, (20, 21), 30.0, radius)
+    assert previous is not None
+    plane[previous] = 1.0
+    aligned = reproject_egocentric_plane(plane, (20, 20), 30.0, (20, 21), 30.0)
+    if current is None:
+        assert float(aligned.max()) == pytest.approx(0.0)
+    else:
+        assert aligned[current] == pytest.approx(1.0)
+
+
+@pytest.mark.unit
+def test_failed_perceive_records_pose_before_retry_shift():
+    config = ObservationConfig(R=3, fov_radius=3, gamma_known=0.98)
+    observation = AgentObservation(config)
+    world = _empty_world()
+    first = _observe(observation, world, (10, 10)).clone()
+
+    def _boom():
+        raise RuntimeError("perception failed after alignment")
+
+    observation.decay_dynamics = _boom
+    with pytest.raises(RuntimeError, match="perception failed after alignment"):
+        _observe(observation, world, (10, 11))
+    assert observation._previous_world_pos == (10, 11)
+
+    del observation.decay_dynamics
+    second = _observe(observation, world, (10, 11)).clone()
+    expected = shift_egocentric_plane(first[Channel.KNOWN_EMPTY], dy=0, dx=1) * config.gamma_known
+    currently_visible_empty = second[Channel.VISIBILITY] > 0.5
+    expected[currently_visible_empty] = 1.0
+    torch.testing.assert_close(second[Channel.KNOWN_EMPTY], expected)
+
+
+@pytest.mark.unit
 def test_orientation_rotates_shift_into_local_frame():
     config = ObservationConfig(R=3, fov_radius=3, gamma_known=0.98)
     observation = AgentObservation(config)
@@ -326,11 +426,16 @@ def test_environment_reset_clears_perception_known_empty_pose():
         agent.position = (9.0, 8.0)
         perception.get_observation_tensor()
         assert perception.agent_observation._previous_world_pos is not None
+        agent._create_observation()
+        assert agent._obs_cache_valid
         env.reset()
         assert perception.agent_observation._previous_world_pos is None
         assert torch.count_nonzero(
             perception.agent_observation.tensor()[env.channel_registry.get_index("KNOWN_EMPTY")]
         ) == 0
+        assert agent._obs_cache_valid is False
+        assert perception._spatial_cache["resources"] is None
+        assert perception._spatial_cache["agents"] is None
     finally:
         env.cleanup()
 

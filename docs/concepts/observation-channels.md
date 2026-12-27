@@ -164,7 +164,7 @@ The system supports three fundamental channel behaviors that determine how infor
 
 - **Storage**: Sparse points with exponential decay
 - **Behavior**: Dynamic (gamma typically 0.95-0.98)
-- **Egocentric shift**: When the agent moves, persisted cells translate by `(-dx, -dy)` in the local window
+- **Egocentric shift**: When the agent moves or turns, persisted cells are reprojected into the current local window so they stay aligned with world cells
 - **Purpose**: Exploration optimization and memory
 
 ### Navigation Channels
@@ -436,7 +436,7 @@ A simulation can fix which observation channels are active for that run through 
 
 ### Default
 
-`None` (or omitting the field) means the six default active channels: `SELF_HP`, `ALLIES_HP`, `ENEMIES_HP`, `RESOURCES`, `VISIBILITY`, and `KNOWN_EMPTY`. The global registry still holds all 13 built-in handlers. The environment resolves the list once at construction and keeps it for the whole run. Enabling `GOAL` or `LANDMARKS` without a configured world source raises `ValueError`. Set `observation.goal_world_pos` (or `goals`) and `observation.landmarks_world` (or `landmarks`) to fill those planes. Pre-#1300 checkpoints that stored all 13 registry names restore with `GOAL`/`LANDMARKS` left as zero planes and a warning when no world source is configured.
+`None` (or omitting the field) means the six default active channels: `SELF_HP`, `ALLIES_HP`, `ENEMIES_HP`, `RESOURCES`, `VISIBILITY`, and `KNOWN_EMPTY`. The global registry still holds all 13 built-in handlers. The environment resolves the list once at construction and keeps it for the whole run. Enabling `GOAL` or `LANDMARKS` without a configured world source raises `ValueError`. Set `observation.goal_world_pos` (or `goals`) and `observation.landmarks_world` (or `landmarks`) to fill those planes. Pre-#1300 checkpoints that stored all 13 registry names restore with `GOAL`/`LANDMARKS` left as zero planes and a warning when no world source is configured. Other saved channel lists still require a usable world source.
 
 ```python
 from farm.core.observations import ObservationConfig

@@ -99,6 +99,13 @@ Baseline packaged release at `0.1.0`. Detailed history is captured in the dated 
   source rebuild with those planes left at zero and a warning, instead of
   raising `ValueError`. Configured `goal_world_pos` / `landmarks_world` values
   are forwarded by `Environment._get_observation()` and learning perception.
+- **Observation review fixes** — `KNOWN_EMPTY` reprojects from world cells so
+  diagonal movement does not drift; in-place turns no longer share a `rot90`
+  view with the live plane. Landmark importance must be finite and in `[0, 1]`.
+  Direct `perceive_world` callers still accumulate landmarks unless
+  `replace_landmarks_world=True`. Modern custom checkpoints that enable `GOAL`
+  or `LANDMARKS` still require a world source. Environment reset also clears
+  the agent observation cache and perception spatial-query cache.
 - **Persistent RL training failures back off** — a failed non-terminal update
   now waits `train_freq` stores before retrying, so a stuck `sample()`, target,
   or `policy.learn()` error no longer resamples and logs on every simulation

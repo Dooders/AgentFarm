@@ -79,10 +79,15 @@ from typing import Any, Dict, List, Optional, Set, Tuple
 
 import torch
 import torch.nn.functional as F
-
 from pydantic import BaseModel, Field, field_validator
 
-from farm.core.channels import ChannelBehavior, ChannelRegistry, get_channel_registry
+from farm.core.channels import (
+    ChannelBehavior,
+    ChannelRegistry,
+    coerce_goal_world_pos,
+    coerce_landmarks_world,
+    get_channel_registry,
+)
 from farm.core.observation_render import ObservationRenderer
 from farm.core.spatial import SpatialIndex
 from farm.utils.logging import get_logger
@@ -397,14 +402,14 @@ class ObservationConfig(BaseModel):
         default=None,
         description="Alias world source for GOAL: a (y, x) position or a sequence of positions",
     )
-    landmarks_world: Optional[List[Any]] = Field(
+    landmarks_world: Optional[Any] = Field(
         default=None,
         description=(
             "Landmark world source used when LANDMARKS is enabled: "
             "(y, x) or (y, x, importance) entries"
         ),
     )
-    landmarks: Optional[List[Any]] = Field(
+    landmarks: Optional[Any] = Field(
         default=None,
         description="Alias world source for LANDMARKS",
     )
@@ -494,6 +499,28 @@ class ObservationConfig(BaseModel):
             return dtype
         return v
 
+    @field_validator("goal_world_pos", "goals", mode="before")
+    @classmethod
+    def normalize_goal_world_source(cls, value):
+        """Store GOAL aliases as built-in ``(y, x)`` coordinates when usable."""
+        if value is None:
+            return None
+        coerced = coerce_goal_world_pos(value)
+        if coerced is not None:
+            return coerced
+        return value
+
+    @field_validator("landmarks_world", "landmarks", mode="before")
+    @classmethod
+    def normalize_landmarks_world_source(cls, value):
+        """Store LANDMARKS aliases as built-in ``(y, x, importance)`` tuples."""
+        if value is None:
+            return None
+        coerced = coerce_landmarks_world(value)
+        if coerced:
+            return coerced
+        return value
+
     @property
     def torch_dtype(self) -> torch.dtype:
         """Get the torch dtype for tensor operations."""
@@ -506,7 +533,7 @@ class ObservationConfig(BaseModel):
         size = 2 * self.R + 1
         return (size, size)
 
-    model_config = {"arbitrary_types_allowed": True}
+    model_config = {"arbitrary_types_allowed": True, "validate_assignment": True}
 
 
 def resolve_observation_config(config: Any | None) -> ObservationConfig:
@@ -916,6 +943,137 @@ def world_delta_to_local(dy: float, dx: float, orientation: float) -> Tuple[int,
     return int(round(local_dy)), int(round(local_dx))
 
 
+def _world_offset_to_local(dy: float, dx: float, orientation: float) -> Tuple[float, float]:
+    """Map a world ``(dy, dx)`` offset into continuous local ``(y, x)``."""
+    angle = float(orientation or 0.0) % 360.0
+    if angle == 0.0:
+        return float(dy), float(dx)
+    radians = math.radians(angle)
+    cos_a = math.cos(radians)
+    sin_a = math.sin(radians)
+    local_dx = float(dx) * cos_a + float(dy) * sin_a
+    local_dy = -float(dx) * sin_a + float(dy) * cos_a
+    return local_dy, local_dx
+
+
+def world_cell_to_local_index(
+    world_y: int,
+    world_x: int,
+    agent_world_pos: Tuple[int, int],
+    orientation: float,
+    radius: int,
+) -> Optional[Tuple[int, int]]:
+    """Project a world cell into the egocentric window, or ``None`` if outside."""
+    local_dy, local_dx = _world_offset_to_local(
+        int(world_y) - int(agent_world_pos[0]),
+        int(world_x) - int(agent_world_pos[1]),
+        orientation,
+    )
+    local_y = int(round(radius + local_dy))
+    local_x = int(round(radius + local_dx))
+    size = 2 * int(radius) + 1
+    if 0 <= local_y < size and 0 <= local_x < size:
+        return local_y, local_x
+    return None
+
+
+def _local_offset_to_world(local_dy: float, local_dx: float, orientation: float) -> Tuple[float, float]:
+    """Invert ``_world_offset_to_local`` back into a world ``(dy, dx)`` offset."""
+    angle = float(orientation or 0.0) % 360.0
+    if angle == 0.0:
+        return float(local_dy), float(local_dx)
+    radians = math.radians(angle)
+    cos_a = math.cos(radians)
+    sin_a = math.sin(radians)
+    world_dx = float(local_dx) * cos_a - float(local_dy) * sin_a
+    world_dy = float(local_dx) * sin_a + float(local_dy) * cos_a
+    return world_dy, world_dx
+
+
+def _store_reprojected_value(plane: torch.Tensor, local_y: int, local_x: int, value: torch.Tensor) -> None:
+    """Write ``value`` into ``plane`` when the local index is inside the window."""
+    size = int(plane.shape[-1])
+    if 0 <= local_y < size and 0 <= local_x < size:
+        plane[local_y, local_x] = torch.maximum(plane[local_y, local_x], value)
+
+
+def reproject_egocentric_plane(
+    plane: torch.Tensor,
+    previous_world_pos: Tuple[int, int],
+    previous_orientation: float,
+    current_world_pos: Tuple[int, int],
+    current_orientation: float,
+) -> torch.Tensor:
+    """Resample persisted egocentric memory into the current agent window.
+
+    Integer world cells are projected with the same Python rounding used by
+    entity handlers, so remembered values stay aligned with the live world
+    projection. Local cells that are not the image of any integer world cell
+    are carried forward by inverting the previous pose, which keeps diagonal
+    memory from being dropped.
+    """
+    size = int(plane.shape[-1])
+    radius = size // 2
+    aligned = torch.zeros_like(plane)
+    reach = int(math.ceil(radius * math.sqrt(2.0))) + 1
+    prev_y, prev_x = int(previous_world_pos[0]), int(previous_world_pos[1])
+    curr_y, curr_x = int(current_world_pos[0]), int(current_world_pos[1])
+    mapped_previous: set[Tuple[int, int]] = set()
+
+    for world_y in range(min(prev_y, curr_y) - reach, max(prev_y, curr_y) + reach + 1):
+        for world_x in range(min(prev_x, curr_x) - reach, max(prev_x, curr_x) + reach + 1):
+            previous_local = world_cell_to_local_index(
+                world_y,
+                world_x,
+                (prev_y, prev_x),
+                previous_orientation,
+                radius,
+            )
+            if previous_local is None:
+                continue
+            mapped_previous.add(previous_local)
+            current_local = world_cell_to_local_index(
+                world_y,
+                world_x,
+                (curr_y, curr_x),
+                current_orientation,
+                radius,
+            )
+            if current_local is None:
+                continue
+            _store_reprojected_value(
+                aligned,
+                current_local[0],
+                current_local[1],
+                plane[previous_local],
+            )
+
+    for prev_local_y in range(size):
+        for prev_local_x in range(size):
+            if (prev_local_y, prev_local_x) in mapped_previous:
+                continue
+            value = plane[prev_local_y, prev_local_x]
+            if float(value) == 0.0:
+                continue
+            world_dy, world_dx = _local_offset_to_world(
+                prev_local_y - radius,
+                prev_local_x - radius,
+                previous_orientation,
+            )
+            local_dy, local_dx = _world_offset_to_local(
+                (prev_y + world_dy) - curr_y,
+                (prev_x + world_dx) - curr_x,
+                current_orientation,
+            )
+            _store_reprojected_value(
+                aligned,
+                int(round(radius + local_dy)),
+                int(round(radius + local_dx)),
+                value,
+            )
+    return aligned
+
+
 def rotate_egocentric_plane(plane: torch.Tensor, delta_clockwise: float) -> torch.Tensor:
     """Rotate an egocentric plane so a new facing direction stays "up".
 
@@ -931,7 +1089,9 @@ def rotate_egocentric_plane(plane: torch.Tensor, delta_clockwise: float) -> torc
         turns = int(round(delta / 90.0)) % 4
         if turns == 0:
             return plane
-        return torch.rot90(plane, k=turns, dims=(0, 1))
+        # ``rot90`` returns a view that shares storage with ``plane``. Clone so a
+        # later in-place copy cannot overwrite values before they are read.
+        return torch.rot90(plane, k=turns, dims=(0, 1)).clone()
     return rotate_local_grid(plane, delta)
 
 
@@ -1535,25 +1695,25 @@ class AgentObservation:
             return
 
         prev_y, prev_x = self._previous_world_pos
-        world_dy = int(agent_world_pos[0]) - int(prev_y)
-        world_dx = int(agent_world_pos[1]) - int(prev_x)
         orientation = float(agent_orientation or 0.0) % 360.0
         previous_orientation = float(self._previous_orientation or 0.0) % 360.0
-        local_dy, local_dx = world_delta_to_local(world_dy, world_dx, orientation)
-        orientation_delta = (orientation - previous_orientation) % 360.0
-        orientation_changed = orientation_delta != 0.0
-        if local_dy == 0 and local_dx == 0 and not orientation_changed:
+        pose_unchanged = (
+            int(agent_world_pos[0]) == int(prev_y)
+            and int(agent_world_pos[1]) == int(prev_x)
+            and orientation == previous_orientation
+        )
+        if pose_unchanged:
             return
 
         self._sync_known_empty_plane(known_empty_idx)
         plane = self.dense_cache[known_empty_idx]
-        aligned = plane
-        if orientation_changed:
-            aligned = rotate_egocentric_plane(aligned, orientation_delta)
-        if local_dy != 0 or local_dx != 0:
-            aligned = shift_egocentric_plane(aligned, local_dy, local_dx)
-        elif aligned is plane:
-            return
+        aligned = reproject_egocentric_plane(
+            plane,
+            (int(prev_y), int(prev_x)),
+            previous_orientation,
+            (int(agent_world_pos[0]), int(agent_world_pos[1])),
+            orientation,
+        )
         self._store_dense_plane(known_empty_idx, aligned)
 
     def _decay_sparse_channel(self, channel_idx: int, decay_factor: float):
@@ -1903,7 +2063,6 @@ class AgentObservation:
         allies: Optional[List[Tuple[int, int, float]]] = None,  # (y,x,hp01)
         enemies: Optional[List[Tuple[int, int, float]]] = None,  # (y,x,hp01)
         goal_world_pos: Optional[Tuple[int, int]] = None,  # (y,x) or None
-        landmarks_world: Optional[List[Tuple[int, int, float]]] = None,  # (y,x,importance)
         recent_damage_world: Optional[
             List[Tuple[int, int, float]]
         ] = None,  # events within last tick
@@ -1917,6 +2076,8 @@ class AgentObservation:
         agent_object: Optional[object] = None,
         agent_orientation: float = 0.0,
         world_shape: tuple[int, int] | None = None,  # (H, W) of the world grid
+        landmarks_world: Optional[List[Tuple[int, int, float]]] = None,  # (y,x,importance)
+        replace_landmarks_world: bool = False,
         **kwargs,  # Additional data for custom channels
     ):
         """
@@ -1945,7 +2106,6 @@ class AgentObservation:
             enemies: List of (y, x, hp01) tuples for visible enemies. If None and spatial_index
                     is provided, will be computed automatically.
             goal_world_pos: Goal position in world coordinates (y, x), or None.
-            landmarks_world: Landmark positions as (y, x, importance) tuples, or None.
             recent_damage_world: List of (y, x, intensity) tuples for recent damage events
                                 that occurred within the last tick.
             ally_signals_world: List of (y, x, intensity01) tuples for ally communication signals.
@@ -1959,6 +2119,11 @@ class AgentObservation:
                         be either a pre-cropped (2R+1, 2R+1) window or exactly this shape;
                         any other shape raises ``ValueError`` instead of being cropped as
                         if it were the world.
+            landmarks_world: Landmark positions as (y, x, importance) tuples, or None.
+            replace_landmarks_world: When True, clear the LANDMARKS plane before writing
+                        ``landmarks_world``. Environment and perception paths use this so a
+                        configured world layout is rewritten from coordinates each tick.
+                        Direct callers leave this False so successive landmark lists accumulate.
             **kwargs: Additional keyword arguments passed to custom channel handlers.
 
         Raises:
@@ -1973,12 +2138,16 @@ class AgentObservation:
         )
 
         self._align_known_empty_for_movement(agent_world_pos, float(agent_orientation or 0.0))
+        # Record the pose immediately so a later handler failure cannot shift
+        # already-aligned KNOWN_EMPTY memory a second time on the next tick.
+        self._previous_world_pos = (int(agent_world_pos[0]), int(agent_world_pos[1]))
+        self._previous_orientation = float(agent_orientation or 0.0) % 360.0
         self.decay_dynamics()
         self.clear_instant()
         # Configured world landmarks are rewritten from world coordinates each
         # tick. LANDMARKS is otherwise persistent, so clear the previous
         # egocentric projection before writing the current layout.
-        if landmarks_world is not None:
+        if replace_landmarks_world and landmarks_world is not None:
             try:
                 self._clear_sparse_channel(self.registry.get_index("LANDMARKS"))
             except KeyError:
@@ -2033,8 +2202,6 @@ class AgentObservation:
 
         # Known-empty update (special case that depends on other channels)
         self.update_known_empty()
-        self._previous_world_pos = (int(agent_world_pos[0]), int(agent_world_pos[1]))
-        self._previous_orientation = float(agent_orientation or 0.0) % 360.0
         # The live dense buffer is now current for this tick.
         self.cache_dirty = False
 

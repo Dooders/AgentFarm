@@ -757,10 +757,13 @@ def _as_sequence(value: Any) -> Optional[List[Any]]:
 
 
 def _as_real(value: Any) -> Optional[float]:
-    """Return ``value`` as a float when it is a non-bool real number."""
+    """Return ``value`` as a float when it is a finite non-bool real number."""
     if isinstance(value, bool) or not isinstance(value, Real):
         return None
-    return float(value)
+    number = float(value)
+    if not math.isfinite(number):
+        return None
+    return number
 
 
 def coerce_goal_world_pos(value: Any) -> Optional[Tuple[int, int]]:
@@ -799,7 +802,7 @@ def coerce_landmarks_world(value: Any) -> List[Tuple[int, int, float]]:
         if y is None or x is None:
             continue
         importance = _as_real(coords[2]) if len(coords) >= 3 else 1.0
-        if importance is None:
+        if importance is None or importance < 0.0 or importance > 1.0:
             continue
         landmarks.append((int(y), int(x), float(importance)))
     return landmarks

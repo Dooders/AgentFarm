@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import json
+
 import numpy as np
 import pytest
 import torch
@@ -14,6 +16,7 @@ from farm.core.channels import (
     DEFAULT_OBSERVATION_CHANNELS,
     NUM_CHANNELS,
     coerce_goal_world_pos,
+    coerce_landmarks_world,
     get_channel_registry,
     registered_channel_names,
     resolve_observation_channels,
@@ -184,6 +187,10 @@ def test_configured_landmarks_world_populates_landmarks_plane():
 def test_numpy_goal_world_pos_populates_goal_plane():
     assert coerce_goal_world_pos(np.array([8, 6])) == (8, 6)
     assert coerce_goal_world_pos((np.int64(8), np.int64(6))) == (8, 6)
+    assert coerce_goal_world_pos((float("nan"), 6)) is None
+    assert coerce_landmarks_world([(6, 8, float("nan"))]) == []
+    assert coerce_landmarks_world([(6, 8, 1.5)]) == []
+    assert coerce_landmarks_world([(6, 8, 0.75)]) == [(6, 8, 0.75)]
 
     channels = list(DEFAULT_OBSERVATION_CHANNELS) + ["GOAL"]
     config = _sim_config(channels=channels)
@@ -194,6 +201,9 @@ def test_numpy_goal_world_pos_populates_goal_plane():
         env.observation_config.goal_world_pos = None
         env.config.observation.goals = np.array([8, 6])
         env.config.observation.goal_world_pos = None
+        serialized = env.config.to_dict()
+        json.dumps(serialized)
+        assert serialized["observation"]["goals"] in ((8, 6), [8, 6])
         agent = _add_learning_agent(env)
         env.spatial_index.update()
         observed = np.ascontiguousarray(env.observe(agent.agent_id))
@@ -239,3 +249,48 @@ def test_direct_perceive_world_still_accepts_goal_and_landmarks():
     assert tensor.shape[0] == NUM_CHANNELS
     assert tensor[observation.registry.get_index("GOAL"), 4, 4].item() == pytest.approx(1.0)
     assert tensor[observation.registry.get_index("LANDMARKS"), 3, 5].item() == pytest.approx(1.0)
+
+
+@pytest.mark.unit
+def test_direct_perceive_world_accumulates_landmarks_unless_replace_is_set():
+    observation = AgentObservation(ObservationConfig(R=3, fov_radius=3, storage_mode="dense"))
+    world = torch.zeros(8, 8)
+    kwargs = dict(
+        world_layers={"RESOURCES": world, "OBSTACLES": world},
+        agent_world_pos=(4, 4),
+        self_hp01=1.0,
+        allies=[],
+        enemies=[],
+    )
+    observation.perceive_world(**kwargs, landmarks_world=[(6, 4, 0.6)])
+    observation.perceive_world(**kwargs, landmarks_world=[(4, 6, 0.8)])
+    landmarks = observation.tensor()[observation.registry.get_index("LANDMARKS")]
+    assert landmarks[5, 3].item() == pytest.approx(0.6)
+    assert landmarks[3, 5].item() == pytest.approx(0.8)
+
+    observation.perceive_world(
+        **kwargs,
+        landmarks_world=[(4, 6, 0.8)],
+        replace_landmarks_world=True,
+    )
+    replaced = observation.tensor()[observation.registry.get_index("LANDMARKS")]
+    assert replaced[5, 3].item() == pytest.approx(0.0)
+    assert replaced[3, 5].item() == pytest.approx(0.8)
+
+
+@pytest.mark.unit
+def test_perceive_world_positional_recent_damage_is_not_rebound_to_landmarks():
+    observation = AgentObservation(ObservationConfig(R=3, fov_radius=3, storage_mode="dense"))
+    world = torch.zeros(8, 8)
+    observation.perceive_world(
+        {"RESOURCES": world, "OBSTACLES": world},
+        (4, 4),
+        1.0,
+        [],
+        [],
+        None,
+        [(4, 4, 1.0)],
+    )
+    tensor = observation.tensor()
+    assert tensor[observation.registry.get_index("DAMAGE_HEAT"), 3, 3].item() == pytest.approx(1.0)
+    assert tensor[observation.registry.get_index("LANDMARKS"), 3, 3].item() == pytest.approx(0.0)
