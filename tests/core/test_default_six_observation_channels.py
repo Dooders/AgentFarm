@@ -13,6 +13,7 @@ from farm.core.channels import (
     DEFAULT_NUM_OBSERVATION_CHANNELS,
     DEFAULT_OBSERVATION_CHANNELS,
     NUM_CHANNELS,
+    coerce_goal_world_pos,
     get_channel_registry,
     registered_channel_names,
     resolve_observation_channels,
@@ -163,8 +164,62 @@ def test_configured_landmarks_world_populates_landmarks_plane():
         landmark_idx = env.channel_registry.get_index("LANDMARKS")
         # Agent starts at (6, 6) with R=6, so world (6, 8) maps to local (6, 8).
         assert observed[landmark_idx, 6, 8] == pytest.approx(0.75)
+
+        agent.position = (6.0, 7.0)  # Agent positions are (x, y)
+        env.spatial_index.update()
+        moved = np.ascontiguousarray(env.observe(agent.agent_id))
+        live = (
+            agent.get_component("perception").get_observation_tensor().detach().cpu().numpy()
+        )
+        # After moving to world (y, x) = (7, 6), landmark (6, 8) maps to local (5, 8).
+        assert moved[landmark_idx, 5, 8] == pytest.approx(0.75)
+        assert moved[landmark_idx, 6, 8] == pytest.approx(0.0)
+        assert live[landmark_idx, 5, 8] == pytest.approx(0.75)
+        assert live[landmark_idx, 6, 8] == pytest.approx(0.0)
     finally:
         env.cleanup()
+
+
+@pytest.mark.unit
+def test_numpy_goal_world_pos_populates_goal_plane():
+    assert coerce_goal_world_pos(np.array([8, 6])) == (8, 6)
+    assert coerce_goal_world_pos((np.int64(8), np.int64(6))) == (8, 6)
+
+    channels = list(DEFAULT_OBSERVATION_CHANNELS) + ["GOAL"]
+    config = _sim_config(channels=channels)
+    config.observation.goal_world_pos = (8, 6)
+    env = _make_env(config)
+    try:
+        env.observation_config.goals = np.array([8, 6])
+        env.observation_config.goal_world_pos = None
+        env.config.observation.goals = np.array([8, 6])
+        env.config.observation.goal_world_pos = None
+        agent = _add_learning_agent(env)
+        env.spatial_index.update()
+        observed = np.ascontiguousarray(env.observe(agent.agent_id))
+        goal_idx = env.channel_registry.get_index("GOAL")
+        assert observed[goal_idx, 8, 6] == pytest.approx(1.0)
+    finally:
+        env.cleanup()
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "channel,source_attr,source_value",
+    [
+        ("GOAL", "goals", []),
+        ("GOAL", "goals", True),
+        ("GOAL", "goals", "8,6"),
+        ("LANDMARKS", "landmarks_world", []),
+        ("LANDMARKS", "landmarks", True),
+    ],
+)
+def test_unusable_goal_or_landmarks_source_raises(channel, source_attr, source_value):
+    channels = list(DEFAULT_OBSERVATION_CHANNELS) + [channel]
+    config = _sim_config(channels=channels)
+    setattr(config.observation, source_attr, source_value)
+    with pytest.raises(ValueError, match=rf"{channel}.*world source"):
+        _make_env(config)
 
 
 @pytest.mark.unit

@@ -410,6 +410,7 @@ class ObservationConfig(BaseModel):
     )
     allow_missing_world_sources: bool = Field(
         default=False,
+        exclude=True,
         description=(
             "When True, GOAL/LANDMARKS may be enabled without a world source. "
             "Those planes stay zero and a warning is logged. Used when restoring "
@@ -1974,6 +1975,14 @@ class AgentObservation:
         self._align_known_empty_for_movement(agent_world_pos, float(agent_orientation or 0.0))
         self.decay_dynamics()
         self.clear_instant()
+        # Configured world landmarks are rewritten from world coordinates each
+        # tick. LANDMARKS is otherwise persistent, so clear the previous
+        # egocentric projection before writing the current layout.
+        if landmarks_world is not None:
+            try:
+                self._clear_sparse_channel(self.registry.get_index("LANDMARKS"))
+            except KeyError:
+                pass
 
         # Optionally derive allies/enemies from spatial index if not provided
         final_allies = allies

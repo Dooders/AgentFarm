@@ -18,7 +18,7 @@ from dataclasses import dataclass
 from typing import Any, Dict, List, Optional
 
 from farm.core.channels import (
-    observation_channel_world_source,
+    observation_channel_world_source_usable,
     resolve_observation_channels,
 )
 from farm.core.hyperparameter_chromosome import HyperparameterChromosome
@@ -375,7 +375,7 @@ def restore_environment_from_checkpoint(
             name
             for name in restored_channels
             if name in ("GOAL", "LANDMARKS")
-            and observation_channel_world_source(name, observation_config, config) is None
+            and not observation_channel_world_source_usable(name, observation_config, config)
         ]
         if missing_world_sources:
             # Pre-#1300 default runs stored all 13 registry names. Those
@@ -402,6 +402,15 @@ def restore_environment_from_checkpoint(
         simulation_id=simulation_id,
         seed=config.seed,
     )
+    # The bypass is only needed while this restored environment is created.
+    # Clear it so a later save or reused config cannot skip GOAL/LANDMARKS validation.
+    for observation in (
+        getattr(config, "observation", None),
+        getattr(environment, "observation_config", None),
+        getattr(getattr(environment, "config", None), "observation", None),
+    ):
+        if observation is not None and getattr(observation, "allow_missing_world_sources", False):
+            observation.allow_missing_world_sources = False
 
     if use_memory:
         if environment.db is not None:

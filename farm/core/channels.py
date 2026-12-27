@@ -54,6 +54,7 @@ from __future__ import annotations
 import math
 from abc import ABC, abstractmethod
 from enum import IntEnum
+from numbers import Real
 from typing import TYPE_CHECKING, Any, Dict, List, Optional, Sequence, Tuple
 
 import torch
@@ -755,6 +756,13 @@ def _as_sequence(value: Any) -> Optional[List[Any]]:
         return None
 
 
+def _as_real(value: Any) -> Optional[float]:
+    """Return ``value`` as a float when it is a non-bool real number."""
+    if isinstance(value, bool) or not isinstance(value, Real):
+        return None
+    return float(value)
+
+
 def coerce_goal_world_pos(value: Any) -> Optional[Tuple[int, int]]:
     """Normalize a GOAL world source to ``(y, x)``, or ``None``."""
     if value is None or value is True:
@@ -762,8 +770,11 @@ def coerce_goal_world_pos(value: Any) -> Optional[Tuple[int, int]]:
     items = _as_sequence(value)
     if items is None:
         return None
-    if len(items) >= 2 and all(isinstance(item, (int, float)) and not isinstance(item, bool) for item in items[:2]):
-        return (int(items[0]), int(items[1]))
+    if len(items) >= 2:
+        y = _as_real(items[0])
+        x = _as_real(items[1])
+        if y is not None and x is not None:
+            return (int(y), int(x))
     if items:
         return coerce_goal_world_pos(items[0])
     return None
@@ -776,15 +787,21 @@ def coerce_landmarks_world(value: Any) -> List[Tuple[int, int, float]]:
     items = _as_sequence(value)
     if items is None:
         return []
-    if items and all(isinstance(item, (int, float)) and not isinstance(item, bool) for item in items):
+    if items and all(_as_real(item) is not None for item in items):
         items = [items]
     landmarks: List[Tuple[int, int, float]] = []
     for item in items:
         coords = _as_sequence(item)
         if coords is None or len(coords) < 2:
             continue
-        importance = float(coords[2]) if len(coords) >= 3 else 1.0
-        landmarks.append((int(coords[0]), int(coords[1]), importance))
+        y = _as_real(coords[0])
+        x = _as_real(coords[1])
+        if y is None or x is None:
+            continue
+        importance = _as_real(coords[2]) if len(coords) >= 3 else 1.0
+        if importance is None:
+            continue
+        landmarks.append((int(y), int(x), float(importance)))
     return landmarks
 
 
@@ -798,6 +815,18 @@ def resolve_landmarks_world(*sources: Any) -> List[Tuple[int, int, float]]:
     return coerce_landmarks_world(observation_channel_world_source("LANDMARKS", *sources))
 
 
+def observation_channel_world_source_usable(channel: str, *sources: Any) -> bool:
+    """Return True when ``channel`` has a world source that can fill its plane."""
+    if channel not in _CHANNEL_WORLD_SOURCE_ATTRS:
+        return True
+    raw = observation_channel_world_source(channel, *sources)
+    if channel == "GOAL":
+        return coerce_goal_world_pos(raw) is not None
+    if channel == "LANDMARKS":
+        return bool(coerce_landmarks_world(raw))
+    return False
+
+
 def require_observation_channel_world_sources(channel_names: Sequence[str], *sources: Any) -> None:
     """Raise when GOAL or LANDMARKS is enabled without a configured world source.
 
@@ -807,7 +836,7 @@ def require_observation_channel_world_sources(channel_names: Sequence[str], *sou
     missing = [
         name
         for name in channel_names
-        if name in _CHANNEL_WORLD_SOURCE_ATTRS and observation_channel_world_source(name, *sources) is None
+        if name in _CHANNEL_WORLD_SOURCE_ATTRS and not observation_channel_world_source_usable(name, *sources)
     ]
     if not missing:
         return

@@ -378,7 +378,8 @@ def test_legacy_thirteen_channel_checkpoint_restores_zero_goal_and_landmark_plan
         assert env.resolved_observation_channels == expected
         assert env.num_observation_channels == len(expected) == NUM_CHANNELS
         assert env.observation_space().shape[0] == NUM_CHANNELS
-        assert env.config.observation.allow_missing_world_sources is True
+        assert env.config.observation.allow_missing_world_sources is False
+        assert "allow_missing_world_sources" not in env.config.to_dict().get("observation", {})
         assert config.observation.channels is None
 
         agent = _add_learning_agent(env)
