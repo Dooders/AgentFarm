@@ -178,7 +178,7 @@ class PragmaProfileBenchmark(Experiment):
 
         # Create a config with the specified profile
         config = SimulationConfig()
-        config.db_pragma_profile = profile
+        config.database.db_pragma_profile = profile
 
         # Create the database
         db = SimulationDatabase(db_path, config, simulation_id="pragma_benchmark_test")
@@ -258,7 +258,7 @@ class PragmaProfileBenchmark(Experiment):
 
         # Create a config with the specified profile
         config = SimulationConfig()
-        config.db_pragma_profile = profile
+        config.database.db_pragma_profile = profile
 
         # Create and populate the database
         table_name = f"read_test_{unique_suffix}"
@@ -338,7 +338,7 @@ class PragmaProfileBenchmark(Experiment):
         """
         # Create a config with the specified profile
         config = SimulationConfig()
-        config.db_pragma_profile = profile
+        config.database.db_pragma_profile = profile
 
         # Create the database
         db = SimulationDatabase(db_path, config, simulation_id="pragma_benchmark_test")
@@ -433,7 +433,7 @@ class PragmaProfileBenchmark(Experiment):
 
         # Create a config with the specified profile
         config = SimulationConfig()
-        config.db_pragma_profile = profile
+        config.database.db_pragma_profile = profile
 
         # Create the database
         db = SimulationDatabase(db_path, config, simulation_id="pragma_benchmark_test")
