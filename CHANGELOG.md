@@ -125,6 +125,13 @@ Baseline packaged release at `0.1.0`. Detailed history is captured in the dated 
 
 #### Performance
 
+- **DQN exploration skips the Q-network forward (#1319)** —
+  `select_action_with_mask` now draws the epsilon-greedy roll before
+  evaluating the Q-network. Exploration steps, and steps whose action mask
+  has no valid actions, skip the forward pass while keeping the same
+  selected actions and NumPy RNG stream. Q-network and observation-shape
+  errors now surface on the first greedy step rather than on an exploration
+  step.
 - **Genome-ID cache trim skips population scans under the cap** —
   `_trim_genome_id_cache()` returns before inspecting live agents when the
   cache is within its cap, and live genome IDs are tracked incrementally so

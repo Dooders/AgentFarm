@@ -12,6 +12,7 @@ import warnings
 from unittest.mock import Mock, patch
 
 import gymnasium
+import numpy as np
 
 from farm.core.decision.config import DecisionConfig
 from farm.core.decision.decision import DecisionModule, TIANSHOU_AVAILABLE
@@ -320,6 +321,18 @@ class TestEpsilonGreedyWiring(unittest.TestCase):
         q_values.assert_not_called()
         self.assertIn(action, (0, 1))
         self.assertAlmostEqual(float(module.algorithm.policy.eps), 0.5, places=5)
+
+    def test_all_false_mask_skips_q_evaluation(self):
+        """An all-false mask returns 0 without evaluating the Q-network."""
+        module = _make_module(DecisionConfig(epsilon_start=1, epsilon_min=0, epsilon_decay=0.5))
+        algo = module.algorithm
+        mask = np.zeros(algo.num_actions, dtype=bool)
+        with patch.object(algo, "_policy_q_values") as q_values:
+            action = algo.select_action_with_mask(np.zeros(8, dtype=np.float32), mask)
+
+        q_values.assert_not_called()
+        self.assertEqual(action, 0)
+        self.assertAlmostEqual(float(algo.policy.eps), 0.5, places=5)
 
     def test_lazy_q_evaluation_matches_eager_selection(self):
         """Skipping the forward must not change actions or the NumPy RNG stream."""
