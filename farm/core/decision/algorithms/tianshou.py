@@ -1704,6 +1704,7 @@ class TianshouWrapper(RLAlgorithm):
                 "policy_state_dict": self.policy.state_dict(),
                 "step_count": self.step_count,
                 "last_train_step_count": self._last_train_step_count,
+                "last_failed_train_step_count": self._last_failed_train_step_count,
                 "buffer_size": len(self.replay_buffer),
                 "algorithm_name": self.algorithm_name,
                 "algorithm_config": self.algorithm_config,
@@ -1763,13 +1764,15 @@ class TianshouWrapper(RLAlgorithm):
         """Load a saved model state.
 
         Checkpoints written before cadence tracking omit
-        ``last_train_step_count``. When a restored ``step_count`` arrives
-        without that key, the wrapper resets ``_last_train_step_count`` to
-        ``None`` so a previously trained instance cannot keep a stale
-        last-train step. After that legacy load, ``should_train()`` is true
-        on the next eligible pass once the replay buffer is at least
-        ``batch_size``. Weights-only payloads, such as Lamarckian warm-start,
-        omit both fields and leave the current cadence marker unchanged.
+        ``last_train_step_count`` and ``last_failed_train_step_count``. When a
+        restored ``step_count`` arrives without those keys, the wrapper resets
+        the matching in-memory marker to ``None`` so a previously trained
+        instance cannot keep a stale last-train step or failure backoff.
+        After a legacy load that also omits ``last_train_step_count``,
+        ``should_train()`` is true on the next eligible pass once the replay
+        buffer is at least ``batch_size``. Weights-only payloads, such as
+        Lamarckian warm-start, omit ``step_count`` and both cadence keys and
+        leave the current markers unchanged.
         """
         if "policy_state_dict" in state and self.policy is not None:
             try:
@@ -1779,9 +1782,6 @@ class TianshouWrapper(RLAlgorithm):
 
         if "step_count" in state:
             self._step_count = state["step_count"]
-            # Failure backoff is in-memory only. A restored step count should
-            # not keep a later failed attempt from blocking the loaded run.
-            self._last_failed_train_step_count = None
 
         if "last_train_step_count" in state:
             last_train_step = state["last_train_step_count"]
@@ -1793,6 +1793,20 @@ class TianshouWrapper(RLAlgorithm):
             # Weights-only payloads omit ``step_count`` and must keep the
             # current marker so the same store cannot train again.
             self._last_train_step_count = None
+
+        if "last_failed_train_step_count" in state:
+            last_failed_step = state["last_failed_train_step_count"]
+            self._last_failed_train_step_count = (
+                None if last_failed_step is None else int(last_failed_step)
+            )
+        elif "step_count" in state:
+            # Legacy checkpoints restore a training step without failure
+            # backoff metadata. Drop any in-memory failure marker so a
+            # restored run does not inherit a later failed attempt.
+            # Weights-only payloads omit ``step_count`` and must keep the
+            # current backoff so a resume during the wait window matches
+            # an uninterrupted run.
+            self._last_failed_train_step_count = None
 
         optimizer_state = state.get("optimizer_state")
         if isinstance(optimizer_state, dict):
