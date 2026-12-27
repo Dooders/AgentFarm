@@ -8,8 +8,7 @@ Main Models:
 - AgentState: Tracks agent state changes over time
 - ResourceState: Tracks resource states in the environment
 - SimulationStep: Stores simulation-wide metrics per step
-- AgentAction: Records actions taken by agents
-- LearningExperience: Stores agent learning data
+- AgentAction: Records actions taken by agents, including learning-module metadata
 - HealthIncident: Tracks changes in agent health
 - SimulationConfig: Stores simulation configuration data
 - ExperimentModel: Stores experiment metadata and groups related simulations

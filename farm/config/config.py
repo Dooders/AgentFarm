@@ -11,6 +11,126 @@ import yaml
 
 from farm.core.initial_diversity import InitialDiversityConfig
 from farm.core.observations import ObservationConfig
+from farm.utils.logging import get_logger
+
+logger = get_logger(__name__)
+
+# Action sharing reads only these ModuleConfig fields. Remaining historical
+# per-module DQN/reward knobs are ignored on load so legacy YAML/JSON still works.
+LIVE_MODULE_CONFIG_FIELDS = frozenset({"share_range", "share_amount", "min_keep_resources"})
+
+# Combat still consumes these names when they appear as flat or combat.* keys.
+_LIVE_FLAT_COMBAT_KEYS = frozenset({"attack_range", "attack_base_damage", "attack_kill_reward"})
+
+REMOVED_MODULE_CONFIG_FIELDS = frozenset(
+    {
+        "gather_target_update_freq",
+        "gather_memory_size",
+        "gather_learning_rate",
+        "gather_gamma",
+        "gather_epsilon_start",
+        "gather_epsilon_min",
+        "gather_epsilon_decay",
+        "gather_dqn_hidden_size",
+        "gather_batch_size",
+        "gather_tau",
+        "gather_success_reward",
+        "gather_failure_penalty",
+        "gather_base_cost",
+        "gather_distance_penalty_factor",
+        "gather_resource_threshold",
+        "gather_competition_penalty",
+        "gather_efficiency_bonus",
+        "share_target_update_freq",
+        "share_memory_size",
+        "share_learning_rate",
+        "share_gamma",
+        "share_epsilon_start",
+        "share_epsilon_min",
+        "share_epsilon_decay",
+        "share_dqn_hidden_size",
+        "share_batch_size",
+        "share_tau",
+        "share_success_reward",
+        "share_failure_penalty",
+        "share_base_cost",
+        "min_share_amount",
+        "max_share_amount",
+        "share_threshold",
+        "share_cooperation_bonus",
+        "share_altruism_factor",
+        "cooperation_memory",
+        "cooperation_score_threshold",
+        "move_target_update_freq",
+        "move_memory_size",
+        "move_learning_rate",
+        "move_gamma",
+        "move_epsilon_start",
+        "move_epsilon_min",
+        "move_epsilon_decay",
+        "move_dqn_hidden_size",
+        "move_batch_size",
+        "move_reward_history_size",
+        "move_epsilon_adapt_threshold",
+        "move_epsilon_adapt_factor",
+        "move_min_reward_samples",
+        "move_tau",
+        "move_base_cost",
+        "move_resource_approach_reward",
+        "move_resource_retreat_penalty",
+        "attack_target_update_freq",
+        "attack_memory_size",
+        "attack_learning_rate",
+        "attack_gamma",
+        "attack_epsilon_start",
+        "attack_epsilon_min",
+        "attack_epsilon_decay",
+        "attack_dqn_hidden_size",
+        "attack_batch_size",
+        "attack_tau",
+        "attack_base_cost",
+        "attack_success_reward",
+        "attack_failure_penalty",
+        "attack_defense_threshold",
+        "attack_defense_boost",
+        "attack_kill_reward",
+        "attack_range",
+        "attack_base_damage",
+    }
+)
+
+# Flat keys that used to be copied onto ModuleConfig and are not live elsewhere.
+LEGACY_FLAT_MODULE_KEYS = REMOVED_MODULE_CONFIG_FIELDS - _LIVE_FLAT_COMBAT_KEYS
+
+
+def _warn_ignored_legacy_module_keys(keys: List[str], *, source: str) -> None:
+    """Emit one warning listing unused module keys that were dropped on load."""
+    if not keys:
+        return
+    logger.warning(
+        "Ignoring unused legacy module config keys",
+        keys=sorted(keys),
+        source=source,
+    )
+
+
+def _filter_module_config_mapping(config_dict: Dict[str, Any], *, source: str) -> Dict[str, Any]:
+    """Drop removed ModuleConfig fields from a nested or dotted modules mapping."""
+    ignored = [key for key in config_dict if key in REMOVED_MODULE_CONFIG_FIELDS]
+    _warn_ignored_legacy_module_keys(ignored, source=source)
+    return {
+        key: value
+        for key, value in config_dict.items()
+        if key not in REMOVED_MODULE_CONFIG_FIELDS
+    }
+
+
+def _drop_legacy_flat_module_keys(config_dict: Dict[str, Any]) -> None:
+    """Remove unused flat module keys from a top-level config mapping."""
+    ignored = [key for key in list(config_dict) if key in LEGACY_FLAT_MODULE_KEYS]
+    _warn_ignored_legacy_module_keys(ignored, source="flat")
+    for key in ignored:
+        config_dict.pop(key, None)
 
 
 @dataclass
@@ -481,7 +601,13 @@ class DeviceConfig:
 
 @dataclass
 class CurriculumConfig:
-    """Configuration for curriculum learning phases."""
+    """Configuration for curriculum learning phases.
+
+    An empty list keeps every action enabled. ``DecisionConfig.curriculum_phases``
+    treats both ``[]`` and ``None`` as no curriculum, so the two defaults match
+    at runtime after ``AgentComponentConfig.from_simulation_config`` copies this
+    list onto the decision config.
+    """
 
     curriculum_phases: List[Dict[str, Any]] = field(default_factory=list)
 
@@ -561,90 +687,11 @@ class ActionRewardConfig:
 
 @dataclass
 class ModuleConfig:
-    """Configuration for specialized learning modules."""
+    """Configuration for action sharing parameters read by the simulation."""
 
-    # Gathering Module Parameters
-    gather_target_update_freq: int = 100
-    gather_memory_size: int = 10000
-    gather_learning_rate: float = 0.001
-    gather_gamma: float = 0.99
-    gather_epsilon_start: float = 1.0
-    gather_epsilon_min: float = 0.01
-    gather_epsilon_decay: float = 0.995
-    gather_dqn_hidden_size: int = 64
-    gather_batch_size: int = 32
-    gather_tau: float = 0.005
-    gather_success_reward: float = 0.5
-    gather_failure_penalty: float = -0.1
-    gather_base_cost: float = -0.05
-    gather_distance_penalty_factor: float = 0.1
-    gather_resource_threshold: float = 0.2
-    gather_competition_penalty: float = -0.2
-    gather_efficiency_bonus: float = 0.3
-
-    # Sharing Module Parameters
     share_range: float = 30.0
     share_amount: int = 2
     min_keep_resources: int = 5
-    share_target_update_freq: int = 100
-    share_memory_size: int = 10000
-    share_learning_rate: float = 0.001
-    share_gamma: float = 0.99
-    share_epsilon_start: float = 1.0
-    share_epsilon_min: float = 0.01
-    share_epsilon_decay: float = 0.995
-    share_dqn_hidden_size: int = 64
-    share_batch_size: int = 32
-    share_tau: float = 0.005
-    share_success_reward: float = 0.5
-    share_failure_penalty: float = -0.1
-    share_base_cost: float = -0.05
-    min_share_amount: int = 1
-    max_share_amount: int = 5
-    share_threshold: float = 0.3
-    share_cooperation_bonus: float = 0.2
-    share_altruism_factor: float = 1.2
-    cooperation_memory: int = 100  # Number of past interactions to remember
-    cooperation_score_threshold: float = 0.5  # Threshold for considering an agent cooperative
-
-    # Movement Module Parameters
-    move_target_update_freq: int = 100
-    move_memory_size: int = 10000
-    move_learning_rate: float = 0.001
-    move_gamma: float = 0.99
-    move_epsilon_start: float = 1.0
-    move_epsilon_min: float = 0.01
-    move_epsilon_decay: float = 0.995
-    move_dqn_hidden_size: int = 64
-    move_batch_size: int = 32
-    move_reward_history_size: int = 100
-    move_epsilon_adapt_threshold: float = 0.1
-    move_epsilon_adapt_factor: float = 1.5
-    move_min_reward_samples: int = 10
-    move_tau: float = 0.005
-    move_base_cost: float = -0.1
-    move_resource_approach_reward: float = 0.3
-    move_resource_retreat_penalty: float = -0.2
-
-    # Attack Module Parameters
-    attack_target_update_freq: int = 100
-    attack_memory_size: int = 10000
-    attack_learning_rate: float = 0.001
-    attack_gamma: float = 0.99
-    attack_epsilon_start: float = 1.0
-    attack_epsilon_min: float = 0.01
-    attack_epsilon_decay: float = 0.995
-    attack_dqn_hidden_size: int = 64
-    attack_batch_size: int = 32
-    attack_tau: float = 0.005
-    attack_base_cost: float = -0.2
-    attack_success_reward: float = 1.0
-    attack_failure_penalty: float = -0.3
-    attack_defense_threshold: float = 0.3
-    attack_defense_boost: float = 2.0
-    attack_kill_reward: float = 5.0
-    attack_range: float = 20.0
-    attack_base_damage: float = 10.0
 
 
 @dataclass
@@ -1110,6 +1157,12 @@ class SimulationConfig:
         # Decision / training slice: consumed by load_finetuning_config_from_yaml(), not SimulationConfig
         nested_data.pop("crossover_child_finetune", None)
 
+        modules_data = nested_data.get("modules")
+        if isinstance(modules_data, dict):
+            nested_data["modules"] = ModuleConfig(
+                **_filter_module_config_mapping(modules_data, source="modules")
+            )
+
         return cls(**nested_data)
 
     @classmethod
@@ -1165,7 +1218,9 @@ class SimulationConfig:
             elif parent == "action_rewards":
                 nested_data[parent] = ActionRewardConfig(**config_dict)
             elif parent == "modules":
-                nested_data[parent] = ModuleConfig(**config_dict)
+                nested_data[parent] = ModuleConfig(
+                    **_filter_module_config_mapping(config_dict, source="modules")
+                )
             elif parent == "spatial_analysis":
                 nested_data[parent] = SpatialAnalysisConfig(**config_dict)
             elif parent == "genesis_analysis":
@@ -1179,96 +1234,23 @@ class SimulationConfig:
             elif parent == "analysis_global":
                 nested_data[parent] = AnalysisGlobalConfig(**config_dict)
 
-        # First, extract all module-related fields to avoid conflicts
-        # Only extract fields that are specifically for the specialized learning modules
-        # Exclude fields that belong to other configs like agent_behavior
-        module_fields = {}
-        module_specific_fields = {
-            # Gathering module
-            "gather_target_update_freq",
-            "gather_memory_size",
-            "gather_learning_rate",
-            "gather_gamma",
-            "gather_epsilon_start",
-            "gather_epsilon_min",
-            "gather_epsilon_decay",
-            "gather_dqn_hidden_size",
-            "gather_batch_size",
-            "gather_tau",
-            "gather_success_reward",
-            "gather_failure_penalty",
-            "gather_base_cost",
-            "gather_distance_penalty_factor",
-            "gather_resource_threshold",
-            "gather_competition_penalty",
-            "gather_efficiency_bonus",
-            # Sharing module
-            "share_range",
-            "share_amount",
-            "min_keep_resources",
-            "share_target_update_freq",
-            "share_memory_size",
-            "share_learning_rate",
-            "share_gamma",
-            "share_epsilon_start",
-            "share_epsilon_min",
-            "share_epsilon_decay",
-            "share_dqn_hidden_size",
-            "share_batch_size",
-            "share_tau",
-            "share_success_reward",
-            "share_failure_penalty",
-            "share_base_cost",
-            "min_share_amount",
-            "max_share_amount",
-            "share_threshold",
-            "share_cooperation_bonus",
-            "share_altruism_factor",
-            "cooperation_memory",
-            "cooperation_score_threshold",
-            # Movement module
-            "move_target_update_freq",
-            "move_memory_size",
-            "move_learning_rate",
-            "move_gamma",
-            "move_epsilon_start",
-            "move_epsilon_min",
-            "move_epsilon_decay",
-            "move_dqn_hidden_size",
-            "move_batch_size",
-            "move_reward_history_size",
-            "move_epsilon_adapt_threshold",
-            "move_epsilon_adapt_factor",
-            "move_min_reward_samples",
-            "move_tau",
-            "move_base_cost",
-            "move_resource_approach_reward",
-            "move_resource_retreat_penalty",
-            # Attack module
-            "attack_target_update_freq",
-            "attack_memory_size",
-            "attack_learning_rate",
-            "attack_gamma",
-            "attack_epsilon_start",
-            "attack_epsilon_min",
-            "attack_epsilon_decay",
-            "attack_dqn_hidden_size",
-            "attack_batch_size",
-            "attack_tau",
-            "attack_base_cost",
-            "attack_success_reward",
-            "attack_failure_penalty",
-            "attack_defense_threshold",
-            "attack_defense_boost",
-            "attack_kill_reward",
-        }
+        # Drop unused historical per-module DQN/reward knobs before nested mapping.
+        # Live combat keys such as attack_kill_reward stay so CombatConfig can read them.
+        _drop_legacy_flat_module_keys(nested_data)
 
-        for field_name in module_specific_fields:
+        # Extract the sharing fields that ActionConfig actually reads.
+        module_fields = {}
+        for field_name in LIVE_MODULE_CONFIG_FIELDS:
             if field_name in nested_data:
                 module_fields[field_name] = nested_data.pop(field_name)
 
         if module_fields:
-            nested_data["modules"] = ModuleConfig(**module_fields)
+            existing_modules = nested_data.get("modules")
+            if isinstance(existing_modules, ModuleConfig):
+                for field_name, value in module_fields.items():
+                    setattr(existing_modules, field_name, value)
+            else:
+                nested_data["modules"] = ModuleConfig(**module_fields)
 
         # Mapping of flat keys to nested config classes
         config_mappings = {

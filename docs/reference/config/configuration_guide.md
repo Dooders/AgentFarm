@@ -180,33 +180,29 @@ agent_parameters:
     attack_weight: 0.15
 ```
 
-### Action-Specific Learning Modules
+### Sharing action parameters
 
-Each action type (move, gather, share, attack) has its own DQN learning parameters:
+Share range, amount, and the resources an agent must keep are read from the
+module config. Learning uses the global DQN settings (`learning_rate`,
+`memory_size`, `dqn_hidden_size`, and related keys), not per-action copies.
 
 ```yaml
-# Movement learning parameters
-move_target_update_freq: 100        # Target network update frequency
-move_memory_size: 10000             # Experience replay size
-move_learning_rate: 0.001           # Learning rate
-move_gamma: 0.99                    # Discount factor
-move_epsilon_start: 1.0             # Initial exploration
-move_epsilon_min: 0.01              # Minimum exploration
-move_epsilon_decay: 0.995           # Exploration decay
-move_dqn_hidden_size: 64            # Network hidden size
-move_batch_size: 32                 # Training batch size
-move_tau: 0.005                     # Target update rate
-move_base_cost: -0.1                # Base movement cost
-move_resource_approach_reward: 0.3  # Reward for approaching resources
-move_resource_retreat_penalty: -0.2 # Penalty for moving away from resources
-
-# Similar parameters exist for gather_*, share_*, and attack_* actions
+share_range: 30.0                   # Maximum share distance
+share_amount: 2                     # Resources transferred per successful share
+min_keep_resources: 5               # Resources the giver must retain
 ```
+
+Legacy YAML or JSON files may still contain unused per-module keys such as
+`move_learning_rate`, `gather_success_reward`, or `share_altruism_factor`.
+Loading those files warns and ignores the unused keys.
 
 ### Curriculum Learning
 
 The default is an empty list, so every action stays enabled. Add phases to
 restrict the action set during early steps. `-1` means the remaining steps.
+`CurriculumConfig.curriculum_phases` defaults to `[]`. `DecisionConfig.curriculum_phases`
+also defaults to `[]`; `None` is treated the same as an empty list, so both mean
+"no curriculum".
 
 ```yaml
 curriculum_phases: []

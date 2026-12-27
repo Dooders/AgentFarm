@@ -1,6 +1,7 @@
-import pandas as pd
-import matplotlib.pyplot as plt
 import json
+
+import matplotlib.pyplot as plt
+import pandas as pd
 
 # Define the analysis functions
 
@@ -76,6 +77,42 @@ def analyze_experience_details(dataframe):
     for index, row in dataframe.iterrows():
         print(f"Experience ID: {row['experience_id']}, Module Type: {row['module_type']}, Action: {row['action_taken']}, Reward: {row['reward']}")
 
+
+LEARNING_EXPERIENCE_QUERY = (
+    "SELECT action_id, simulation_id, step_number, agent_id, action_type, "
+    "action_target_id, reward, details, module_type, module_id "
+    "FROM agent_actions WHERE module_type IS NOT NULL"
+)
+
+
+def load_learning_experiences(engine):
+    """Load learning-module actions from ``agent_actions``.
+
+    Learning experiences are stored on ``agent_actions`` rows with a non-null
+    ``module_type``. There is no ``LearningExperiences`` table.
+    """
+    dataframe = pd.read_sql(LEARNING_EXPERIENCE_QUERY, engine)
+    if dataframe.empty:
+        dataframe["experience_id"] = []
+        dataframe["action_taken"] = []
+        return dataframe
+
+    dataframe = dataframe.rename(columns={"action_id": "experience_id"})
+
+    def _action_taken(row):
+        details = row.get("details")
+        if isinstance(details, str) and details:
+            try:
+                parsed = json.loads(details)
+            except json.JSONDecodeError:
+                parsed = None
+            if isinstance(parsed, dict) and "action_taken" in parsed:
+                return parsed["action_taken"]
+        return row.get("action_type")
+
+    dataframe["action_taken"] = dataframe.apply(_action_taken, axis=1)
+    return dataframe
+
 # Load the dataset
 def main(dataframe):  # pragma: no cover
 
@@ -111,7 +148,7 @@ def main(dataframe):  # pragma: no cover
 # Run the analysis
 if __name__ == "__main__":
     import pandas as pd
-    from sqlalchemy import create_engine, inspect
+    from sqlalchemy import create_engine
 
     # connection_string = "sqlite:///simulations/simulation_20241110_122335.db"
     connection_string = "sqlite:///simulations/simulation.db"
@@ -119,6 +156,6 @@ if __name__ == "__main__":
     # Create engine
     engine = create_engine(connection_string)
 
-    df = pd.read_sql("SELECT * FROM LearningExperiences", engine)
+    df = load_learning_experiences(engine)
 
     main(df)

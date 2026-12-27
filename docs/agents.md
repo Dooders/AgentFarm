@@ -1,5 +1,5 @@
 ---
 layout: redirect
-redirect_to: /concepts/agents-and-decisions/
+redirect_to: /design/proposals/agents-and-decisions/
 sitemap: false
 ---
