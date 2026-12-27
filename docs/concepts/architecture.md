@@ -38,7 +38,7 @@ Each step follows a fixed pipeline:
 5. **Persistence** — metrics and state logged to SQLite when a database is attached
 6. **Cleanup** — remove dead agents, apply temporal decay on dynamic channels
 
-The `Environment` class coordinates this loop and exposes PettingZoo-compatible `reset`, `step`, `observation_space`, and `action_space`.
+The `Environment` class coordinates this loop. For PettingZoo AEC callers, wrap it with [`PettingZooAECAdapter`](../guides/pettingzoo-adapter.md) (`make_pettingzoo_environment`); `Environment.step` itself returns a Gymnasium 5-tuple and removes dead agents immediately.
 
 ## Environment and spatial indexing
 
