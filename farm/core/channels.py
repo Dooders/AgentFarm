@@ -1652,5 +1652,10 @@ class Channel(IntEnum):
     LANDMARKS = 12  # 13 (persistent)
 
 
+# Fixed built-in registry names in Channel enum order. Custom channels may be
+# appended at runtime; pre-#1300 checkpoints still store this 13-name layout.
+BUILTIN_CHANNEL_NAMES: Tuple[str, ...] = tuple(channel.name for channel in Channel)
+
+
 # Dynamic channel count based on registry
 NUM_CHANNELS = _global_registry.num_channels

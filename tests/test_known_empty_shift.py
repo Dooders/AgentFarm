@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import math
+import time
+
 import pytest
 import torch
 
@@ -16,6 +19,7 @@ from farm.core.observations import (
     StorageMode,
     make_disk_mask,
     reproject_egocentric_plane,
+    rotate_egocentric_plane,
     shift_egocentric_plane,
     world_cell_to_local_index,
 )
@@ -68,6 +72,75 @@ def test_shift_egocentric_plane_clears_when_move_exceeds_window():
     plane = torch.ones(5, 5)
     assert torch.count_nonzero(shift_egocentric_plane(plane, dy=5, dx=0)) == 0
     assert torch.count_nonzero(shift_egocentric_plane(plane, dy=0, dx=-5)) == 0
+
+
+def _patterned_plane(size: int = 13) -> torch.Tensor:
+    plane = torch.arange(size * size, dtype=torch.float32).reshape(size, size)
+    plane[0, 1] = 0.25
+    plane[size // 2, size // 2] = 1.0
+    return plane
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "delta",
+    [(0, 1), (1, 0), (1, 1), (-1, 2), (3, -2), (0, 4), (-5, -3)],
+)
+@pytest.mark.parametrize("size", [7, 13])
+def test_orientation_zero_reproject_matches_shift(delta, size):
+    dy, dx = delta
+    plane = _patterned_plane(size)
+    previous = (20, 20)
+    current = (previous[0] + dy, previous[1] + dx)
+    reprojected = reproject_egocentric_plane(plane, previous, 0.0, current, 0.0)
+    shifted = shift_egocentric_plane(plane, dy, dx)
+    torch.testing.assert_close(reprojected, shifted, atol=0.0, rtol=0.0)
+
+
+@pytest.mark.unit
+def test_orientation_zero_reproject_matches_shift_for_truncated_float_coords():
+    plane = _patterned_plane(7)
+    reprojected = reproject_egocentric_plane(plane, (10.9, 10.2), 0.0, (11.8, 12.7), 0.0)
+    shifted = shift_egocentric_plane(plane, dy=int(11.8) - int(10.9), dx=int(12.7) - int(10.2))
+    torch.testing.assert_close(reprojected, shifted, atol=0.0, rtol=0.0)
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("previous_orientation, current_orientation", [(0.0, 90.0), (90.0, 180.0), (45.0, 135.0)])
+def test_right_angle_pure_turn_matches_rotate(previous_orientation, current_orientation):
+    plane = _patterned_plane(13)
+    reprojected = reproject_egocentric_plane(
+        plane,
+        (20, 20),
+        previous_orientation,
+        (20, 20),
+        current_orientation,
+    )
+    delta = (current_orientation - previous_orientation) % 360.0
+    rotated = rotate_egocentric_plane(plane, delta)
+    torch.testing.assert_close(reprojected, rotated, atol=0.0, rtol=0.0)
+
+
+@pytest.mark.unit
+def test_teleport_beyond_window_and_reach_returns_zero_plane_cheaply():
+    radius = 6
+    size = 2 * radius + 1
+    reach = int(math.ceil(radius * math.sqrt(2.0))) + 1
+    jump = size + reach + 1
+    plane = torch.ones(size, size)
+
+    started = time.perf_counter()
+    aligned = reproject_egocentric_plane(plane, (0, 0), 0.0, (jump, 0), 0.0)
+    nearby_elapsed = time.perf_counter() - started
+    assert torch.count_nonzero(aligned) == 0
+
+    started = time.perf_counter()
+    huge = reproject_egocentric_plane(plane, (0, 0), 45.0, (0, 5000), 45.0)
+    huge_elapsed = time.perf_counter() - started
+    assert torch.count_nonzero(huge) == 0
+    # Walking the jump span would scale with the 5000-cell displacement.
+    assert huge_elapsed < 0.05
+    assert nearby_elapsed < 0.05
 
 
 @pytest.mark.unit
