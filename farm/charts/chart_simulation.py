@@ -4,6 +4,7 @@ import pandas as pd
 from sqlalchemy import create_engine, inspect, text
 
 from .chart_utils import (
+    lineage_diversity_series,
     save_plot,
 )  # Import from new utilities module instead of chart_agents
 
@@ -274,12 +275,17 @@ def plot_resource_sharing(dataframe):
 
 
 def plot_evolutionary_metrics(dataframe):
-    """Plot genetic diversity and dominant genome ratio over time."""
+    """Plot lineage diversity and dominant genome ratio over time.
+
+    ``genetic_diversity`` is a deprecated alias for lineage diversity
+    (unique lineages / population). Charts prefer ``lineage_diversity`` when
+    that column is present.
+    """
     plt.figure(figsize=(10, 6))
     plt.plot(
         dataframe["step_number"],
-        dataframe["genetic_diversity"],
-        label="Genetic Diversity",
+        lineage_diversity_series(dataframe),
+        label="Lineage Diversity",
         color="blue",
     )
     plt.plot(

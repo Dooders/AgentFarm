@@ -1,6 +1,14 @@
 import os
 
 import matplotlib.pyplot as plt
+import pandas as pd
+
+
+def lineage_diversity_series(dataframe: pd.DataFrame) -> pd.Series:
+    """Return lineage diversity, falling back to the deprecated genetic_diversity column."""
+    if "lineage_diversity" in dataframe.columns:
+        return dataframe["lineage_diversity"]
+    return dataframe["genetic_diversity"]
 
 
 def save_plot(pyplot_module, chart_name, output_dir: str = ""):

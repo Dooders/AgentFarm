@@ -261,6 +261,23 @@ class TestDataLoggerLogStep(unittest.TestCase):
         )
         self.mock_session.add.assert_called_once()
 
+    def test_log_step_accepts_lineage_diversity_alias(self):
+        """Canonical lineage_diversity must persist through the genetic_diversity column."""
+        self.mock_session.add = Mock()
+        self.logger.log_step(
+            step_number=1,
+            agent_states=[],
+            resource_states=[],
+            metrics={
+                "total_agents": 2,
+                "lineage_diversity": 0.5,
+                "genetic_diversity": 0.5,
+            },
+        )
+        logged_step = self.mock_session.add.call_args[0][0]
+        self.assertEqual(logged_step.genetic_diversity, 0.5)
+        self.assertEqual(logged_step.lineage_diversity, 0.5)
+
     def test_log_step_with_agent_states(self):
         self.mock_session.add = Mock()
         self.mock_session.bulk_insert_mappings = Mock()

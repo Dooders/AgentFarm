@@ -245,7 +245,7 @@ Stores aggregate metrics for each simulation step.
 | average_agent_health          | FLOAT      | Mean health across agents                 |
 | average_agent_age             | INTEGER    | Mean age of agents                        |
 | average_reward                | FLOAT      | Mean reward accumulated                   |
-| genetic_diversity             | FLOAT      | Measure of genome variety (0-1)           |
+| genetic_diversity             | FLOAT      | Deprecated alias for lineage diversity: unique lineages / population (0-1). Canonical metric name is `lineage_diversity`; the stored column keeps this historical name. |
 | dominant_genome_ratio         | FLOAT      | Prevalence of most common genome (0-1)    |
 | resources_consumed            | FLOAT      | Total resources consumed                  |
 

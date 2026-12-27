@@ -5,6 +5,8 @@ import tempfile
 import unittest
 from unittest.mock import MagicMock
 
+import pandas as pd
+
 from farm.charts import chart_utils
 
 
@@ -34,6 +36,21 @@ class TestChartUtils(unittest.TestCase):
         self.assertIs(result, fig)
         mock_plt.savefig.assert_not_called()
         mock_plt.close.assert_not_called()
+
+    def test_lineage_diversity_series_prefers_canonical_column(self):
+        df = pd.DataFrame(
+            {
+                "lineage_diversity": [0.2, 0.4],
+                "genetic_diversity": [0.9, 0.8],
+            }
+        )
+        series = chart_utils.lineage_diversity_series(df)
+        self.assertEqual(list(series), [0.2, 0.4])
+
+    def test_lineage_diversity_series_falls_back_to_deprecated_alias(self):
+        df = pd.DataFrame({"genetic_diversity": [0.6, 0.7]})
+        series = chart_utils.lineage_diversity_series(df)
+        self.assertEqual(list(series), [0.6, 0.7])
 
 
 if __name__ == "__main__":

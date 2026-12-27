@@ -33,6 +33,7 @@ from farm.database.models import (
     ResourceModel,
     Simulation,
     SimulationStepModel,
+    metrics_for_simulation_step,
 )
 from farm.utils.logging import get_logger
 
@@ -264,9 +265,10 @@ class ExperimentDataLogger(DataLogger):
                     .first()
                 )
 
+                stored_metrics = metrics_for_simulation_step(metrics)
                 if existing_step:
                     # Update the existing step
-                    for key, value in metrics.items():
+                    for key, value in stored_metrics.items():
                         if hasattr(existing_step, key):
                             setattr(existing_step, key, value)
                 else:
@@ -274,7 +276,7 @@ class ExperimentDataLogger(DataLogger):
                     simulation_step = SimulationStepModel(
                         simulation_id=self.simulation_id,
                         step_number=step_number,
-                        **metrics,
+                        **stored_metrics,
                     )
                     session.add(simulation_step)
 

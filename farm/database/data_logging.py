@@ -28,6 +28,7 @@ from farm.database.models import (
     HealthIncident,
     ResourceModel,
     SimulationStepModel,
+    metrics_for_simulation_step,
 )
 from farm.utils.logging import get_logger
 
@@ -576,9 +577,12 @@ class DataLogger(DataLoggerProtocol):
                     ]
                     session.bulk_insert_mappings(ResourceModel, resource_state_mappings)
 
-                # Insert metrics
+                # Insert metrics. lineage_diversity is the canonical name; the
+                # persisted column remains genetic_diversity.
                 simulation_step = SimulationStepModel(
-                    simulation_id=self.simulation_id, step_number=step_number, **metrics
+                    simulation_id=self.simulation_id,
+                    step_number=step_number,
+                    **metrics_for_simulation_step(metrics),
                 )
                 session.add(simulation_step)
 
