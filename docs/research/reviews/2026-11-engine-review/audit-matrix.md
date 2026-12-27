@@ -36,7 +36,7 @@ epic three-way status.
 
 | Status | Rule |
 | --- | --- |
-| `unaffected` | The published claim does not depend on AgentFarm movement, resource perception, terminal reward, combat/share metrics, action-row counts, or ExperimentRunner seeding. Includes findings produced on a separate world (veil ceiling; consensus ballots), design-only catalog pages with no engine results, and findings whose recorded runs landed **after** the M0 gate on `dev` (2026-12-24, after [#1205](https://github.com/Dooders/AgentFarm/pull/1205)). |
+| `unaffected` | The published claim does not depend on AgentFarm movement, resource perception, terminal reward, combat/share metrics, action-row counts, or ExperimentRunner seeding. Includes findings produced on a separate world (consensus ballots), design-only catalog pages with no engine results, and findings whose recorded runs landed **after** the M0 gate on `dev` (2026-12-24, after [#1205](https://github.com/Dooders/AgentFarm/pull/1205)). |
 | `re-run` | The claim depends on one or more of those axes, and the recorded runs used the pre-M0 engine (stationary agents, blind or incomplete RESOURCES channel, ignored YAML action ranges, missing `done=True`, unreachable `reward_death_penalty`, aliased live replay, doubled `agent_actions` rows, missing combat/share metrics, or a disagreeing `total_reward` path). Re-run the original seeds and arms on the M0 engine and add the control arms from [#1070](https://github.com/Dooders/AgentFarm/issues/1070). |
 | `retracted` | Reserved for a published claim that is false by construction even as a hypothesis to re-test, or that the source record already withdrew and that cannot be restated as a re-run target. No in-scope finding met that bar: the sensitive posts are unvalidated, not withdrawn. Internal corrections already printed in a post (for example the 2026-05-12 walk-back of 2026-05-04 flip claims, or the 2026-06-20 greedy-baseline correction) stay attached to a `re-run` row. |
 
@@ -59,8 +59,8 @@ Review 4.2: duplicate `agent_actions` rows leave action-share *ratios* usable an
 
 | Status | Count |
 | --- | ---: |
-| `unaffected` | 2 |
-| `re-run` | 13 |
+| `unaffected` | 1 |
+| `re-run` | 14 |
 | `retracted` | 0 |
 | **Total technical posts** | **15** |
 
@@ -68,8 +68,8 @@ Review 4.2: duplicate `agent_actions` rows leave action-share *ratios* usable an
 
 | Status | Count |
 | --- | ---: |
-| `unaffected` | 4 |
-| `re-run` | 3 |
+| `unaffected` | 3 |
+| `re-run` | 4 |
 | `retracted` | 0 |
 | Pre-refactor / out of scope | 2 |
 | **Total catalog items** | **9** |
@@ -82,12 +82,17 @@ and **20** unique findings.
 
 | Status | Count |
 | --- | ---: |
-| `unaffected` | 4 |
-| `re-run` | 16 |
+| `unaffected` | 3 |
+| `re-run` | 17 |
 | `retracted` | 0 |
 
-Unaffected unique findings: veil ceiling, consensus paradigms, Rabbit's
-Foot (design only), intrinsic thresholds (post-M0).
+Unaffected unique findings: consensus paradigms, Rabbit's Foot (design
+only), intrinsic thresholds (post-M0).
+
+The veil ceiling is `re-run` for a reason outside the rubric. It does not use
+the main engine, so the M0 defects never applied. Its recorded runs predate a
+correction to its own defection rule. It was repeated on 2026-12-26
+([#1272](https://github.com/Dooders/AgentFarm/issues/1272)).
 
 ## Called-out entries from #1069
 
@@ -118,7 +123,7 @@ All paths are relative to this file.
 | DL-2026-07-08 | 2026-07-08 | Inheritance ladder, saturated | [devlog](../../devlog/2026-07-08-inheritance-ladder-warm-start-clamps-offspring.md) | Y | Y | Y | Y | N | `42 7 19 101 137 256` | `baldwinian`, `lamarckian`, `p2`, `p3`, `p4` | `re-run` |
 | DL-2026-07-09 | 2026-07-09 | Inheritance ladder, low-churn | [devlog](../../devlog/2026-07-09-lowchurn-inheritance-still-loses.md) | Y | Y | Y | Y | N | `42 7 19 101 137 256` | Same five arms, `max_population=8` | `re-run` |
 | DL-2026-07-29 | 2026-07-29 | Does selection pressure purge maladaptive goals? | [devlog](../../devlog/2026-07-29-selection-pressure-and-intrinsic-goals.md) | Y | Y | Y | Y | N | Base seed `42`, 20 paired replicates per pressure | `uniform`, `shared`, `unique` × `low`/`medium`/`high` | `re-run` |
-| DL-2026-09-12 | 2026-09-12 | The veil ceiling | [devlog](../../devlog/2026-09-12-veil-ceiling-observation-collapse.md) | N | N | N | N | N | `1`–`30` (manifest); bootstrap seed `20260911` | 13 conditions × Baldwinian/Lamarckian | `unaffected` |
+| DL-2026-09-12 | 2026-09-12 | The veil ceiling | [devlog](../../devlog/2026-09-12-veil-ceiling-observation-collapse.md) | N | N | N | N | N | `1`–`30` (manifest); bootstrap seed `20260911` | 13 conditions × Baldwinian/Lamarckian | `re-run` (done, #1272) |
 | DL-2026-12-24 | 2026-12-24 | Scarce ecology crosses a persistence floor | [devlog](../../devlog/2026-12-24-intrinsic-thresholds-under-scarce-ecology.md) | Y | Y | Y | N | N | `42, 7, 19, 3, 11` | Productivity, fragmentation, founding size, community mix; hysteresis restore arms | `unaffected` |
 
 ### Devlog rationales
@@ -190,7 +195,10 @@ reproduction, and death in `farm.experiments.veil_ceiling`, not
 `Environment` / `AgentCore`. `MOVE` steps toward the nearest healthy
 node. The shared piece is `apply_lamarckian_policy_warmstart`. M0
 movement, RESOURCES, YAML ranges, and `done=True` defects do not apply.
-Confirmatory seeds are `1`–`30`.
+Confirmatory seeds are `1`–`30`. The recorded runs predate commit
+`32c962a5`, which corrected the defection rule, so the study was repeated on
+the same seeds. H1 (Baldwinian) and H4 (Lamarckian) flipped to falsified, and
+the honest-calibrated evaluator is no longer at chance.
 
 **DL-2026-12-24.** The runner calls `run_simulation` and
 `IntrinsicEvolutionPolicy`, so the claim *depends* on movement,
@@ -216,7 +224,7 @@ Catalog order follows [`experiments-catalog.md`](../../experiments-catalog.md).
 | CAT-one-of-a-kind | 2025-03-10 | One of a Kind | [catalog](../../experiments-catalog.md), [Findings](../../experiments/one_of_a_kind/Findings.md) | — | — | — | — | — | 500 iterations; per-iteration seeds not recorded | System / Independent / Control | pre-refactor / out of scope |
 | CAT-rabbits-foot | 2026-04-12 | Rabbit's Foot | [catalog](../../experiments-catalog.md), [Design](../../experiments/rabbits_foot/Design.md) | N | N | N | N | N | not recorded (no runs) | Design proposal only | `unaffected` |
 | CAT-consensus | 2026-08-27 | Consensus paradigms | [catalog](../../experiments-catalog.md), [docs](../../experiments/consensus_paradigms.md) | N | N | N | N | N | Official record seed `0`; 250 trials × 400 voters × 8 candidates | `party`, `individual`, `score`, `latent_match` | `unaffected` |
-| CAT-veil-ceiling | 2026-09-11 | The Veil Ceiling | [catalog](../../experiments-catalog.md), [RESULTS](../../experiments/veil_ceiling/RESULTS.md) | N | N | N | N | N | `1`–`30` | 13 conditions × 2 inheritance modes | `unaffected` |
+| CAT-veil-ceiling | 2026-09-11 | The Veil Ceiling | [catalog](../../experiments-catalog.md), [RESULTS](../../experiments/veil_ceiling/RESULTS.md) | N | N | N | N | N | `1`–`30` | 13 conditions × 2 inheritance modes | `re-run` (done, #1272) |
 
 ### Catalog rationales
 
@@ -287,8 +295,8 @@ actions. Official stamp: seed `0`, 250×400×8.
 | [2026-07-09 plain](../../devlog/2026-07-09-lowchurn-inheritance-still-loses.plain.md) | Companion | inherits `re-run` |
 | [2026-07-29 technical](../../devlog/2026-07-29-selection-pressure-and-intrinsic-goals.md) | Finding | `re-run` |
 | [2026-07-29 plain](../../devlog/2026-07-29-selection-pressure-and-intrinsic-goals.plain.md) | Companion | inherits `re-run` |
-| [2026-09-12 technical](../../devlog/2026-09-12-veil-ceiling-observation-collapse.md) | Finding | `unaffected` |
-| [2026-09-12 plain](../../devlog/2026-09-12-veil-ceiling-observation-collapse.plain.md) | Companion | inherits `unaffected` |
+| [2026-09-12 technical](../../devlog/2026-09-12-veil-ceiling-observation-collapse.md) | Finding | `re-run` (done, #1272) |
+| [2026-09-12 plain](../../devlog/2026-09-12-veil-ceiling-observation-collapse.plain.md) | Companion | inherits `re-run` (done, #1272) |
 | [2026-12-24 technical](../../devlog/2026-12-24-intrinsic-thresholds-under-scarce-ecology.md) | Finding | `unaffected` |
 | [2026-12-24 plain](../../devlog/2026-12-24-intrinsic-thresholds-under-scarce-ecology.plain.md) | Companion | inherits `unaffected` |
 
@@ -326,8 +334,8 @@ re-run as a new recorded protocol.
 | P2 | DL-2026-04-23 | Recover seed from the sample-run record | Capability / foraging narrative |
 | P2 | CAT-cohort | Only if a scientific cohort comparison is published; otherwise no #1071 task | Methods page |
 
-Not in the #1071 queue: veil ceiling, consensus, Rabbit's Foot,
-intrinsic thresholds, and the two pre-refactor catalog items.
+Not in the #1071 queue: veil ceiling (repeated under #1272), consensus,
+Rabbit's Foot, intrinsic thresholds, and the two pre-refactor catalog items.
 
 If a re-run flips the direction of a published finding, #1071 asks for
 a follow-up issue. Until those re-runs exist, treat every `re-run` row

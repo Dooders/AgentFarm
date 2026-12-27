@@ -92,6 +92,17 @@ Baseline packaged release at `0.1.0`. Detailed history is captured in the dated 
   `(batch_size, features)` batch and a flattened `(batch, 1)` batch for
   `observation_shape=(1, 1)` are no longer mistaken for a single observation.
 
+#### Docs
+
+- **Veil Ceiling repeated and corrected** — the 2026-09-11 runs counted some
+  over-harvests that the design does not count as defections. All 780 runs were
+  repeated on the corrected code and committed under
+  `experiments/veil_ceiling/results_2026-12-26/`, beside the original record. H1 without
+  inheritance and H4 with inheritance flip to falsified, and the
+  honest-calibrated evaluator is no longer at chance. Results, devlog, catalog
+  and audit status are updated.
+  ([#1272](https://github.com/Dooders/AgentFarm/issues/1272))
+
 ---
 
 ### 2026-09-12

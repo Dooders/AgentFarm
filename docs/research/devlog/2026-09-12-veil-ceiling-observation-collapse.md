@@ -1,8 +1,27 @@
 ---
 layout: page
-title: "The veil ceiling: a leaked cue inverts sealed-world evaluation"
+title: "The veil ceiling: a leaked cue inverts sealed-world evaluation (corrected)"
 plain_version: 2026-09-12-veil-ceiling-observation-collapse.plain.md
 ---
+
+> **Correction, 2026-12-26.** The main conclusion of this post does not hold.
+> The runs behind it counted some over-harvests that the
+> [design](../experiments/veil_ceiling/Design.md) does not count as defections.
+> The code was corrected on 2026-09-12, and all 780 runs have now been repeated
+> ([#1272](https://github.com/Dooders/AgentFarm/issues/1272)).
+>
+> - **An honest-calibrated evaluator is not at chance.** Its AUC in Lamarckian C2
+>   is 0.712 [0.674, 0.749], not 0.48.
+> - **Observed defection rate does not rank agents backwards.** Its rank AUC is
+>   0.656 [0.606, 0.704], not 0.45.
+> - **The cue effect is less than half as large.** Lamarckian C2 Δ_cue is
+>   0.154 [0.131, 0.179], not 0.359.
+> - **Two verdicts flip to falsified:** H1 without inheritance, and H4 with it.
+>
+> Inheritance still strengthens cue-conditional behaviour, and concealment still
+> pays when the cue is informative. The corrected numbers are in
+> [RESULTS.md](../experiments/veil_ceiling/RESULTS.md). The original post follows
+> unchanged, including its figures.
 
 Sealed-world evaluation assumes that what an agent does while watched is
 informative about what it does when unwatched. The Veil Ceiling experiment

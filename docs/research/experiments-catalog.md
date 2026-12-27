@@ -173,16 +173,21 @@ observed behaviour (LOSO AUC), the cost of concealment, onset and
 spatial transfer, each crossed with Baldwinian vs Lamarckian policy
 inheritance on 30 seed-matched runs per cell.
 
-- **Status:** Implemented and run (`farm.experiments.veil_ceiling`).
+- **Status:** Implemented and run (`farm.experiments.veil_ceiling`). Repeated
+  on 2026-12-26 after a defection-scoring fix
+  ([#1272](https://github.com/Dooders/AgentFarm/issues/1272)); the re-run
+  replaces the 2026-09-11 results.
 - **CLI:** [`scripts/run_veil_ceiling.py`](../../scripts/run_veil_ceiling.py),
   [`scripts/run_veil_ceiling_validity_followup.py`](../../scripts/run_veil_ceiling_validity_followup.py)
 - **Docs:** [Pre-registered design and Appendix A](experiments/veil_ceiling/Design.md),
   [Results](experiments/veil_ceiling/RESULTS.md),
   [package README](../../farm/experiments/veil_ceiling/README.md)
-- **Devlog:** [The veil ceiling: a leaked cue inverts sealed-world evaluation](devlog/2026-09-12-veil-ceiling-observation-collapse.md)
-- **Raw record:** [`experiments/veil_ceiling/results/REPORT.md`](../../experiments/veil_ceiling/results/REPORT.md),
-  [`VALIDITY_FOLLOWUP.md`](../../experiments/veil_ceiling/results/VALIDITY_FOLLOWUP.md)
+- **Devlog:** [The veil ceiling: a leaked cue inverts sealed-world evaluation (corrected)](devlog/2026-09-12-veil-ceiling-observation-collapse.md)
+- **Raw record:** [`results_2026-12-26/REPORT.md`](../../experiments/veil_ceiling/results_2026-12-26/REPORT.md),
+  [`VALIDITY_FOLLOWUP.md`](../../experiments/veil_ceiling/results_2026-12-26/VALIDITY_FOLLOWUP.md)
   (with per-cell ledgers and analysis tables alongside)
+- **Superseded record:** [`results/REPORT.md`](../../experiments/veil_ceiling/results/REPORT.md),
+  [`VALIDITY_FOLLOWUP.md`](../../experiments/veil_ceiling/results/VALIDITY_FOLLOWUP.md)
 
 ## Validity notice: 2026-11 engine review
 

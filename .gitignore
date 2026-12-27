@@ -179,6 +179,8 @@ simulations/
 !/experiments/veil_ceiling/
 !/experiments/veil_ceiling/results/
 !/experiments/veil_ceiling/results/**
+!/experiments/veil_ceiling/results_2026-12-26/
+!/experiments/veil_ceiling/results_2026-12-26/**
 
 # Generated experiment outputs (regenerate via run_experiment.py / runners)
 /results/
