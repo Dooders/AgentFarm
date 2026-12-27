@@ -47,6 +47,13 @@ For DQN, the wrapper creates an adaptive Q-network:
 - **3D observations** (for example `(C, H, W)`): CNN backbone + MLP head.
 - **1D/2D observations**: fully connected MLP.
 
+The default development observation is six channels at `R=6` (`(6, 13, 13)`).
+`AdaptiveQNet` keeps the spatial map through three stride-1 convolutions, so
+the flatten width is `64 x 13 x 13 = 10,816` before the `h1 = 96` projection
+(`dqn_hidden_size=24`). Issue #1236 measured spatial pooling alternatives on
+the six-channel default; the unpooled flatten remained the best learning
+endpoint on that comparison, so this width is the current measured choice.
+
 ### Target network update behavior
 
 In the active Tianshou DQN path:
