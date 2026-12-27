@@ -383,9 +383,10 @@ class ObservationConfig(BaseModel):
     channels: Optional[List[str]] = Field(
         default=None,
         description=(
-            "Observation channels enabled for a run. None uses every registered "
-            "channel in registry order. Resolved at environment creation and fixed "
-            "for the whole run."
+            "Observation channels enabled for a run. None uses the six default "
+            "active channels (SELF_HP, ALLIES_HP, ENEMIES_HP, RESOURCES, "
+            "VISIBILITY, KNOWN_EMPTY). Resolved at environment creation and "
+            "fixed for the whole run."
         ),
     )
     gamma_dmg: float = Field(

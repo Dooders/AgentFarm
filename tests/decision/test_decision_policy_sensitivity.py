@@ -186,7 +186,7 @@ class TestTianshouPredictProbaShapes(unittest.TestCase):
         for state in (flat_1d, flat_2d):
             self._assert_predict_proba(dqn, state)
 
-        spatial_shape = (13, 13, 13)
+        spatial_shape = (6, 13, 13)
         spatial_state = np.random.randn(*spatial_shape).astype(np.float32)
         spatial_wrappers = [
             PPOWrapper(num_actions=4, state_dim=int(np.prod(spatial_shape)), observation_shape=spatial_shape),
@@ -219,7 +219,7 @@ class TestTianshouPredictProbaShapes(unittest.TestCase):
         # a spatial observation shape at construction time. The helper under
         # test only depends on ``num_actions``, so we just need a wrapper
         # that initialises successfully.
-        spatial_shape = (13, 13, 13)
+        spatial_shape = (6, 13, 13)
         wrapper = SACWrapper(
             num_actions=4,
             state_dim=int(np.prod(spatial_shape)),

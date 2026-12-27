@@ -52,6 +52,7 @@ from farm.core.channels import (
     build_channel_registry,
     get_channel_registry,
     registered_channel_names,
+    require_observation_channel_world_sources,
     resolve_observation_channels,
 )
 from farm.core.geometry import discretize_position_continuous
@@ -466,7 +467,17 @@ class Environment(AECEnv):
         self._genome_id_cache_loaded: bool = False
         self._genome_id_cache_complete: bool = False
         self._genome_id_cache_cap: int = _GENOME_ID_CACHE_CAP
+        # Genome IDs currently held by registered agents, with a holder count
+        # so duplicate preset IDs stay live until the last holder is removed.
+        # Maintained on add, remove, reset, and rollback so cache trimming
+        # does not rescan the whole population on every birth or death.
+        self._live_genome_id_set: set = set()
+        self._live_genome_id_counts: Dict[str, int] = {}
         self._load_genome_id_cache()
+
+        # add_agent() records population milestones, including during the
+        # initial_agents loop, so this set must exist before those adds.
+        self._logged_population_milestones = set()
 
         # If pre-instantiated agents are provided, add them now
         if initial_agents:
@@ -495,9 +506,6 @@ class Environment(AECEnv):
 
         # Cumulative perception profiler accumulators (full simulation lifetime)
         self._perception_profile_cumulative: Dict[str, Any] = dict(self._perception_profile_zeros)
-
-        # Population milestone tracking
-        self._logged_population_milestones = set()
 
         # Resource depletion warning tracking
         self._initial_total_resources = None
@@ -650,12 +658,27 @@ class Environment(AECEnv):
 
     def _live_genome_ids(self) -> set:
         """Return genome IDs currently held by agents registered in this environment."""
-        live_ids = set()
-        for agent in self._agent_objects.values():
-            genome_id = getattr(agent, "genome_id", None)
-            if genome_id:
-                live_ids.add(str(genome_id))
-        return live_ids
+        return self._live_genome_id_set
+
+    def _track_live_genome_id(self, genome_id: Optional[str]) -> None:
+        """Record a genome ID as held by a currently registered agent."""
+        if not genome_id:
+            return
+        genome_id = str(genome_id)
+        self._live_genome_id_counts[genome_id] = self._live_genome_id_counts.get(genome_id, 0) + 1
+        self._live_genome_id_set.add(genome_id)
+
+    def _untrack_live_genome_id(self, genome_id: Optional[str]) -> None:
+        """Drop one holder of a genome ID after its agent is unregistered."""
+        if not genome_id:
+            return
+        genome_id = str(genome_id)
+        remaining = self._live_genome_id_counts.get(genome_id, 0) - 1
+        if remaining > 0:
+            self._live_genome_id_counts[genome_id] = remaining
+            return
+        self._live_genome_id_counts.pop(genome_id, None)
+        self._live_genome_id_set.discard(genome_id)
 
     def _remember_genome_id(self, genome_id: str) -> None:
         """Record a newly assigned genome ID in the cache and identity registry.
@@ -708,21 +731,32 @@ class Environment(AECEnv):
         fast path. Evicted IDs remain unique: the database retains every
         assigned ``genome_id`` for this simulation, and without a database
         ``Identity._genome_id_registry`` never decreases a lineage counter.
+
+        Returns immediately when the cache is within the cap, before consulting
+        live IDs. Live membership is tracked incrementally so add/remove does
+        not rescan every agent once the cache is above the cap.
         """
+        if len(self._genome_id_cache) <= self._genome_id_cache_cap:
+            return
+
         live_ids = self._live_genome_ids()
         limit = max(self._genome_id_cache_cap, len(live_ids))
         if len(self._genome_id_cache) <= limit:
             return
 
         overflow = len(self._genome_id_cache) - limit
-        evicted = 0
-        for genome_id in list(self._genome_id_cache):
-            if evicted >= overflow:
-                break
+        # Collect only as many dead IDs as needed, then discard them. This
+        # avoids copying the whole cache and does not mutate the set mid-loop.
+        dead_ids = []
+        for genome_id in self._genome_id_cache:
             if genome_id in live_ids:
                 continue
+            dead_ids.append(genome_id)
+            if len(dead_ids) >= overflow:
+                break
+        for genome_id in dead_ids:
             self._genome_id_cache.discard(genome_id)
-            evicted += 1
+        evicted = len(dead_ids)
 
         if evicted:
             # The cache is no longer a complete historical set. Misses must
@@ -1040,8 +1074,10 @@ class Environment(AECEnv):
                     error=str(e),
                 )
 
-        if agent_id in self._agent_objects:
+        was_registered = agent_id in self._agent_objects
+        if was_registered:
             del self._agent_objects[agent_id]
+            self._untrack_live_genome_id(getattr(agent, "genome_id", None))
         self._alive_agents.discard(agent_id)
         if agent_id in self.agents:
             self.agents.remove(agent_id)  # Remove from PettingZoo agents list
@@ -1622,6 +1658,7 @@ class Environment(AECEnv):
 
         # Add to environment
         self._agent_objects[agent.agent_id] = agent
+        self._track_live_genome_id(agent.genome_id)
         # All agents must have `alive=True` when added; `Agent.__init__` guarantees this.
         # The getattr default (True) provides a safety fallback for test stubs that may
         # omit the attribute.
@@ -1717,8 +1754,10 @@ class Environment(AECEnv):
         operation is considered successful by the caller.
         """
         try:
-            if agent_id in self._agent_objects:
+            rolled_back_agent = self._agent_objects.get(agent_id)
+            if rolled_back_agent is not None:
                 del self._agent_objects[agent_id]
+                self._untrack_live_genome_id(getattr(rolled_back_agent, "genome_id", None))
             self._alive_agents.discard(agent_id)
             if agent_id in self.agents:
                 self.agents.remove(agent_id)
@@ -1966,6 +2005,7 @@ class Environment(AECEnv):
         """Resolve ``observation.channels`` and persist the list on ``config``."""
         observation_config = resolve_observation_config(config)
         resolved = resolve_observation_channels(observation_config.channels)
+        require_observation_channel_world_sources(resolved, observation_config, config)
         if getattr(config, "observation", None) is None:
             config.observation = ObservationConfig(channels=list(resolved))
         else:
@@ -2013,6 +2053,12 @@ class Environment(AECEnv):
         """
         observation_config = resolve_observation_config(config)
         resolved_channels = resolve_observation_channels(observation_config.channels)
+        require_observation_channel_world_sources(
+            resolved_channels,
+            observation_config,
+            config,
+            self,
+        )
         # ``enable_metrics`` only drives benchmarking instrumentation
         # (per-store ``.item()`` syncs and non-zero counts) that is never
         # consumed during a live simulation. It is a measurable cost on the hot
@@ -2797,6 +2843,8 @@ class Environment(AECEnv):
             # Clear existing agents and re-add provided ones
             self._agent_objects = {}
             self._alive_agents = set()
+            self._live_genome_id_set.clear()
+            self._live_genome_id_counts.clear()
             self.agents = []
             self.agent_observations = {}
             for agent in options.get("agents", []):

@@ -82,6 +82,21 @@ def run_trial(
         SimulationConfig,
     )
     from farm.core.environment import Environment
+    from farm.core.observations import ObservationConfig
+
+    memmap_channels = [
+        "SELF_HP",
+        "ALLIES_HP",
+        "ENEMIES_HP",
+        "RESOURCES",
+        "OBSTACLES",
+        "TERRAIN_COST",
+        "VISIBILITY",
+        "KNOWN_EMPTY",
+        "DAMAGE_HEAT",
+        "TRAILS",
+        "ALLY_SIGNAL",
+    ]
 
     tmpdir = os.getenv("TMPDIR", tempfile.gettempdir())
     initial_resources = max(2000, (width * height) // 1000)
@@ -94,6 +109,7 @@ def run_trial(
             initial_resources=initial_resources, max_resource_amount=max_amount
         ),
         memmap=MemmapConfig(),  # all toggles off
+        observation=ObservationConfig(channels=list(memmap_channels)),
         seed=12345,
     )
 
@@ -111,6 +127,7 @@ def run_trial(
             use_for_environmental=True,
             use_for_temporal=True,
         ),
+        observation=ObservationConfig(channels=list(memmap_channels)),
         seed=12345,
     )
 
@@ -384,7 +401,7 @@ def run_trial(
 
     # ------------------------------------------------------------------
     # End-to-end production workload: measure full observation
-    # generation (env._get_observation -> all 13 channels populated)
+    # generation (env._get_observation -> enabled world-grid channels populated)
     # under both memmap and in-RAM backends. This is the AC-meaningful
     # comparison: at production scale every channel handler runs once
     # per agent per step, so per-call microbenchmarks under-state the
@@ -429,7 +446,7 @@ def run_trial(
     obs_agent_mm = _make_observation_agent(env_mm)
     n_obs = 2000
     # End-to-end observe is the most volatile microbenchmark: each trial
-    # bundles 13 channel handlers, two grid managers, and torch tensor
+    # bundles the enabled channel handlers, two grid managers, and torch tensor
     # construction. Use enough trials to reliably filter noise from
     # background OS scheduling and short GC pauses.
     obs_n_trials = 9

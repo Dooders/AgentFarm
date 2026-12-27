@@ -18,7 +18,7 @@ from dataclasses import dataclass
 from enum import Enum
 from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple, Union
 
-from farm.core.channels import NUM_CHANNELS, resolve_observation_channels
+from farm.core.channels import DEFAULT_NUM_OBSERVATION_CHANNELS, resolve_observation_channels
 
 
 def validate_non_negative_mapping(label: str, mapping: Mapping[str, float]) -> None:
@@ -440,7 +440,7 @@ _TRANSITION_STATE_COPIES = 2  # state + next_state
 def transition_payload_bytes(
     *,
     observation_radius: int = DEFAULT_OBSERVATION_RADIUS,
-    num_channels: int = NUM_CHANNELS,
+    num_channels: int = DEFAULT_NUM_OBSERVATION_CHANNELS,
 ) -> int:
     """Return bytes stored per replay transition for ``state`` + ``next_state``.
 
@@ -457,7 +457,7 @@ def transition_payload_bytes(
 
 def default_per_agent_memory_budget_bytes(
     *,
-    num_channels: int = NUM_CHANNELS,
+    num_channels: int = DEFAULT_NUM_OBSERVATION_CHANNELS,
     max_cap: int = MEMORY_SIZE_GENE_MAX_CAP,
 ) -> int:
     """Return the default per-agent payload budget.
@@ -476,7 +476,7 @@ def default_per_agent_memory_budget_bytes(
 
 def compute_max_memory_size(
     observation_radius: int = DEFAULT_OBSERVATION_RADIUS,
-    num_channels: int = NUM_CHANNELS,
+    num_channels: int = DEFAULT_NUM_OBSERVATION_CHANNELS,
     per_agent_budget_bytes: Optional[int] = None,
     max_cap: int = MEMORY_SIZE_GENE_MAX_CAP,
 ) -> int:
@@ -544,8 +544,8 @@ def observation_num_channels_from_sources(
 ) -> int:
     """Resolve the observation channel count from an environment or config.
 
-    Falls back to :data:`NUM_CHANNELS` when neither source exposes a usable
-    channel set.
+    Falls back to :data:`DEFAULT_NUM_OBSERVATION_CHANNELS` when neither source
+    exposes a usable channel set.
     """
     if environment is not None:
         count = getattr(environment, "num_observation_channels", None)
@@ -559,14 +559,14 @@ def observation_num_channels_from_sources(
         resolved = _channel_count_from_observation(getattr(config, "observation", None))
         if resolved is not None:
             return resolved
-    return NUM_CHANNELS
+    return DEFAULT_NUM_OBSERVATION_CHANNELS
 
 
 def _channel_count_from_observation(observation: Any) -> Optional[int]:
     """Return a usable channel count from an observation config, if present."""
     channels = getattr(observation, "channels", None)
     if channels is None:
-        return None
+        return DEFAULT_NUM_OBSERVATION_CHANNELS
     if isinstance(channels, (str, bytes)) or not isinstance(channels, (list, tuple)):
         return None
     try:
@@ -1042,7 +1042,7 @@ def default_hyperparameter_genes(
     resolved_radius = (
         DEFAULT_OBSERVATION_RADIUS if observation_radius is None else int(observation_radius)
     )
-    resolved_channels = NUM_CHANNELS if num_channels is None else int(num_channels)
+    resolved_channels = DEFAULT_NUM_OBSERVATION_CHANNELS if num_channels is None else int(num_channels)
     max_memory_size = float(
         compute_max_memory_size(
             observation_radius=resolved_radius,
@@ -1053,7 +1053,7 @@ def default_hyperparameter_genes(
     )
     if (
         resolved_radius == DEFAULT_OBSERVATION_RADIUS
-        and resolved_channels == NUM_CHANNELS
+        and resolved_channels == DEFAULT_NUM_OBSERVATION_CHANNELS
         and per_agent_budget_bytes is None
         and max_cap == MEMORY_SIZE_GENE_MAX_CAP
     ):

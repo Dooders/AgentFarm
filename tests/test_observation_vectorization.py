@@ -18,7 +18,12 @@ import torch
 
 from farm.config import SimulationConfig
 from farm.core.agent import AgentComponentConfig, AgentFactory, AgentServices
-from farm.core.channels import Channel, WorldLayerHandler
+from farm.core.channels import (
+    DEFAULT_OBSERVATION_CHANNELS,
+    Channel,
+    WorldLayerHandler,
+    registered_channel_names,
+)
 from farm.core.environment import Environment
 from farm.core.observations import AgentObservation, ObservationConfig, SparsePoints, StorageMode
 
@@ -87,13 +92,15 @@ def test_fixed_seed_observation_tensors_match_dev_channel_for_channel():
                 )
                 observed = np.ascontiguousarray(env.observe(agent.agent_id))
                 expected = expected_step[agent.agent_id]
-                assert live.shape == (13, 13, 13)
-                assert observed.shape == (13, 13, 13)
-                assert _sha256(live) == expected["live"]
-                assert _sha256(observed) == expected["observe"]
-                for channel in range(13):
-                    assert _sha256(live[channel]) == expected["live_channels"][channel]
-                    assert _sha256(observed[channel]) == expected["observe_channels"][channel]
+                window = 2 * env.observation_config.R + 1
+                expected_shape = (len(DEFAULT_OBSERVATION_CHANNELS), window, window)
+                assert live.shape == expected_shape
+                assert observed.shape == expected_shape
+                gold_names = registered_channel_names()
+                for compact_index, name in enumerate(env.resolved_observation_channels):
+                    gold_index = gold_names.index(name)
+                    assert _sha256(live[compact_index]) == expected["live_channels"][gold_index]
+                    assert _sha256(observed[compact_index]) == expected["observe_channels"][gold_index]
             for agent in list(env.alive_agent_objects):
                 agent.act()
             env.update()
@@ -392,17 +399,13 @@ def test_perception_reuses_local_layer_buffers():
         perception = agents[0].get_component("perception")
         first = perception._create_world_layers()
         resource_ptr = first["RESOURCES"].data_ptr()
-        obstacle_ptr = first["OBSTACLES"].data_ptr()
-        terrain_ptr = first["TERRAIN_COST"].data_ptr()
         resource_np_id = id(perception._resource_np)
 
         second = perception._create_world_layers()
         assert second["RESOURCES"].data_ptr() == resource_ptr
-        assert second["OBSTACLES"].data_ptr() == obstacle_ptr
-        assert second["TERRAIN_COST"].data_ptr() == terrain_ptr
         assert id(perception._resource_np) == resource_np_id
-        assert torch.count_nonzero(second["OBSTACLES"]) == 0
-        assert torch.count_nonzero(second["TERRAIN_COST"]) == 0
+        assert "OBSTACLES" not in second
+        assert "TERRAIN_COST" not in second
     finally:
         env.cleanup()
 
@@ -416,8 +419,9 @@ def test_environment_reuses_zero_window_for_untouched_layers():
         assert first.data_ptr() == second.data_ptr()
         assert torch.count_nonzero(first) == 0
         observed = env.observe(agent.agent_id)
-        assert observed.shape[0] == 13
-        assert np.count_nonzero(observed[Channel.OBSTACLES]) == 0
-        assert np.count_nonzero(observed[Channel.TERRAIN_COST]) == 0
+        window = 2 * env.observation_config.R + 1
+        assert observed.shape == (len(DEFAULT_OBSERVATION_CHANNELS), window, window)
+        assert "OBSTACLES" not in env.resolved_observation_channels
+        assert "TERRAIN_COST" not in env.resolved_observation_channels
     finally:
         env.cleanup()

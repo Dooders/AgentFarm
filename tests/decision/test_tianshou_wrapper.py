@@ -32,7 +32,7 @@ class TestTianshouWrapperInitialization(unittest.TestCase):
         """Set up test fixtures."""
         self.num_actions = 4
         self.state_dim = 13
-        self.observation_shape = (13, 13, 13)
+        self.observation_shape = (6, 13, 13)
 
     def test_ppo_wrapper_initialization(self):
         """Test PPOWrapper initialization."""
@@ -195,11 +195,11 @@ class TestTianshouWrapperInitialization(unittest.TestCase):
         wrapper = PPOWrapper(
             num_actions=self.num_actions,
             state_dim=self.state_dim,
-            observation_shape=(13, 13, 13),  # Provide proper shape for spatial network
+            observation_shape=(6, 13, 13),  # Provide proper shape for spatial network
         )
 
         # Verify the observation_shape is set correctly
-        self.assertEqual(wrapper.observation_shape, (13, 13, 13))
+        self.assertEqual(wrapper.observation_shape, (6, 13, 13))
 
 
 @pytest.mark.skipif(not TORCH_AVAILABLE, reason="PyTorch not available")
@@ -213,7 +213,7 @@ class TestTianshouWrapperActionSelection(unittest.TestCase):
 
         self.num_actions = 4
         self.state_dim = 13
-        self.observation_shape = (13, 13, 13)
+        self.observation_shape = (6, 13, 13)
 
         self.wrapper = PPOWrapper(
             num_actions=self.num_actions,
@@ -309,7 +309,7 @@ class TestTianshouWrapperExperienceReplay(unittest.TestCase):
 
         self.num_actions = 4
         self.state_dim = 13
-        self.observation_shape = (13, 13, 13)
+        self.observation_shape = (6, 13, 13)
 
         self.wrapper = PPOWrapper(
             num_actions=self.num_actions,
@@ -428,7 +428,7 @@ class TestTianshouWrapperTraining(unittest.TestCase):
 
         self.num_actions = 4
         self.state_dim = 13
-        self.observation_shape = (13, 13, 13)
+        self.observation_shape = (6, 13, 13)
 
         self.wrapper = PPOWrapper(
             num_actions=self.num_actions,
@@ -523,7 +523,7 @@ class TestTianshouWrapperModelPersistence(unittest.TestCase):
 
         self.num_actions = 4
         self.state_dim = 13
-        self.observation_shape = (13, 13, 13)
+        self.observation_shape = (6, 13, 13)
 
         self.wrapper = PPOWrapper(
             num_actions=self.num_actions,
@@ -930,7 +930,7 @@ class TestTianshouWrapperErrorHandling(unittest.TestCase):
                 num_actions=4,
                 algorithm_name="PPO",
                 state_dim=13,
-                observation_shape=(13, 13, 13),
+                observation_shape=(6, 13, 13),
             )
 
     @patch.dict("sys.modules", {"tianshou": None})
@@ -958,7 +958,7 @@ class TestTianshouWrapperAlgorithmSpecific(unittest.TestCase):
         wrapper = PPOWrapper(
             num_actions=4,
             state_dim=13,
-            observation_shape=(13, 13, 13),
+            observation_shape=(6, 13, 13),
         )
 
         config = wrapper.algorithm_config
@@ -974,7 +974,7 @@ class TestTianshouWrapperAlgorithmSpecific(unittest.TestCase):
         wrapper = SACWrapper(
             num_actions=4,
             state_dim=13,
-            observation_shape=(13, 13, 13),
+            observation_shape=(6, 13, 13),
         )
 
         config = wrapper.algorithm_config
@@ -989,7 +989,7 @@ class TestTianshouWrapperAlgorithmSpecific(unittest.TestCase):
         wrapper = DQNWrapper(
             num_actions=4,
             state_dim=13,
-            observation_shape=(13, 13, 13),
+            observation_shape=(6, 13, 13),
         )
 
         config = wrapper.algorithm_config
@@ -1016,7 +1016,7 @@ class TestTianshouWrapperAlgorithmSpecific(unittest.TestCase):
         wrapper = PPOWrapper(
             num_actions=4,
             state_dim=13,
-            observation_shape=(13, 13, 13),
+            observation_shape=(6, 13, 13),
             algorithm_config=config_with_excluded,
         )
 

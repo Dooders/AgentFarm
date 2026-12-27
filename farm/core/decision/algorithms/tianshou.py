@@ -74,7 +74,7 @@ class TianshouWrapper(RLAlgorithm):
             num_actions: Number of possible actions
             algorithm_name: Name of the Tianshou algorithm (e.g., "PPO", "SAC")
             state_dim: Dimension of the state space (flattened)
-            observation_shape: Shape of the observation space (e.g., (13, 13, 13))
+            observation_shape: Shape of the observation space (e.g., (6, 13, 13))
             algorithm_config: Configuration for the Tianshou algorithm
             buffer_size: Size of the experience replay buffer
             batch_size: Batch size for training

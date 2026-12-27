@@ -11,6 +11,7 @@ from farm.config import SimulationConfig
 from farm.config.config import EnvironmentConfig, PopulationConfig, ResourceConfig
 from farm.core.agent import AgentComponentConfig, AgentFactory, AgentServices
 from farm.core.channels import (
+    DEFAULT_OBSERVATION_CHANNELS,
     NUM_CHANNELS,
     build_channel_registry,
     get_channel_registry,
@@ -25,15 +26,12 @@ from farm.runners.intrinsic_evolution_checkpoint import (
     restore_environment_from_checkpoint,
 )
 
-ACTIVE_CHANNELS = [
-    "SELF_HP",
-    "ALLIES_HP",
-    "ENEMIES_HP",
-    "RESOURCES",
-    "VISIBILITY",
-    "KNOWN_EMPTY",
-]
+ACTIVE_CHANNELS = list(DEFAULT_OBSERVATION_CHANNELS)
 CUSTOM_SUBSET = ["SELF_HP", "RESOURCES", "VISIBILITY", "KNOWN_EMPTY"]
+# All registered channels except GOAL/LANDMARKS, which need a world source.
+FULL_ENV_CHANNELS = [
+    name for name in registered_channel_names() if name not in ("GOAL", "LANDMARKS")
+]
 
 
 def _sim_config(*, channels=None, width: int = 16, height: int = 16, seed: int = 7) -> SimulationConfig:
@@ -105,8 +103,9 @@ def _policy_module(agent) -> nn.Module:
 
 
 @pytest.mark.unit
-def test_default_none_resolves_to_all_registered_channels_in_registry_order():
-    assert resolve_observation_channels(None) == registered_channel_names()
+def test_default_none_resolves_to_six_active_channels():
+    assert resolve_observation_channels(None) == list(DEFAULT_OBSERVATION_CHANNELS)
+    assert len(DEFAULT_OBSERVATION_CHANNELS) == 6
     assert len(registered_channel_names()) == NUM_CHANNELS
     registry = build_channel_registry(registered_channel_names())
     for index, name in enumerate(registered_channel_names()):
@@ -158,23 +157,24 @@ def test_custom_channel_list_sets_consistent_channel_count(channels):
 @pytest.mark.unit
 def test_two_environments_with_different_channel_sets_do_not_interfere():
     env_small = _make_env(_sim_config(channels=ACTIVE_CHANNELS, seed=11))
-    env_full = _make_env(_sim_config(channels=None, seed=13))
+    env_full = _make_env(_sim_config(channels=FULL_ENV_CHANNELS, seed=13))
     try:
         agent_small = _add_learning_agent(env_small, "small")
         agent_full = _add_learning_agent(env_full, "full")
 
         assert env_small.observation_space().shape[0] == len(ACTIVE_CHANNELS)
-        assert env_full.observation_space().shape[0] == NUM_CHANNELS
+        assert env_full.observation_space().shape[0] == len(FULL_ENV_CHANNELS)
         small_obs = agent_small.get_component("perception").agent_observation.tensor()
         full_obs = agent_full.get_component("perception").agent_observation.tensor()
         assert small_obs.shape[0] == len(ACTIVE_CHANNELS)
-        assert full_obs.shape[0] == NUM_CHANNELS
+        assert full_obs.shape[0] == len(FULL_ENV_CHANNELS)
 
         env_small.observe(agent_small.agent_id)
         env_full.observe(agent_full.agent_id)
         assert get_channel_registry().num_channels == NUM_CHANNELS
         assert env_small.channel_registry.get_index("KNOWN_EMPTY") == ACTIVE_CHANNELS.index("KNOWN_EMPTY")
-        assert env_full.channel_registry.get_index("LANDMARKS") == 12
+        assert env_full.channel_registry.get_index("ALLY_SIGNAL") == FULL_ENV_CHANNELS.index("ALLY_SIGNAL")
+        assert get_channel_registry().get_index("LANDMARKS") == 12
     finally:
         env_small.cleanup()
         env_full.cleanup()
@@ -282,7 +282,7 @@ def test_resolved_channel_list_is_recorded_in_saved_config():
         seed=3,
     )
     try:
-        expected = registered_channel_names()
+        expected = list(DEFAULT_OBSERVATION_CHANNELS)
         assert default_config.observation is None
         assert env.config.observation is not None
         assert env.config.observation.channels == expected
@@ -326,7 +326,7 @@ def test_shared_config_does_not_rewrite_another_environments_channels():
 @pytest.mark.unit
 def test_add_agent_rejects_incompatible_observation_layout():
     env_small = _make_env(_sim_config(channels=ACTIVE_CHANNELS, seed=21))
-    env_full = _make_env(_sim_config(channels=None, seed=22))
+    env_full = _make_env(_sim_config(channels=FULL_ENV_CHANNELS, seed=22))
     try:
         agent = _add_learning_agent(env_small, "migrant")
         with pytest.raises(ValueError, match="do not match this run's channels"):
@@ -371,11 +371,10 @@ def test_legacy_checkpoint_without_observation_channels_restores_default_set():
         policy_rng=None,
     )
     try:
-        expected = registered_channel_names()
-        assert len(expected) == NUM_CHANNELS
+        expected = list(DEFAULT_OBSERVATION_CHANNELS)
         assert env.resolved_observation_channels == expected
-        assert env.num_observation_channels == NUM_CHANNELS
-        assert env.observation_space().shape[0] == NUM_CHANNELS
+        assert env.num_observation_channels == len(expected)
+        assert env.observation_space().shape[0] == len(expected)
         assert config.observation.channels is None
     finally:
         env.cleanup()

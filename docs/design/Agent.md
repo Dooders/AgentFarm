@@ -136,7 +136,7 @@ AgentFarm supports five primary agent types, all inheriting from `BaseAgent`:
 ### Advanced Features
 
 #### 1. Perception System
-- **Multi-Channel Observations**: 13+ observation channels including:
+- **Multi-Channel Observations**: default runs use 6 active channels (`SELF_HP`, `ALLIES_HP`, `ENEMIES_HP`, `RESOURCES`, `VISIBILITY`, `KNOWN_EMPTY`). The global registry also includes optional channels:
   - Self health, ally health, enemy health
   - Resources, obstacles, terrain cost
   - Visibility, damage heat, trails

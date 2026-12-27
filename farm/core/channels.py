@@ -677,16 +677,89 @@ def registered_channel_names(registry: Optional[ChannelRegistry] = None) -> List
     return names
 
 
+# Default per-run channel set. The global registry still holds all 13 handlers
+# so direct AgentObservation / perceive_world() callers keep stable Channel
+# enum indices. Environment runs that omit observation.channels use this list.
+DEFAULT_OBSERVATION_CHANNELS: Tuple[str, ...] = (
+    "SELF_HP",
+    "ALLIES_HP",
+    "ENEMIES_HP",
+    "RESOURCES",
+    "VISIBILITY",
+    "KNOWN_EMPTY",
+)
+DEFAULT_NUM_OBSERVATION_CHANNELS = len(DEFAULT_OBSERVATION_CHANNELS)
+
+# GOAL and LANDMARKS have handlers, but the live environment has no producer
+# unless a world source is configured on the run.
+_CHANNEL_WORLD_SOURCE_ATTRS: Dict[str, Tuple[str, ...]] = {
+    "GOAL": ("goal_world_pos", "goals"),
+    "LANDMARKS": ("landmarks_world", "landmarks"),
+}
+
+
+def _world_source_value(source: Any, attr: str) -> Any:
+    """Return ``attr`` from a config object or mapping, if present."""
+    if source is None:
+        return None
+    if isinstance(source, dict):
+        return source.get(attr)
+    return getattr(source, attr, None)
+
+
+def observation_channel_world_source(channel: str, *sources: Any) -> Any:
+    """Return the configured world source for ``channel``, or ``None``."""
+    attrs = _CHANNEL_WORLD_SOURCE_ATTRS.get(channel)
+    if attrs is None:
+        return True
+    for source in sources:
+        for attr in attrs:
+            value = _world_source_value(source, attr)
+            if value is not None:
+                return value
+        observation = _world_source_value(source, "observation")
+        if observation is not None and observation is not source:
+            for attr in attrs:
+                value = _world_source_value(observation, attr)
+                if value is not None:
+                    return value
+    return None
+
+
+def require_observation_channel_world_sources(channel_names: Sequence[str], *sources: Any) -> None:
+    """Raise when GOAL or LANDMARKS is enabled without a configured world source."""
+    missing = [
+        name
+        for name in channel_names
+        if name in _CHANNEL_WORLD_SOURCE_ATTRS and observation_channel_world_source(name, *sources) is None
+    ]
+    if not missing:
+        return
+    details = []
+    if "GOAL" in missing:
+        details.append("GOAL requires goal_world_pos (or goals)")
+    if "LANDMARKS" in missing:
+        details.append("LANDMARKS requires landmarks_world (or landmarks)")
+    raise ValueError(
+        "Environment cannot enable "
+        + ", ".join(missing)
+        + " without a configured world source. "
+        + "; ".join(details)
+        + ". Direct AgentObservation.perceive_world(...) tests can still pass those values."
+    )
+
+
 def resolve_observation_channels(channels: Optional[Sequence[str]] = None) -> List[str]:
     """Validate and resolve a per-run observation channel list.
 
-    ``None`` means every currently registered channel, in global registry order.
-    A provided list must be non-empty, unique, and contain only registered names.
-    The returned order is the compact index order ``0..C-1``.
+    ``None`` means the six default active channels
+    (``DEFAULT_OBSERVATION_CHANNELS``). A provided list must be non-empty,
+    unique, and contain only registered names. The returned order is the
+    compact index order ``0..C-1``. The global registry remains at 13 channels.
     """
     registered = registered_channel_names()
     if channels is None:
-        return registered
+        return list(DEFAULT_OBSERVATION_CHANNELS)
 
     resolved = [str(name) for name in channels]
     if not resolved:

@@ -166,7 +166,7 @@ class TestEnvironment(unittest.TestCase):
             self.env.observation_config.R * 2 + 1,  # Width: 2*R + 1
             self.env.observation_config.R * 2 + 1,  # Height: 2*R + 1
         )
-        # Note: Full shape includes NUM_CHANNELS as first dimension
+        # Note: Full shape includes the run's resolved channel count as first dimension
         self.assertEqual(obs_space.shape[1:], expected_shape)  # Check spatial dimensions
         self.assertEqual(obs_space.dtype, np.float32)
 
