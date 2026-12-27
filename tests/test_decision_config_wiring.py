@@ -215,7 +215,9 @@ class TestEpsilonGreedyWiring(unittest.TestCase):
         state = np.zeros((1, 8), dtype=np.float32)
         mask = np.ones(4, dtype=bool)
 
-        algo.select_action_with_mask(state, mask)
+        # Force the greedy branch: exploration steps never evaluate the model.
+        with patch("numpy.random.random", return_value=1.0):
+            algo.select_action_with_mask(state, mask)
 
         self.assertEqual(len(spy.eps_seen), 1)
         self.assertAlmostEqual(spy.eps_seen[0], 0.7, places=5)
@@ -266,9 +268,12 @@ class TestEpsilonGreedyWiring(unittest.TestCase):
         action_weights = np.ones(4, dtype=np.float64) / 4.0
 
         eps_before = float(module.algorithm.policy.eps)
-        with patch.object(module.algorithm, "_policy_q_values", side_effect=RuntimeError("boom")):
-            with self.assertRaises(RuntimeError):
-                module.decide_action(state, action_weights=action_weights)
+        with (
+            patch("numpy.random.random", return_value=1.0),  # greedy branch
+            patch.object(module.algorithm, "_policy_q_values", side_effect=RuntimeError("boom")),
+            self.assertRaises(RuntimeError),
+        ):
+            module.decide_action(state, action_weights=action_weights)
 
         self.assertAlmostEqual(float(module.algorithm.policy.eps), eps_before, places=5)
 
@@ -291,12 +296,69 @@ class TestEpsilonGreedyWiring(unittest.TestCase):
 
         state = np.zeros(8, dtype=np.float32)
         action_weights = np.ones(4, dtype=np.float64) / 4.0
-        with patch.object(module.algorithm, "_policy_q_values", side_effect=_q_values):
+        with (
+            patch("numpy.random.random", return_value=1.0),  # greedy branch
+            patch.object(module.algorithm, "_policy_q_values", side_effect=_q_values),
+        ):
             module.decide_action(state, action_weights=action_weights)
 
         self.assertEqual(len(observed_eps), 1)
         self.assertAlmostEqual(observed_eps[0], 0.8, places=5)
         self.assertAlmostEqual(float(module.algorithm.policy.eps), 0.4, places=5)
+
+    def test_exploration_skips_q_evaluation(self):
+        """Exploration steps must not pay for a forward pass they discard."""
+        import numpy as np
+
+        module = _make_module(DecisionConfig(epsilon_start=1, epsilon_min=0, epsilon_decay=0.5))
+        with (
+            patch("numpy.random.random", return_value=0.0),  # exploration branch
+            patch.object(module.algorithm, "_policy_q_values") as q_values,
+        ):
+            action = module.decide_action(np.zeros(8, dtype=np.float32), [3, 1])
+
+        q_values.assert_not_called()
+        self.assertIn(action, (0, 1))
+        self.assertAlmostEqual(float(module.algorithm.policy.eps), 0.5, places=5)
+
+    def test_lazy_q_evaluation_matches_eager_selection(self):
+        """Skipping the forward must not change actions or the NumPy RNG stream."""
+        import numpy as np
+
+        epsilon_start, epsilon_min, decay = 1.0, 0.05, 0.98
+        module = _make_module(
+            DecisionConfig(epsilon_start=epsilon_start, epsilon_min=epsilon_min, epsilon_decay=decay)
+        )
+        algo = module.algorithm
+        inputs = np.random.default_rng(7)
+        states = inputs.normal(size=(300, 8)).astype(np.float32)
+        masks = inputs.random((300, algo.num_actions)) < 0.7
+        masks[0] = False  # no enabled action: neither branch may draw
+
+        # Reference: evaluate Q-values on every step, then roll for exploration.
+        np.random.seed(42)
+        expected = []
+        epsilon = epsilon_start
+        for state, mask in zip(states, masks):
+            q_values = algo._policy_q_values(state)
+            valid = np.flatnonzero(mask)
+            if valid.size == 0:
+                expected.append(0)
+            elif np.random.random() < epsilon:
+                expected.append(int(np.random.choice(valid)))
+            else:
+                expected.append(int(np.argmax(np.where(mask, q_values, -np.inf))))
+            epsilon = max(epsilon_min, epsilon * decay)
+        expected_next_draw = np.random.random()
+
+        np.random.seed(42)
+        with patch.object(algo, "_policy_q_values", wraps=algo._policy_q_values) as q_values:
+            actual = [algo.select_action_with_mask(state, mask) for state, mask in zip(states, masks)]
+
+        self.assertEqual(actual, expected)
+        self.assertEqual(np.random.random(), expected_next_draw)
+        self.assertGreater(q_values.call_count, 0)
+        self.assertLess(q_values.call_count, len(states))
 
     def test_live_greedy_mask_and_optional_prior(self):
         import numpy as np
