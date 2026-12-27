@@ -54,9 +54,28 @@ Baseline packaged release at `0.1.0`. Detailed history is captured in the dated 
 - **`Environment` copies its config** — construction now deep-copies the
   caller's `SimulationConfig` before resolving observation channels. Later
   edits to the original config object no longer affect a live environment.
+- **Bounded `action_history` and fallback experiences** —
+  `DefaultAgentBehavior.action_history` is now a `deque(maxlen=100)` and
+  `FallbackAlgorithm.experiences` is now a `deque(maxlen=32)`. Slicing either
+  attribute raises `TypeError`; use `list(...)` or integer indexing instead.
+- **`SimulationDatabase.cleanup()` logs flush errors** — cleanup now follows
+  `close()` and logs flush failures instead of raising them.
+- **Bounded genome-ID cache** — `Environment._genome_id_cache` is soft-capped,
+  and preset genome IDs in the generated format now advance the identity
+  registry counters forward so later generated IDs cannot collide with them.
+
+#### Performance
+
+- **Genome-ID cache trim skips population scans under the cap** —
+  `_trim_genome_id_cache()` returns before inspecting live agents when the
+  cache is within its cap, and live genome IDs are tracked incrementally so
+  bulk `initial_agents` / `reset()` setup is no longer quadratic.
 
 #### Fixed
 
+- **Late buffer flushes after `close()` warn** — `flush_all_buffers()` logs a
+  warning when the database reference is already gone and buffered rows are
+  still pending, instead of dropping that data silently.
 - **Checkpoint restore no longer rewrites the caller's config** — restoring an
   intrinsic-evolution checkpoint applies the saved channel list on a copy of
   the restore config, so a reused `SimulationConfig` keeps its original

@@ -1121,7 +1121,8 @@ class SimulationDatabase(DatabaseProtocol):
 
         Performs the same release path as :meth:`close`: flush buffers, drop
         the SQLite connect listener, break the logger cycle, and dispose the
-        engine. Safe to call more than once.
+        engine. Safe to call more than once. Errors, including flush failures,
+        are logged and not raised.
         """
         self.close()
 

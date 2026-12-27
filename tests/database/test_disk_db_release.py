@@ -6,6 +6,7 @@ import gc
 import sqlite3
 from datetime import UTC, datetime
 from pathlib import Path
+from unittest.mock import patch
 
 import pytest
 from sqlalchemy import event
@@ -204,3 +205,45 @@ def test_sequential_cleaned_disk_simulations_do_not_accumulate(tmp_path: Path):
         assert db_path.is_file()
         assert _count_disk_dbs() == baseline_dbs
         assert _count_loggers() == baseline_loggers
+
+
+def test_cleanup_logs_flush_errors_without_raising(tmp_path: Path):
+    db_path = tmp_path / "cleanup_flush_error.db"
+    db = SimulationDatabase(str(db_path), simulation_id="cleanup_flush_error")
+    try:
+        with (
+            patch.object(db.logger, "flush_all_buffers", side_effect=RuntimeError("flush boom")),
+            patch("farm.database.database.logger") as mock_logger,
+        ):
+            db.cleanup()
+
+        mock_logger.error.assert_called()
+        error_messages = [
+            call.args[0] for call in mock_logger.error.call_args_list if call.args
+        ]
+        assert any("flush boom" in str(message) for message in error_messages)
+        assert db._closed is True
+    finally:
+        db.close()
+
+
+def test_flush_all_buffers_warns_when_closed_with_pending_data(tmp_path: Path):
+    db_path = tmp_path / "late_flush.db"
+    db = SimulationDatabase(str(db_path), simulation_id="late_flush")
+    try:
+        db.logger.log_agent_action(step_number=0, agent_id="late_agent", action_type="move")
+        assert db.logger.needs_flush is True
+        db.logger.db = None
+
+        with patch("farm.database.data_logging.logger") as mock_logger:
+            db.logger.flush_all_buffers()
+
+        mock_logger.warning.assert_called()
+        warning_events = [
+            call.args[0] for call in mock_logger.warning.call_args_list if call.args
+        ]
+        assert "flush_all_buffers_after_close" in warning_events
+        assert db.logger.needs_flush is True
+    finally:
+        db.logger.db = db
+        db.close()

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from unittest.mock import patch
+
 import pytest
 
 from farm.config import SimulationConfig
@@ -30,7 +32,15 @@ def _make_environment(*, db_path: str | None, cache_cap: int = 6) -> tuple[Envir
     return environment, factory
 
 
-def _add_agent(environment: Environment, factory: AgentFactory, agent_id: str, genome_id: str | None = None):
+def _add_agent(
+    environment: Environment,
+    factory: AgentFactory,
+    agent_id: str,
+    genome_id: str | None = None,
+    *,
+    parent_ids: list[str] | None = None,
+    flush_immediately: bool = True,
+):
     agent = factory.create_default_agent(
         agent_id=agent_id,
         position=(1.0, 1.0),
@@ -38,9 +48,14 @@ def _add_agent(environment: Environment, factory: AgentFactory, agent_id: str, g
         config=AgentComponentConfig.from_simulation_config(environment.config),
         environment=environment,
     )
+    updates = {}
     if genome_id is not None:
-        agent.state._state = agent.state._state.model_copy(update={"genome_id": genome_id})
-    environment.add_agent(agent, flush_immediately=True)
+        updates["genome_id"] = genome_id
+    if parent_ids is not None:
+        updates["parent_ids"] = parent_ids
+    if updates:
+        agent.state._state = agent.state._state.model_copy(update=updates)
+    environment.add_agent(agent, flush_immediately=flush_immediately)
     return agent
 
 
@@ -177,3 +192,128 @@ def test_dead_preset_genome_id_is_not_reassigned_without_database(no_db_environm
     newborn = _add_agent(environment, factory, "nodb_preset_after_eviction")
     assert newborn.genome_id != "::10"
     assert newborn.genome_id not in historical_ids
+
+
+def test_trim_skips_live_genome_scan_for_initial_agents_below_cap():
+    config = SimulationConfig(
+        environment=EnvironmentConfig(width=40, height=40),
+        population=PopulationConfig(system_agents=0, independent_agents=0, control_agents=0),
+        max_steps=20,
+        seed=42,
+    )
+    seed_environment = Environment(
+        width=40,
+        height=40,
+        resource_distribution={"amount": 5},
+        config=config,
+        db_path=None,
+    )
+    factory = AgentFactory(create_services_from_environment(seed_environment))
+    initial_agents = [
+        factory.create_default_agent(
+            agent_id=f"bulk_{index}",
+            position=(1.0, 1.0),
+            initial_resources=5.0,
+            config=AgentComponentConfig.from_simulation_config(config),
+            environment=seed_environment,
+        )
+        for index in range(500)
+    ]
+    seed_environment.cleanup()
+
+    call_count = 0
+    original = Environment._live_genome_ids
+
+    def _counting_live_genome_ids(self):
+        nonlocal call_count
+        call_count += 1
+        return original(self)
+
+    try:
+        with patch.object(Environment, "_live_genome_ids", _counting_live_genome_ids):
+            environment = Environment(
+                width=40,
+                height=40,
+                resource_distribution={"amount": 5},
+                config=config,
+                db_path=None,
+                initial_agents=initial_agents,
+            )
+        try:
+            assert len(environment.agents) == 500
+            assert len(environment._genome_id_cache) == 500
+            assert environment._genome_id_cache_cap == 1024
+            assert call_count == 0
+        finally:
+            environment.cleanup()
+    finally:
+        for agent in initial_agents:
+            if getattr(agent, "environment", None) is seed_environment:
+                agent.environment = None
+
+
+def test_buffered_dead_offspring_genome_ids_are_not_reissued(db_environment):
+    environment, factory = db_environment
+    parent = _add_agent(environment, factory, "parent")
+    historical_ids = {parent.genome_id}
+    offspring = []
+    for index in range(8):
+        child = _add_agent(
+            environment,
+            factory,
+            f"child_{index}",
+            parent_ids=[parent.agent_id],
+            flush_immediately=False,
+        )
+        historical_ids.add(child.genome_id)
+        offspring.append(child)
+
+    for child in offspring:
+        environment.remove_agent(child)
+
+    environment._trim_genome_id_cache()
+    assert environment._genome_id_cache_complete is False
+    assert parent.genome_id in environment._genome_id_cache
+
+    for index in range(4):
+        child = _add_agent(
+            environment,
+            factory,
+            f"later_child_{index}",
+            parent_ids=[parent.agent_id],
+            flush_immediately=False,
+        )
+        assert child.genome_id not in historical_ids
+        historical_ids.add(child.genome_id)
+
+    assert historical_ids == {parent.genome_id} | {
+        f"{parent.agent_id}:{counter}" for counter in range(1, 13)
+    }
+
+
+def test_shared_preset_genome_id_stays_live_after_one_holder_is_removed(no_db_environment):
+    environment, factory = no_db_environment
+    first = _add_agent(environment, factory, "shared_a", genome_id="shared-preset")
+    second = _add_agent(environment, factory, "shared_b", genome_id="shared-preset")
+    extras = _seed_live_agents(environment, factory, 6, "shared_extra")
+
+    for extra in extras[:3]:
+        environment.remove_agent(extra)
+
+    environment.remove_agent(first)
+    environment.remove_agent(first)  # already unregistered; must not drop the remaining holder
+
+    assert second.genome_id in environment._live_genome_ids()
+    environment._trim_genome_id_cache()
+    assert second.genome_id in environment._genome_id_cache
+    assert second.agent_id in environment._agent_objects
+
+
+def test_preset_parentless_genome_id_advances_generated_counter(no_db_environment):
+    environment, factory = no_db_environment
+    preset = _add_agent(environment, factory, "preset_five", genome_id="::5")
+    generated = _add_agent(environment, factory, "generated_parentless")
+
+    assert preset.genome_id == "::5"
+    assert generated.genome_id == "::6"
+    assert environment.identity._genome_id_registry.get("::", 0) >= 6
