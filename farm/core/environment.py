@@ -899,7 +899,7 @@ class Environment(AECEnv):
         - Removes the agent from internal object mapping
         - Removes the agent from PettingZoo's agent list
         - Cleans up all PettingZoo state dictionaries
-        - Marks spatial index as dirty for next update
+        - Refreshes spatial-index references from the current live agent map
         - Cleans up agent observation data
         """
         # Log agent removal before processing
@@ -984,7 +984,11 @@ class Environment(AECEnv):
         if self.agent_selection == agent_id or not self.agents:
             self._next_agent()
 
-        self.spatial_index.mark_positions_dirty()  # Mark positions as dirty when agent is removed
+        # Refresh spatial-index references from the current live agent map, matching
+        # add_agent(). mark_positions_dirty() alone leaves the removed agent in
+        # SpatialIndex._agents until the next birth.
+        self.spatial_index.mark_positions_dirty()
+        self.spatial_index.set_references(list(self._agent_objects.values()), self.resources)
         if agent_id in self.agent_observations:
             del self.agent_observations[agent_id]
 
