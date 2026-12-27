@@ -1002,6 +1002,11 @@ def _is_right_angle_delta(delta_degrees: float) -> bool:
     return abs(delta - nearest_quadrant) < 1e-6 or abs(delta - 360.0) < 1e-6
 
 
+def _is_cardinal_orientation(orientation: float) -> bool:
+    """Return True when orientation is an exact multiple of 90 degrees."""
+    return _is_right_angle_delta(orientation)
+
+
 def _scatter_amax(plane: torch.Tensor, dest_index: torch.Tensor, values: torch.Tensor) -> None:
     """Write ``values`` into a flat plane, keeping the per-cell maximum."""
     if dest_index.numel() == 0:
@@ -1130,7 +1135,14 @@ def reproject_egocentric_plane(
     if prev_ori == 0.0 and curr_ori == 0.0:
         return shift_egocentric_plane(plane, dy, dx)
 
-    if dy == 0 and dx == 0 and _is_right_angle_delta(curr_ori - prev_ori):
+    # rot90 matches world-cell reprojection only when both facings are cardinal.
+    # Non-cardinal 90° turns can split one remembered cell across two destinations.
+    if (
+        dy == 0
+        and dx == 0
+        and _is_cardinal_orientation(prev_ori)
+        and _is_cardinal_orientation(curr_ori)
+    ):
         rotated = rotate_egocentric_plane(plane, (curr_ori - prev_ori) % 360.0)
         return rotated if rotated is not plane else plane.clone()
 

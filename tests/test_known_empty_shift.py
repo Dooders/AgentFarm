@@ -106,8 +106,8 @@ def test_orientation_zero_reproject_matches_shift_for_truncated_float_coords():
 
 
 @pytest.mark.unit
-@pytest.mark.parametrize("previous_orientation, current_orientation", [(0.0, 90.0), (90.0, 180.0), (45.0, 135.0)])
-def test_right_angle_pure_turn_matches_rotate(previous_orientation, current_orientation):
+@pytest.mark.parametrize("previous_orientation, current_orientation", [(0.0, 90.0), (90.0, 180.0), (270.0, 0.0)])
+def test_cardinal_right_angle_pure_turn_matches_rotate(previous_orientation, current_orientation):
     plane = _patterned_plane(13)
     reprojected = reproject_egocentric_plane(
         plane,
@@ -119,6 +119,18 @@ def test_right_angle_pure_turn_matches_rotate(previous_orientation, current_orie
     delta = (current_orientation - previous_orientation) % 360.0
     rotated = rotate_egocentric_plane(plane, delta)
     torch.testing.assert_close(reprojected, rotated, atol=0.0, rtol=0.0)
+
+
+@pytest.mark.unit
+def test_non_cardinal_right_angle_turn_keeps_split_known_empty_cells():
+    plane = torch.zeros(13, 13)
+    plane[10, 0] = 1.0
+    aligned = reproject_egocentric_plane(plane, (20, 20), 30.0, (20, 20), 120.0)
+    rotated = rotate_egocentric_plane(plane, 90.0)
+    assert aligned[12, 9] == pytest.approx(1.0)
+    assert aligned[12, 10] == pytest.approx(1.0)
+    assert rotated[12, 9] == pytest.approx(0.0)
+    assert rotated[12, 10] == pytest.approx(1.0)
 
 
 @pytest.mark.unit
