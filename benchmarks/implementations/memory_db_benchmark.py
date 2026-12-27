@@ -6,12 +6,31 @@ import os
 import shutil
 import tempfile
 import time
-from typing import Any, Dict, Optional
+from typing import Any, Dict, Optional, Tuple
 
 from benchmarks.core.experiments import Experiment, ExperimentContext
 from benchmarks.core.registry import register_experiment
 from farm.config import SimulationConfig
 from farm.core.simulation import run_simulation
+
+# Arm name -> (use_in_memory_db, persist_db_on_completion)
+DATABASE_ARMS: Dict[str, Tuple[bool, bool]] = {
+    "disk": (False, True),
+    "in_memory": (True, False),
+    "in_memory_persist": (True, True),
+}
+
+# Flat names that used to be written on SimulationConfig and were ignored.
+STRAY_FLAT_CONFIG_ATTRS = (
+    "width",
+    "height",
+    "system_agents",
+    "independent_agents",
+    "control_agents",
+    "initial_resources",
+    "use_in_memory_db",
+    "persist_db_on_completion",
+)
 
 
 @register_experiment("memory_db")
@@ -66,22 +85,39 @@ class MemoryDBBenchmark(Experiment):
         # Create temporary directory for benchmark results
         self.temp_dir = tempfile.mkdtemp()
 
-        # Create base configuration
+        # Create base configuration using nested SimulationConfig fields
         self.config = SimulationConfig()
 
-        # Set simulation parameters
-        self.config.width = 100
-        self.config.height = 100
+        self.config.environment.width = 100
+        self.config.environment.height = 100
 
         num_agents = self.params["num_agents"]
-        self.config.system_agents = num_agents // 3
-        self.config.independent_agents = num_agents // 3
-        self.config.control_agents = num_agents - (
+        self.config.population.system_agents = num_agents // 3
+        self.config.population.independent_agents = num_agents // 3
+        self.config.population.control_agents = num_agents - (
             2 * (num_agents // 3)
         )  # Ensure total is num_agents
 
-        self.config.initial_resources = 20
+        self.config.resources.initial_resources = 20
         self.config.simulation_steps = self.params["num_steps"]
+
+    def apply_database_arm(self, arm: str) -> None:
+        """
+        Apply one database arm to the nested SimulationConfig.
+
+        Parameters
+        ----------
+        arm : str
+            One of ``disk``, ``in_memory``, or ``in_memory_persist``.
+        """
+        if self.config is None:
+            raise RuntimeError("config not initialized")
+        if arm not in DATABASE_ARMS:
+            raise ValueError(f"Unknown memory_db arm: {arm}")
+
+        use_in_memory_db, persist_db_on_completion = DATABASE_ARMS[arm]
+        self.config.database.use_in_memory_db = use_in_memory_db
+        self.config.database.persist_db_on_completion = persist_db_on_completion
 
     def execute_once(self, context: ExperimentContext) -> Dict[str, Any]:
         """
@@ -94,28 +130,23 @@ class MemoryDBBenchmark(Experiment):
         """
         num_steps = self.params["num_steps"]
 
-        # Results storage
-        disk_times = []
-        memory_times = []
-        memory_persist_times = []
-
         # Create iteration directory
         if self.temp_dir is None:
             raise RuntimeError("temp_dir not initialized")
         iter_dir = os.path.join(self.temp_dir, "iteration")
         os.makedirs(iter_dir, exist_ok=True)
 
+        if self.config is None:
+            raise RuntimeError("config not initialized")
+
         # Run with disk database
         print("Running with disk database...")
         disk_dir = os.path.join(iter_dir, "disk")
         os.makedirs(disk_dir, exist_ok=True)
-
-        if self.config is None:
-            raise RuntimeError("config not initialized")
-        self.config.use_in_memory_db = False
+        self.apply_database_arm("disk")
 
         disk_start = time.time()
-        disk_env = run_simulation(
+        run_simulation(
             num_steps=num_steps,
             config=self.config,
             path=disk_dir,
@@ -123,7 +154,6 @@ class MemoryDBBenchmark(Experiment):
         )
         disk_end = time.time()
         disk_time = disk_end - disk_start
-        disk_times.append(disk_time)
 
         print(f"Disk database time: {disk_time:.2f} seconds")
 
@@ -131,14 +161,10 @@ class MemoryDBBenchmark(Experiment):
         print("Running with in-memory database (no persistence)...")
         memory_dir = os.path.join(iter_dir, "memory")
         os.makedirs(memory_dir, exist_ok=True)
-
-        if self.config is None:
-            raise RuntimeError("config not initialized")
-        self.config.use_in_memory_db = True
-        self.config.persist_db_on_completion = False
+        self.apply_database_arm("in_memory")
 
         memory_start = time.time()
-        memory_env = run_simulation(
+        run_simulation(
             num_steps=num_steps,
             config=self.config,
             path=memory_dir,
@@ -146,7 +172,6 @@ class MemoryDBBenchmark(Experiment):
         )
         memory_end = time.time()
         memory_time = memory_end - memory_start
-        memory_times.append(memory_time)
 
         print(f"In-memory database time: {memory_time:.2f} seconds")
 
@@ -156,16 +181,10 @@ class MemoryDBBenchmark(Experiment):
         )
         memory_persist_dir = os.path.join(iter_dir, "memory_persist")
         os.makedirs(memory_persist_dir, exist_ok=True)
-
-        # This is the recommended configuration for production use
-        # It provides a good balance between performance and data durability
-        if self.config is None:
-            raise RuntimeError("config not initialized")
-        self.config.use_in_memory_db = True
-        self.config.persist_db_on_completion = True
+        self.apply_database_arm("in_memory_persist")
 
         memory_persist_start = time.time()
-        memory_persist_env = run_simulation(
+        run_simulation(
             num_steps=num_steps,
             config=self.config,
             path=memory_persist_dir,
@@ -173,7 +192,6 @@ class MemoryDBBenchmark(Experiment):
         )
         memory_persist_end = time.time()
         memory_persist_time = memory_persist_end - memory_persist_start
-        memory_persist_times.append(memory_persist_time)
 
         print(
             f"In-memory database with persistence time: {memory_persist_time:.2f} seconds"

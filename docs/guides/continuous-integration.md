@@ -180,7 +180,7 @@ Ordered by impact.
 3. **`ruff format --check` is not enforced.** Roughly 70% of files would be reformatted; adopt in one formatting commit, then add the check to `lint`.
 4. **Informational matrix legs have no history.** 3.13, Windows and macOS legs may fail silently behind `continue-on-error`; review them periodically and promote a leg to required once it is reliably green.
 5. **Coverage is an artifact, not a PR comment.** `coverage.xml` is uploaded but no patch-coverage diff is posted; add `diff-cover` or Codecov if reviewers want it inline.
-6. **Benchmark results are not trended.** The nightly smoke uploads results JSON but nothing compares runs over time. `benchmarks/run_benchmarks.py --compare` exists and could feed a scheduled report. The `spatial_comprehensive` spec in `benchmarks/specs/` references an experiment that is not registered with the runner.
+6. **Benchmark results are not trended.** The nightly smoke uploads results JSON but nothing compares runs over time. `benchmarks/run_benchmarks.py --compare` exists and could feed a scheduled report.
 7. **Editor coverage is thin.** One Jest file, no JS lint, no build step.
 8. **`scripts/` has ~50 CLI entry points and 9 test files.** `scripts/ci/` is covered by the workflows; the research scripts are not.
 9. **`tianshou<0.5` holds `protobuf` on 3.19.** Upgrading tianshou (and revisiting the NumPy constraint) would remove two `pip-audit` ignores.

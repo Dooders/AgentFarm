@@ -19,19 +19,12 @@ This directory contains YAML specification files for running various benchmarks 
 - **`perception_metrics_baseline.yaml`** - Perception metrics performance
 - **`observation_profiler_baseline.yaml`** - Observation system profiling *(standalone script)*
 
-### Spatial Indexing Benchmarks
-- **`spatial_comprehensive_baseline.yaml`** - Comprehensive spatial indexing performance *(standalone script)*
-- **`spatial_index_profiler_baseline.yaml`** - Spatial indexing profiling *(standalone script)*
-- **`spatial_memory_profiler_baseline.yaml`** - Spatial indexing memory usage *(standalone script)*
-- **`spatial_performance_analyzer_baseline.yaml`** - Spatial performance analysis *(standalone script)*
-
-### System Profiling
-- **`system_profiler_baseline.yaml`** - System resource profiling *(standalone script)*
+### Spatial Indexing and System Profiling
+These workloads are standalone scripts, not registered runner experiments. Run them directly as shown under [Standalone Scripts](#standalone-scripts).
 
 ### Comprehensive Sweeps
 - **`pragma_profile_sweep.yaml`** - SQLite pragma profile parameter sweep
 - **`perception_metrics_sweep.yaml`** - Perception metrics parameter sweep
-- **`spatial_comprehensive_sweep.yaml`** - Spatial indexing parameter sweep
 
 ## Usage
 
@@ -51,7 +44,6 @@ python -m benchmarks.run_benchmarks --spec benchmarks/specs/observation_sweep.ya
 # Run individual comprehensive sweeps
 python -m benchmarks.run_benchmarks --spec benchmarks/specs/pragma_profile_sweep.yaml
 python -m benchmarks.run_benchmarks --spec benchmarks/specs/perception_metrics_sweep.yaml
-python -m benchmarks.run_benchmarks --spec benchmarks/specs/spatial_comprehensive_sweep.yaml
 ```
 
 ## Spec File Structure
@@ -118,7 +110,7 @@ You can create custom spec files by:
 
 ## Standalone Scripts
 
-Some benchmark specs are marked with *(standalone script)* because they reference Python files that are standalone scripts rather than registered benchmark experiment classes. These scripts can be run directly:
+Some remaining specs are marked with *(standalone script)* because they reuse a registered experiment slug while the original workload also exists as a standalone module. Spatial indexing and system profiling have no runner specs; run those scripts directly:
 
 ```bash
 # Run standalone spatial benchmarks

@@ -2,9 +2,32 @@
 Configuration helper utilities for benchmarks.
 """
 
-from typing import Any, Dict, Optional
+from typing import Any, Dict, Optional, Tuple
 
 from farm.config import SimulationConfig
+
+# Flat SimulationConfig keys that actually live on nested sub-configs.
+_NESTED_CONFIG_ATTRS: Dict[str, Tuple[str, str]] = {
+    "width": ("environment", "width"),
+    "height": ("environment", "height"),
+    "system_agents": ("population", "system_agents"),
+    "independent_agents": ("population", "independent_agents"),
+    "control_agents": ("population", "control_agents"),
+    "initial_resources": ("resources", "initial_resources"),
+    "use_in_memory_db": ("database", "use_in_memory_db"),
+    "persist_db_on_completion": ("database", "persist_db_on_completion"),
+}
+
+
+def _set_config_value(config: SimulationConfig, key: str, value: Any) -> None:
+    """Set a top-level or nested SimulationConfig field when it exists."""
+    nested = _NESTED_CONFIG_ATTRS.get(key)
+    if nested is not None:
+        section_name, attr_name = nested
+        setattr(getattr(config, section_name), attr_name, value)
+        return
+    if hasattr(config, key):
+        setattr(config, key, value)
 
 
 def configure_for_performance_with_persistence(
@@ -31,8 +54,8 @@ def configure_for_performance_with_persistence(
         config = SimulationConfig()
 
     # Enable in-memory database with persistence
-    config.use_in_memory_db = True
-    config.persist_db_on_completion = True
+    config.database.use_in_memory_db = True
+    config.database.persist_db_on_completion = True
 
     return config
 
@@ -61,24 +84,23 @@ def get_recommended_config(
     """
     config = SimulationConfig()
 
-    # Set basic simulation parameters
-    config.width = 100
-    config.height = 100
+    # Set basic simulation parameters on nested config objects
+    config.environment.width = 100
+    config.environment.height = 100
 
-    config.system_agents = num_agents // 3
-    config.independent_agents = num_agents // 3
-    config.control_agents = num_agents - (
+    config.population.system_agents = num_agents // 3
+    config.population.independent_agents = num_agents // 3
+    config.population.control_agents = num_agents - (
         2 * (num_agents // 3)
     )  # Ensure total is num_agents
 
-    config.initial_resources = 20
+    config.resources.initial_resources = 20
     config.simulation_steps = num_steps
 
     # Set additional parameters
     if additional_params:
         for key, value in additional_params.items():
-            if hasattr(config, key):
-                setattr(config, key, value)
+            _set_config_value(config, key, value)
 
     # Configure for performance with persistence
     return configure_for_performance_with_persistence(config)
@@ -92,17 +114,18 @@ def print_config_recommendations() -> None:
     print("RECOMMENDED CONFIGURATION FOR POST-SIMULATION ANALYSIS")
     print("=" * 80)
     print(
-        "For optimal performance while maintaining data for post-simulation analysis,"
+        "For simulations that need data for post-simulation analysis,"
     )
     print("use an in-memory database with persistence enabled:")
     print()
-    print("    config.use_in_memory_db = True")
-    print("    config.persist_db_on_completion = True")
+    print("    config.database.use_in_memory_db = True")
+    print("    config.database.persist_db_on_completion = True")
     print()
     print("This configuration provides:")
-    print("  - 33.6% faster execution than disk-based database")
     print("  - Full data persistence for post-simulation analysis")
-    print("  - Good balance between performance and data durability")
+    print("  - A balance between in-memory writes and durable on-disk results")
+    print("  - Disk vs in-memory timings are hardware-specific; re-measure with:")
+    print("      python -m benchmarks.run_benchmarks --spec benchmarks/specs/memory_db_baseline.yaml")
     print()
     print("You can use the helper function to apply these settings:")
     print()

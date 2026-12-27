@@ -29,17 +29,26 @@ This directory contains a spec-driven framework for creating, running, and analy
 
 ## Recommended Configuration for Post-Simulation Analysis
 
-Based on benchmark results, the recommended configuration for simulations that require post-simulation analysis is:
+For simulations that require post-simulation analysis, use an in-memory database with persistence enabled:
 
 ```python
-config.use_in_memory_db = True
-config.persist_db_on_completion = True
+config.database.use_in_memory_db = True
+config.database.persist_db_on_completion = True
 ```
 
 This configuration provides:
-- **33.6% faster execution** than disk-based database
 - **Full data persistence** for post-simulation analysis
-- **Good balance** between performance and data durability
+- **A balance** between in-memory writes and durable on-disk results
+
+A re-measure of `benchmarks/specs/memory_db_baseline.yaml` (100 agents, 100 steps, 1 warmup + 2 measured iterations, seed 42) on commit `53f71727` found the three arms within noise on this VM:
+
+| Arm | Measured mean |
+|-----|----------------|
+| disk | 34.41 s |
+| in-memory | 34.37 s |
+| in-memory + persist | 34.05 s |
+
+Hardware: 4 vCPU Intel Xeon (KVM), 15 GiB RAM, Linux 6.12, Python 3.12.3. Treat those timings as environment-specific. Re-run the spec on the target machine before claiming a speedup.
 
 You can use the helper functions in `benchmarks.utils.config_helper` to apply these settings:
 
@@ -79,11 +88,12 @@ python -m benchmarks.run_benchmarks --spec benchmarks/specs/observation_sweep.ya
 ```bash
 # Run individual profiling benchmarks
 python -m benchmarks.run_benchmarks --spec benchmarks/specs/pragma_profile_baseline.yaml
-python -m benchmarks.run_benchmarks --spec benchmarks/specs/spatial_comprehensive_baseline.yaml
 python -m benchmarks.run_benchmarks --spec benchmarks/specs/perception_metrics_baseline.yaml
 
-# Run comprehensive profiling sweep
-python -m benchmarks.run_benchmarks --spec benchmarks/specs/comprehensive_profiling_sweep.yaml
+# Spatial indexing and system profiling are standalone scripts
+python -m benchmarks.implementations.spatial.comprehensive_spatial_benchmark
+python -m benchmarks.implementations.profiling.spatial_index_profiler
+python -m benchmarks.implementations.profiling.system_profiler
 ```
 
 ### Running a Simulation with Recommended Configuration
@@ -131,17 +141,15 @@ The `benchmarks/specs/` directory contains comprehensive specification files for
 - `perception_metrics_baseline.yaml` - Perception metrics performance
 - `observation_profiler_baseline.yaml` - Observation system profiling
 
-### Spatial Indexing Benchmarks
-- `spatial_comprehensive_baseline.yaml` - Comprehensive spatial indexing performance
-- `spatial_index_profiler_baseline.yaml` - Spatial indexing profiling
-- `spatial_memory_profiler_baseline.yaml` - Spatial indexing memory usage
-- `spatial_performance_analyzer_baseline.yaml` - Spatial performance analysis
+### Spatial Indexing
+Spatial indexing is covered by standalone scripts rather than registered runner specs:
+- `python -m benchmarks.implementations.spatial.comprehensive_spatial_benchmark`
+- `python -m benchmarks.implementations.profiling.spatial_index_profiler`
+- `python -m benchmarks.implementations.spatial.spatial_memory_profiler`
+- `python -m benchmarks.implementations.spatial.spatial_performance_analyzer`
 
 ### System Profiling
-- `system_profiler_baseline.yaml` - System resource profiling
-
-### Comprehensive Sweeps
-- `comprehensive_profiling_sweep.yaml` - Multi-experiment profiling sweep
+- `python -m benchmarks.implementations.profiling.system_profiler`
 
 See `benchmarks/specs/README.md` for detailed information about each spec file.
 
