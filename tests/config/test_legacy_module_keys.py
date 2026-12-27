@@ -133,3 +133,58 @@ def test_legacy_keys_do_not_raise():
     with patch("farm.config.config.logger.warning"):
         config = SimulationConfig.from_dict({"move_memory_size": 123, "share_range": 18.0})
     assert config.modules.share_range == 18.0
+
+
+def test_flat_share_range_merges_with_dotted_module_key():
+    """Flat sharing keys merge onto a ModuleConfig built from dotted modules.* keys."""
+    config = SimulationConfig.from_dict(
+        {
+            "share_range": 12,
+            "modules.share_amount": 3,
+        }
+    )
+
+    assert config.modules.share_range == 12
+    assert config.modules.share_amount == 3
+    assert config.modules.min_keep_resources == 5
+
+
+def test_old_snapshot_round_trip_drops_removed_module_fields():
+    """Saved configs with removed ModuleConfig fields load, warn, and drop those keys."""
+    old_snapshot = {
+        "environment.width": 40,
+        "modules.share_range": 9.0,
+        "modules.share_amount": 3,
+        "modules.min_keep_resources": 4,
+        "modules.move_learning_rate": 0.02,
+        "modules.gather_dqn_hidden_size": 128,
+        "modules.attack_range": 8.0,
+        "modules.attack_kill_reward": 8.0,
+        "move_memory_size": 123,
+        "gather_success_reward": 0.9,
+    }
+
+    with patch("farm.config.config.logger.warning") as mock_warning:
+        restored = SimulationConfig.from_dict(old_snapshot).to_dict()
+
+    warned = set(_legacy_warning_keys(mock_warning))
+    assert warned == {
+        "move_learning_rate",
+        "gather_dqn_hidden_size",
+        "attack_range",
+        "attack_kill_reward",
+        "move_memory_size",
+        "gather_success_reward",
+    }
+    assert restored["environment.width"] == 40
+    assert restored["modules.share_range"] == 9.0
+    assert restored["modules.share_amount"] == 3
+    assert restored["modules.min_keep_resources"] == 4
+    assert "modules.move_learning_rate" not in restored
+    assert "modules.gather_dqn_hidden_size" not in restored
+    assert "modules.attack_range" not in restored
+    assert "modules.attack_kill_reward" not in restored
+    assert "move_memory_size" not in restored
+    assert "gather_success_reward" not in restored
+    assert restored["combat.attack_kill_reward"] == 5.0
+    assert restored["combat.attack_range"] == 20.0
