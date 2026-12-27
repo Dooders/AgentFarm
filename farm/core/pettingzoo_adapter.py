@@ -179,6 +179,8 @@ class PettingZooAECAdapter(AECEnv):
         self._action_space: Optional[spaces.Space] = None
         self._aec_to_env: dict[str, str] = {}
         self._env_to_aec: dict[str, str] = {}
+        self._known_agent_objects: dict[str, Any] = {}
+        self._credited_terminal_rewards: set[str] = set()
         self._next_agent_index = 0
         self._refresh_spaces()
 
@@ -259,7 +261,37 @@ class PettingZooAECAdapter(AECEnv):
         space_act = self._cached_action_space()
         self.observation_spaces[aec_id] = space_obs
         self.action_spaces[aec_id] = space_act
+        agent_obj = self.env._agent_objects.get(env_agent_id)
+        if agent_obj is not None:
+            self._known_agent_objects[env_agent_id] = agent_obj
         return aec_id
+
+    def _remember_live_agents(self) -> None:
+        self._known_agent_objects.update(self.env._agent_objects)
+
+    def _credit_terminal_rewards(self, *, accumulate: bool) -> None:
+        """Credit death rewards for agents that died since they last acted.
+
+        ``Environment.step`` returns only the acting agent's reward and removes
+        dead agents immediately. Off-turn deaths still record a terminal
+        ``step_reward`` on the agent object, which this adapter must surface
+        through ``rewards`` / ``last()``.
+        """
+        for env_id, agent_obj in self._known_agent_objects.items():
+            if getattr(agent_obj, "alive", True):
+                continue
+            aec_id = self._env_to_aec.get(env_id)
+            if aec_id is None or aec_id not in self.rewards:
+                continue
+            if aec_id in self._credited_terminal_rewards:
+                continue
+            terminal_reward = float(getattr(agent_obj, "step_reward", 0.0))
+            self.rewards[aec_id] = terminal_reward
+            if accumulate:
+                self._cumulative_rewards[aec_id] = (
+                    float(self._cumulative_rewards.get(aec_id, 0.0)) + terminal_reward
+                )
+            self._credited_terminal_rewards.add(aec_id)
 
     def _live_env_ids(self) -> list[str]:
         live = []
@@ -312,6 +344,8 @@ class PettingZooAECAdapter(AECEnv):
         self.action_spaces = {}
         self._aec_to_env = {}
         self._env_to_aec = {}
+        self._known_agent_objects = {}
+        self._credited_terminal_rewards = set()
         self._next_agent_index = 0
         self._refresh_spaces()
 
@@ -320,6 +354,7 @@ class PettingZooAECAdapter(AECEnv):
             ordered_ids = self._live_env_ids()
         for env_id in ordered_ids:
             self._register_agent(env_id)
+        self._remember_live_agents()
         self.agent_selection = self.agents[0] if self.agents else None
         self._skip_agent_selection = None
 
@@ -352,6 +387,8 @@ class PettingZooAECAdapter(AECEnv):
         return np.asarray(observation)
 
     def last(self, observe: bool = True) -> tuple[Optional[np.ndarray], float, bool, bool, dict[str, Any]]:
+        self._remember_live_agents()
+        self._credit_terminal_rewards(accumulate=True)
         self._sync_population()
         return super().last(observe=observe)
 
@@ -373,6 +410,7 @@ class PettingZooAECAdapter(AECEnv):
 
         self._cumulative_rewards[agent] = 0.0
         self._clear_rewards()
+        self._remember_live_agents()
 
         _observation, reward, terminated, truncated, info = self.env.step(env_action)
         self.rewards[agent] = float(reward)
@@ -381,6 +419,8 @@ class PettingZooAECAdapter(AECEnv):
         else:
             self.infos[agent] = {}
 
+        self._remember_live_agents()
+        self._credit_terminal_rewards(accumulate=False)
         self._sync_population()
         episode_truncated = bool(truncated) or self.env.time >= self.env.max_steps
         episode_terminated = bool(terminated) and not episode_truncated

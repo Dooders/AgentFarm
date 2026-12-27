@@ -70,6 +70,27 @@ def test_reward_accumulation_and_clearing(adapter):
             break
 
 
+def test_off_turn_death_reward_is_credited(adapter):
+    adapter.reset(seed=42)
+    victim = adapter.agents[1]
+    env_id = adapter._aec_to_env[victim]
+    victim_obj = adapter.env._agent_objects[env_id]
+    victim_obj.take_damage(1000.0)
+    death_reward = float(victim_obj.step_reward)
+    assert death_reward < 0.0
+
+    adapter.step(0)
+    assert adapter.rewards[victim] == pytest.approx(death_reward)
+
+    while adapter.agents and adapter.agent_selection != victim:
+        _obs, _reward, terminated, truncated, _info = adapter.last()
+        adapter.step(None if terminated or truncated else 0)
+
+    _obs, reward, terminated, truncated, _info = adapter.last()
+    assert terminated or truncated
+    assert reward == pytest.approx(death_reward)
+
+
 def test_dead_agent_stays_until_final_none_step(adapter):
     adapter.reset(seed=42)
     victim = adapter.agents[1]
