@@ -17,7 +17,11 @@ import tempfile
 from dataclasses import dataclass
 from typing import Any, Dict, List, Optional
 
-from farm.core.channels import resolve_observation_channels
+from farm.core.channels import (
+    observation_channel_world_source_usable,
+    registered_channel_names,
+    resolve_observation_channels,
+)
 from farm.core.hyperparameter_chromosome import HyperparameterChromosome
 from farm.core.observations import ObservationConfig, resolve_observation_config
 from farm.utils.logging import get_logger
@@ -367,6 +371,19 @@ def restore_environment_from_checkpoint(
             config.observation = ObservationConfig(channels=list(restored_channels))
         else:
             config.observation.channels = list(restored_channels)
+        observation_config = resolve_observation_config(config)
+        missing_world_sources = [
+            name
+            for name in restored_channels
+            if name in ("GOAL", "LANDMARKS")
+            and not observation_channel_world_source_usable(name, observation_config, config)
+        ]
+        if missing_world_sources and restored_channels == registered_channel_names():
+            # Pre-#1300 default runs stored all 13 registry names. Those
+            # checkpoints never had a GOAL/LANDMARKS producer, so restore the
+            # same zero planes instead of failing the new world-source check.
+            # Modern custom layouts still require their configured world sources.
+            config.observation.allow_missing_world_sources = True
     use_memory = bool(getattr(getattr(config, "database", None), "use_in_memory_db", False))
     db_path = ""
     if path is not None and not use_memory:
@@ -387,6 +404,15 @@ def restore_environment_from_checkpoint(
         simulation_id=simulation_id,
         seed=config.seed,
     )
+    # The bypass is only needed while this restored environment is created.
+    # Clear it so a later save or reused config cannot skip GOAL/LANDMARKS validation.
+    for observation in (
+        getattr(config, "observation", None),
+        getattr(environment, "observation_config", None),
+        getattr(getattr(environment, "config", None), "observation", None),
+    ):
+        if observation is not None and getattr(observation, "allow_missing_world_sources", False):
+            observation.allow_missing_world_sources = False
 
     if use_memory:
         if environment.db is not None:

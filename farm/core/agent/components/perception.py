@@ -14,7 +14,7 @@ import torch
 
 from farm.core.agent.config.component_configs import PerceptionConfig
 from farm.core.agent.services import AgentServices
-from farm.core.channels import ChannelRegistry
+from farm.core.channels import ChannelRegistry, resolve_goal_world_pos, resolve_landmarks_world
 from farm.core.environment_grids import EnvironmentalGridManager
 from farm.core.geometry import discretize_position_continuous
 from farm.core.observations import AgentObservation, ObservationConfig
@@ -109,6 +109,18 @@ class PerceptionComponent(AgentComponent):
         if self.agent_observation is not None:
             return self.agent_observation.config.R
         return self.config.perception_radius
+
+    def reset_episode_state(self) -> None:
+        """Clear spatial-query caches and the live observation buffer for a new episode."""
+        self._spatial_cache = {
+            "resources": None,
+            "agents": None,
+            "last_position": None,
+            "last_radius": None,
+        }
+        self.last_perception = None
+        if self.agent_observation is not None:
+            self.agent_observation.reset()
 
     def on_step_start(self) -> None:
         """Called at start of step."""
@@ -606,13 +618,20 @@ class PerceptionComponent(AgentComponent):
                 ax, ay = discretize_position_continuous(self.core.position, grid_size, discretization_method)
 
                 # Update observation with full perception data
+                world_sources = (
+                    getattr(env, "observation_config", None),
+                    getattr(env, "config", None),
+                    env,
+                )
                 self.agent_observation.perceive_world(
                     world_layers=world_layers,
                     agent_world_pos=(ay, ax),
                     self_hp01=self_hp01,
                     allies=None,  # Let observation system use spatial index for efficiency
                     enemies=None,  # Let observation system use spatial index for efficiency
-                    goal_world_pos=None,  # TODO: Set if needed
+                    goal_world_pos=resolve_goal_world_pos(*world_sources),
+                    landmarks_world=resolve_landmarks_world(*world_sources),
+                    replace_landmarks_world=True,
                     recent_damage_world=[],  # TODO: Implement if needed
                     ally_signals_world=[],  # TODO: Implement if needed
                     trails_world_points=[],  # TODO: Implement if needed

@@ -53,6 +53,8 @@ from farm.core.channels import (
     get_channel_registry,
     registered_channel_names,
     require_observation_channel_world_sources,
+    resolve_goal_world_pos,
+    resolve_landmarks_world,
     resolve_observation_channels,
 )
 from farm.core.geometry import discretize_position_continuous
@@ -2533,13 +2535,16 @@ class Environment(AECEnv):
                 )
 
         obs = self.agent_observations[agent_id]
+        world_sources = (self.observation_config, self.config, self)
         obs.perceive_world(
             world_layers=world_layers,
             agent_world_pos=(ay, ax),
             self_hp01=self_hp01,
             allies=None,  # Let observation system use spatial index for efficiency
             enemies=None,  # Let observation system use spatial index for efficiency
-            goal_world_pos=None,  # TODO: Set if needed
+            goal_world_pos=resolve_goal_world_pos(*world_sources),
+            landmarks_world=resolve_landmarks_world(*world_sources),
+            replace_landmarks_world=True,
             recent_damage_world=None,
             ally_signals_world=None,
             trails_world_points=None,
@@ -2789,6 +2794,25 @@ class Environment(AECEnv):
 
         return observation, reward, terminated, truncated
 
+    def _reset_agent_perception_observation(self, agent: Any) -> None:
+        """Clear an agent's live perception buffer, including ``KNOWN_EMPTY`` pose."""
+        perception = agent.get_component("perception") if hasattr(agent, "get_component") else None
+        reset_episode = (
+            getattr(perception, "reset_episode_state", None) if perception is not None else None
+        )
+        if callable(reset_episode):
+            reset_episode()
+        else:
+            agent_observation = (
+                getattr(perception, "agent_observation", None) if perception is not None else None
+            )
+            reset_observation = getattr(agent_observation, "reset", None)
+            if callable(reset_observation):
+                reset_observation()
+        invalidate_obs_cache = getattr(agent, "_invalidate_obs_cache", None)
+        if callable(invalidate_obs_cache):
+            invalidate_obs_cache()
+
     def reset(
         self, seed: Optional[int] = None, options: Optional[Dict[str, Any]] = None
     ) -> Tuple[np.ndarray, Dict[str, Any]]:
@@ -2849,6 +2873,9 @@ class Environment(AECEnv):
             self.agent_observations = {}
             for agent in options.get("agents", []):
                 self.add_agent(agent)
+                # Reused agent objects keep their PerceptionComponent buffer.
+                # add_agent only rebuilds the environment-level observation.
+                self._reset_agent_perception_observation(agent)
         else:
             # Preserve existing agents and refresh observations
             self.agent_observations = {}
@@ -2856,6 +2883,7 @@ class Environment(AECEnv):
                 self.agent_observations[agent.agent_id] = AgentObservation(
                     self.observation_config, self.channel_registry
                 )
+                self._reset_agent_perception_observation(agent)
 
         self.spatial_index.set_references(list(self._agent_objects.values()), self.resources)
         self.spatial_index.update()

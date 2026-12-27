@@ -25,6 +25,7 @@ from farm.runners.intrinsic_evolution_checkpoint import (
     build_checkpoint_payload,
     restore_environment_from_checkpoint,
 )
+from farm.utils.logging.test_helpers import capture_logs
 
 ACTIVE_CHANNELS = list(DEFAULT_OBSERVATION_CHANNELS)
 CUSTOM_SUBSET = ["SELF_HP", "RESOURCES", "VISIBILITY", "KNOWN_EMPTY"]
@@ -346,6 +347,74 @@ def test_checkpoint_restore_rejects_mismatched_channel_order():
         "agents": [],
     }
     with pytest.raises(ValueError, match="do not match restore config channels"):
+        restore_environment_from_checkpoint(
+            payload,
+            config=config,
+            path=None,
+            policy=None,
+            policy_rng=None,
+        )
+
+
+@pytest.mark.unit
+def test_legacy_thirteen_channel_checkpoint_restores_zero_goal_and_landmark_planes():
+    payload = {
+        "simulation_id": "legacy-thirteen-channel-resume",
+        "observation_channels": registered_channel_names(),
+        "resources": [],
+        "agents": [],
+    }
+    config = _sim_config(channels=None)
+    with capture_logs() as logs:
+        env = restore_environment_from_checkpoint(
+            payload,
+            config=config,
+            path=None,
+            policy=None,
+            policy_rng=None,
+        )
+    try:
+        expected = registered_channel_names()
+        assert env.resolved_observation_channels == expected
+        assert env.num_observation_channels == len(expected) == NUM_CHANNELS
+        assert env.observation_space().shape[0] == NUM_CHANNELS
+        assert env.config.observation.allow_missing_world_sources is False
+        assert "allow_missing_world_sources" not in env.config.to_dict().get("observation", {})
+        assert config.observation.channels is None
+
+        agent = _add_learning_agent(env)
+        env.spatial_index.update()
+        observed = np.ascontiguousarray(env.observe(agent.agent_id))
+        live = (
+            agent.get_component("perception").get_observation_tensor().detach().cpu().numpy()
+        )
+        for name in ("GOAL", "LANDMARKS"):
+            index = env.channel_registry.get_index(name)
+            np.testing.assert_array_equal(observed[index], np.zeros_like(observed[index]))
+            np.testing.assert_array_equal(live[index], np.zeros_like(live[index]))
+
+        warning_events = [
+            entry
+            for entry in logs.entries
+            if entry.get("event") == "observation_channels_missing_world_sources"
+        ]
+        assert warning_events
+        assert set(warning_events[0].get("channels") or []) == {"GOAL", "LANDMARKS"}
+    finally:
+        env.cleanup()
+
+
+@pytest.mark.unit
+def test_modern_goal_checkpoint_without_world_source_still_raises():
+    channels = list(DEFAULT_OBSERVATION_CHANNELS) + ["GOAL"]
+    payload = {
+        "simulation_id": "modern-goal-resume",
+        "observation_channels": channels,
+        "resources": [],
+        "agents": [],
+    }
+    config = _sim_config(channels=channels)
+    with pytest.raises(ValueError, match="GOAL.*world source"):
         restore_environment_from_checkpoint(
             payload,
             config=config,
