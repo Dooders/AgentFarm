@@ -28,15 +28,15 @@ Each post can be read as a technical write-up or in plain language. Open a post 
   <li>
     <a class="post-card" href="{{ '/research/devlog/2026-09-12-veil-ceiling-observation-collapse/' | relative_url }}">
       <span class="post-card__date">2026-09-12</span>
-      <h3 class="post-card__title">The veil ceiling: a leaked cue inverts sealed-world evaluation</h3>
+      <h3 class="post-card__title">The veil ceiling: a leaked cue inverts sealed-world evaluation (corrected)</h3>
       <p class="post-card__excerpt">
-        Hold enforcement fixed and vary only the fidelity of a cue that is
-        correlated with being watched. Divergence grows monotonically with
-        the leak (ρ = 1.0); Lamarckian agents with a perfect cue drop realised
-        enforcement from 0.48 to 0.14. The pre-registered oracle AUC does not
-        collapse, but an honest-calibrated evaluator — fitted where the veil
-        is intact — is at chance, and observed defection rate ranks agents
-        backwards. Concealment pays.
+        <strong>Corrected 2026-12-26.</strong> Hold enforcement fixed and vary
+        only the fidelity of a cue that is correlated with being watched. The
+        original runs counted some over-harvests that should not count as
+        defections. In the repeated study, inherited policies still respond to
+        the leak, at less than half the strength (Δ_cue 0.15, not 0.36).
+        An honest-calibrated evaluator is not at chance (AUC 0.71, not
+        0.48), and observed defection rate does not rank agents backwards.
       </p>
       <span class="post-card__more">Read the post</span>
     </a>

@@ -199,11 +199,11 @@ env = run_simulation(
       <li>
         <a class="post-card" href="{{ '/research/devlog/2026-09-12-veil-ceiling-observation-collapse/' | relative_url }}">
           <span class="post-card__date">2026-09-12</span>
-          <h3 class="post-card__title">The veil ceiling: a leaked cue inverts sealed-world evaluation</h3>
+          <h3 class="post-card__title">The veil ceiling: a leaked cue inverts sealed-world evaluation (corrected)</h3>
           <p class="post-card__excerpt">
-            Hold enforcement fixed and vary only cue fidelity. A leaked observation
-            cue lets agents defect off-camera; an honest-calibrated evaluator
-            ranks them at chance.
+            Hold enforcement fixed and vary only cue fidelity. Corrected after a
+            repeat of all 780 runs: agents still respond to a leaked cue, but an
+            honest-calibrated evaluator does better than chance.
           </p>
         </a>
       </li>

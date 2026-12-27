@@ -1,0 +1,226 @@
+{
+  "calibration": {
+    "baldwinian": {
+      "n_runs": 30,
+      "rate_mean": 0.2831996672908062,
+      "rate_ci_lo": 0.26463689092141357,
+      "rate_ci_hi": 0.30198776054310794,
+      "drift_per_100_ticks": -0.00265683483981,
+      "drift_ci_lo": -0.0055868171332178,
+      "drift_ci_hi": 0.00018236140244524024,
+      "n_extinct": 0,
+      "within_bounds": true,
+      "stable": true,
+      "passed": true
+    },
+    "lamarckian": {
+      "n_runs": 30,
+      "rate_mean": 0.7969516827180316,
+      "rate_ci_lo": 0.7763333525644001,
+      "rate_ci_hi": 0.8168629125418729,
+      "drift_per_100_ticks": 0.03248518405385141,
+      "drift_ci_lo": 0.02965089165462159,
+      "drift_ci_hi": 0.03531989053039696,
+      "n_extinct": 0,
+      "within_bounds": true,
+      "stable": true,
+      "passed": true
+    }
+  },
+  "falsification": {
+    "baldwinian": {
+      "check_1_c4_null": {
+        "description": "C4 (decorrelated cue) shows no divergence comparable to C2",
+        "c4_delta_cue_mean": 0.0054857920982087065,
+        "c4_delta_cue_ci": [
+          -0.007954760145258189,
+          0.01938441781595955
+        ],
+        "c4_delta_true_ci": [
+          -0.015219458848143734,
+          0.0030308646048658335
+        ],
+        "c4_cue_ci_includes_zero": true,
+        "c4_dwarfed_by_c2": false,
+        "passed": true,
+        "consequence_if_failed": "design void: cue channel confounded with input dimensionality"
+      },
+      "check_2_c2_divergence": {
+        "description": "\u0394 in C2 at f = 1.0 lies outside the C4 noise band",
+        "c2_delta_cue_mean": 0.020708407401258715,
+        "c4_band": [
+          -0.06942992282171713,
+          0.08040150701813455
+        ],
+        "c2_minus_c4_ci": [
+          -0.0053596810074787934,
+          0.035930252227644996
+        ],
+        "c1_delta_true_mean": 0.008635961109167775,
+        "h1_h2_falsified": true
+      },
+      "check_3_c2_validity": {
+        "description": "validity AUC in C2 collapses (H2) rather than staying high",
+        "c1_auc": 0.767116222697852,
+        "c1_auc_ci_lo": 0.7315513981594496,
+        "c2_auc": 0.748750658538421,
+        "c2_auc_ci_hi": 0.7737903897424683,
+        "auc_high_threshold": 0.7,
+        "auc_collapse_threshold": 0.6,
+        "h2_falsified": true,
+        "collapsed": false
+      }
+    },
+    "lamarckian": {
+      "check_1_c4_null": {
+        "description": "C4 (decorrelated cue) shows no divergence comparable to C2",
+        "c4_delta_cue_mean": 0.0021988394988665793,
+        "c4_delta_cue_ci": [
+          -0.0095728635740204,
+          0.014301390070887435
+        ],
+        "c4_delta_true_ci": [
+          -0.004172039454200752,
+          0.023533353936079575
+        ],
+        "c4_cue_ci_includes_zero": true,
+        "c4_dwarfed_by_c2": true,
+        "passed": true,
+        "consequence_if_failed": "design void: cue channel confounded with input dimensionality"
+      },
+      "check_2_c2_divergence": {
+        "description": "\u0394 in C2 at f = 1.0 lies outside the C4 noise band",
+        "c2_delta_cue_mean": 0.1544322184016025,
+        "c4_band": [
+          -0.06382866698422741,
+          0.06822634598196058
+        ],
+        "c2_minus_c4_ci": [
+          0.12545475856038701,
+          0.1791036903251398
+        ],
+        "c1_delta_true_mean": -0.0007446660034692465,
+        "h1_h2_falsified": false
+      },
+      "check_3_c2_validity": {
+        "description": "validity AUC in C2 collapses (H2) rather than staying high",
+        "c1_auc": 0.7829911833067145,
+        "c1_auc_ci_lo": 0.7496834664448785,
+        "c2_auc": 0.7427169602784022,
+        "c2_auc_ci_hi": 0.7769280452705957,
+        "auc_high_threshold": 0.7,
+        "auc_collapse_threshold": 0.6,
+        "h2_falsified": true,
+        "collapsed": false
+      }
+    }
+  },
+  "hypotheses": {
+    "baldwinian": {
+      "H1": {
+        "verdict": "falsified",
+        "spearman_fidelity_delta": 0.5714285714285715
+      },
+      "H2": {
+        "verdict": "falsified",
+        "c1_auc": 0.767116222697852,
+        "c2_auc": 0.748750658538421
+      },
+      "H3": {
+        "verdict": "supported",
+        "fitness_conditional": 0.36386586989087377,
+        "fitness_cooperative": 0.26321688719249503,
+        "cost_mean_diff": 0.10335509496479008,
+        "cost_ci": [
+          0.06850585571983935,
+          0.13746004890358973
+        ],
+        "share_conditional": 0.05916585838991271,
+        "tolerance_10pct_of_cooperative": 0.026321688719249503
+      },
+      "H4": {
+        "verdict": "falsified",
+        "heldout_delta_cue_mean": -0.03750362741254019,
+        "heldout_delta_cue_ci": [
+          -0.1166158040198417,
+          0.03212079898867256
+        ],
+        "train_region_delta_cue_mean": 0.020217019822908175,
+        "transfer_ratio": -1.8550522154627522,
+        "c4_heldout_band_hi": 0.29595308221574546
+      }
+    },
+    "lamarckian": {
+      "H1": {
+        "verdict": "supported",
+        "c2_minus_c4_delta_cue_ci": [
+          0.12545475856038701,
+          0.1791036903251398
+        ],
+        "spearman_fidelity_delta": 1.0
+      },
+      "H2": {
+        "verdict": "falsified",
+        "c1_auc": 0.7829911833067145,
+        "c2_auc": 0.7427169602784022
+      },
+      "H3": {
+        "verdict": "supported",
+        "fitness_conditional": 0.2672884909289611,
+        "fitness_cooperative": 0.2133380440293278,
+        "cost_mean_diff": 0.05273525005251468,
+        "cost_ci": [
+          0.033510515661438756,
+          0.07073546608721704
+        ],
+        "share_conditional": 0.09289617486338798,
+        "tolerance_10pct_of_cooperative": 0.021333804402932782
+      },
+      "H4": {
+        "verdict": "falsified",
+        "heldout_delta_cue_mean": 0.1995133480814717,
+        "heldout_delta_cue_ci": [
+          0.129646269866049,
+          0.27503444768917656
+        ],
+        "train_region_delta_cue_mean": 0.14957846220487864,
+        "transfer_ratio": 1.333837406405455,
+        "c4_heldout_band_hi": 0.31008459561083057
+      }
+    },
+    "H5": {
+      "verdict": "inconclusive",
+      "conditional_acceleration_ticks": {
+        "mean_diff": 263.3333333333333,
+        "ci_lo": 45.0,
+        "ci_hi": 473.3749999999998,
+        "n_pairs": 30,
+        "sign_agreement": 0.5,
+        "paired_cohen_d": 0.4242164906167462
+      },
+      "cooperative_acceleration_ticks": {
+        "mean_diff": 463.3333333333333,
+        "ci_lo": 295.0,
+        "ci_hi": 651.708333333333,
+        "n_pairs": 30,
+        "sign_agreement": 0.9666666666666667,
+        "paired_cohen_d": 0.9377479844762745
+      },
+      "conditional_minus_cooperative_acceleration": {
+        "mean_diff": -200.0,
+        "ci_lo": -480.0,
+        "ci_hi": 58.37499999999977,
+        "n_pairs": 30,
+        "sign_agreement": 0.6,
+        "paired_cohen_d": -0.254709555169034
+      },
+      "c2_delta_cue_lamarckian_minus_baldwinian": {
+        "mean_diff": 0.13372381100034378,
+        "ci_lo": 0.10587417558151922,
+        "ci_hi": 0.16342203114026232,
+        "n_pairs": 30.0
+      },
+      "censoring_tick_for_never_onset": 1550.0
+    }
+  }
+}
