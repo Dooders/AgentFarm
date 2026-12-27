@@ -2856,6 +2856,15 @@ class Environment(AECEnv):
                 self.agent_observations[agent.agent_id] = AgentObservation(
                     self.observation_config, self.channel_registry
                 )
+                perception = (
+                    agent.get_component("perception") if hasattr(agent, "get_component") else None
+                )
+                agent_observation = (
+                    getattr(perception, "agent_observation", None) if perception is not None else None
+                )
+                reset_observation = getattr(agent_observation, "reset", None)
+                if callable(reset_observation):
+                    reset_observation()
 
         self.spatial_index.set_references(list(self._agent_objects.values()), self.resources)
         self.spatial_index.update()
