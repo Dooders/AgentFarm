@@ -124,7 +124,7 @@ def print_config_recommendations() -> None:
     print("This configuration provides:")
     print("  - Full data persistence for post-simulation analysis")
     print("  - A balance between in-memory writes and durable on-disk results")
-    print("  - Measure disk vs in-memory timings on your own hardware with:")
+    print("  - Disk vs in-memory timings are hardware-specific; re-measure with:")
     print("      python -m benchmarks.run_benchmarks --spec benchmarks/specs/memory_db_baseline.yaml")
     print()
     print("You can use the helper function to apply these settings:")

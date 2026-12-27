@@ -40,7 +40,15 @@ This configuration provides:
 - **Full data persistence** for post-simulation analysis
 - **A balance** between in-memory writes and durable on-disk results
 
-Disk vs in-memory timings depend on hardware, agent count, and step count. Re-measure with `benchmarks/specs/memory_db_baseline.yaml` rather than relying on a hardcoded speedup.
+A re-measure of `benchmarks/specs/memory_db_baseline.yaml` (100 agents, 100 steps, 1 warmup + 2 measured iterations, seed 42) on commit `53f71727` found the three arms within noise on this VM:
+
+| Arm | Measured mean |
+|-----|----------------|
+| disk | 34.41 s |
+| in-memory | 34.37 s |
+| in-memory + persist | 34.05 s |
+
+Hardware: 4 vCPU Intel Xeon (KVM), 15 GiB RAM, Linux 6.12, Python 3.12.3. Treat those timings as environment-specific. Re-run the spec on the target machine before claiming a speedup.
 
 You can use the helper functions in `benchmarks.utils.config_helper` to apply these settings:
 
