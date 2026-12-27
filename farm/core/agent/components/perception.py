@@ -15,9 +15,11 @@ import torch
 from farm.core.agent.config.component_configs import PerceptionConfig
 from farm.core.agent.services import AgentServices
 from farm.core.channels import ChannelRegistry
+from farm.core.environment_grids import EnvironmentalGridManager
 from farm.core.geometry import discretize_position_continuous
 from farm.core.observations import AgentObservation, ObservationConfig
 from farm.core.perception import PerceptionData
+from farm.core.temporal_grids import TemporalGridManager
 from farm.utils.logging import get_logger
 
 # Import bilinear_distribute_value from spatial utilities
@@ -73,6 +75,7 @@ class PerceptionComponent(AgentComponent):
         self._resource_layer: Optional[torch.Tensor] = None
         self._obstacles_layer: Optional[torch.Tensor] = None
         self._terrain_layer: Optional[torch.Tensor] = None
+        self._temporal_layers: Dict[str, torch.Tensor] = {}
 
     def attach(self, core) -> None:
         """Attach to core and initialize observation system."""
@@ -268,6 +271,98 @@ class PerceptionComponent(AgentComponent):
         self._resource_layer = torch.zeros((size, size), dtype=torch.float32, device=device)
         self._obstacles_layer = torch.zeros((size, size), dtype=torch.float32, device=device)
         self._terrain_layer = torch.zeros((size, size), dtype=torch.float32, device=device)
+        self._temporal_layers = {
+            "DAMAGE_HEAT": torch.zeros((size, size), dtype=torch.float32, device=device),
+            "TRAILS": torch.zeros((size, size), dtype=torch.float32, device=device),
+            "ALLY_SIGNAL": torch.zeros((size, size), dtype=torch.float32, device=device),
+        }
+
+    def _observation_channel_enabled(self, env, name: str) -> bool:
+        """Return True when ``name`` is in this run's resolved observation channel set."""
+        enabled = getattr(env, "resolved_observation_channels", None)
+        if isinstance(enabled, (list, tuple)) and enabled:
+            return name in enabled
+        observation = self.agent_observation
+        registry = getattr(observation, "registry", None) if observation is not None else None
+        if registry is None:
+            return True
+        try:
+            registry.get_index(name)
+        except KeyError:
+            return False
+        return True
+
+    @staticmethod
+    def _copy_window_into(dest: torch.Tensor, src: torch.Tensor) -> None:
+        """Copy a local window into a reusable per-agent buffer without mutating ``src``."""
+        if src.device != dest.device or src.dtype != dest.dtype:
+            src = src.to(device=dest.device, dtype=dest.dtype)
+        dest.copy_(src)
+
+    def _fill_environmental_layer(
+        self,
+        env,
+        layer_name: str,
+        dest: torch.Tensor,
+        ay: int,
+        ax: int,
+        radius: int,
+    ) -> torch.Tensor:
+        """Fill ``dest`` from ``env.environmental_grids``, matching ``Environment._get_observation()``.
+
+        Untouched RAM layers reuse the environment's cached zero window. Touched
+        windows are copied into ``dest`` so the shared cache is never mutated.
+        """
+        dest.zero_()
+        grids = getattr(env, "environmental_grids", None)
+        if not isinstance(grids, EnvironmentalGridManager) or layer_name not in grids:
+            return dest
+
+        maker = getattr(env, "_make_environmental_layer_tensor", None)
+        if callable(maker):
+            self._copy_window_into(dest, maker(layer_name, ay, ax, radius))
+            return dest
+
+        is_untouched = getattr(grids, "is_untouched", None)
+        if callable(is_untouched) and is_untouched(layer_name):
+            return dest
+        window_np = grids.get_window(
+            layer_name, ay - radius, ay + radius + 1, ax - radius, ax + radius + 1
+        )
+        self._copy_window_into(
+            dest,
+            torch.as_tensor(np.asarray(window_np), dtype=dest.dtype, device=dest.device),
+        )
+        return dest
+
+    def _fill_temporal_layer(
+        self,
+        env,
+        channel_name: str,
+        dest: torch.Tensor,
+        ay: int,
+        ax: int,
+        radius: int,
+    ) -> torch.Tensor:
+        """Fill ``dest`` from ``env.temporal_grids`` for a channel that already has data."""
+        dest.zero_()
+        grids = getattr(env, "temporal_grids", None)
+        if not isinstance(grids, TemporalGridManager) or channel_name not in grids:
+            return dest
+
+        maker = getattr(env, "_make_temporal_layer_tensor", None)
+        if callable(maker):
+            self._copy_window_into(dest, maker(channel_name, ay, ax, radius))
+            return dest
+
+        window_np = grids.get_window(
+            channel_name, ay - radius, ay + radius + 1, ax - radius, ax + radius + 1
+        )
+        self._copy_window_into(
+            dest,
+            torch.as_tensor(np.asarray(window_np), dtype=dest.dtype, device=dest.device),
+        )
+        return dest
 
     def _create_world_layers(self, device: str = "cpu") -> Dict[str, torch.Tensor]:
         """
@@ -433,16 +528,39 @@ class PerceptionComponent(AgentComponent):
             self._resource_layer.zero_()
             resource_local = self._resource_layer
 
-        # Live perception still leaves OBSTACLES / TERRAIN_COST empty. Reading
-        # environmental_grids is deferred to a later change; reuse zero windows.
-        self._obstacles_layer.zero_()
-        self._terrain_layer.zero_()
+        world_layers: Dict[str, torch.Tensor] = {"RESOURCES": resource_local}
 
-        return {
-            "RESOURCES": resource_local,
-            "OBSTACLES": self._obstacles_layer,
-            "TERRAIN_COST": self._terrain_layer,
-        }
+        # Mirror Environment._get_observation(): read enabled environmental
+        # layers through the environment helpers so untouched RAM grids reuse
+        # the cached zero window and never allocate a per-step crop.
+        if self._observation_channel_enabled(env, "OBSTACLES"):
+            world_layers["OBSTACLES"] = self._fill_environmental_layer(
+                env, "OBSTACLES", self._obstacles_layer, ay, ax, R
+            )
+        if self._observation_channel_enabled(env, "TERRAIN_COST"):
+            world_layers["TERRAIN_COST"] = self._fill_environmental_layer(
+                env, "TERRAIN_COST", self._terrain_layer, ay, ax, R
+            )
+
+        # Temporal channels are world-driven only after the first deposit,
+        # matching Environment._get_observation() so default empty runs keep
+        # the per-agent decay path and skip window allocation.
+        temporal_grids = getattr(env, "temporal_grids", None)
+        if isinstance(temporal_grids, TemporalGridManager):
+            for channel_name in temporal_grids.channel_names():
+                if not self._observation_channel_enabled(env, channel_name):
+                    continue
+                if not temporal_grids.has_any_data(channel_name):
+                    continue
+                dest = self._temporal_layers.get(channel_name)
+                if dest is None:
+                    dest = torch.zeros((S, S), dtype=torch.float32, device=device)
+                    self._temporal_layers[channel_name] = dest
+                world_layers[channel_name] = self._fill_temporal_layer(
+                    env, channel_name, dest, ay, ax, R
+                )
+
+        return world_layers
 
     def get_observation_tensor(self, device: torch.device = None) -> torch.Tensor:
         """
