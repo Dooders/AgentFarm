@@ -232,6 +232,93 @@ def test_checkpoint_round_trip_preserves_post_warmup_cadence():
     assert restored.should_train() is True
 
 
+def _fail_nonterminal_train(wrapper: DQNWrapper) -> None:
+    """Force a non-terminal update failure at the current store."""
+    original_sample = wrapper.replay_buffer.sample
+
+    def failing_sample(*args, **kwargs):
+        raise RuntimeError("forced sample failure")
+
+    wrapper.replay_buffer.sample = failing_sample
+    try:
+        assert wrapper.train(batch=None) is False
+    finally:
+        wrapper.replay_buffer.sample = original_sample
+
+
+@pytest.mark.unit
+@pytest.mark.ml
+def test_checkpoint_round_trip_preserves_failed_train_backoff():
+    source = _make_wrapper(batch_size=10, train_freq=4)
+    for index in range(10):
+        _store(source, float(index))
+
+    assert source.should_train() is True
+    _fail_nonterminal_train(source)
+    failed_at = source.step_count
+    assert failed_at == 10
+    assert source._last_failed_train_step_count == failed_at
+    assert source.should_train() is False
+
+    state = source.get_model_state(include_replay_buffer=True)
+    assert state["last_failed_train_step_count"] == failed_at
+
+    restored = _make_wrapper(batch_size=10, train_freq=4)
+    restored.load_model_state(state)
+
+    assert restored.step_count == failed_at
+    assert restored._last_failed_train_step_count == failed_at
+    assert restored.should_train() is False
+
+    for index in range(failed_at, failed_at + source.train_freq - 1):
+        _store(restored, float(index))
+        assert restored.should_train() is False
+
+    _store(restored, float(failed_at + source.train_freq - 1))
+    assert restored.step_count == failed_at + source.train_freq
+    assert restored.should_train() is True
+
+
+@pytest.mark.unit
+@pytest.mark.ml
+def test_legacy_checkpoint_resets_stale_last_failed_train_step_count():
+    wrapper = _make_wrapper(batch_size=10, train_freq=4)
+    for index in range(10):
+        _store(wrapper, float(index))
+
+    _fail_nonterminal_train(wrapper)
+    assert wrapper._last_failed_train_step_count == 10
+    assert wrapper.should_train() is False
+
+    legacy_state = wrapper.get_model_state(include_replay_buffer=True)
+    legacy_state.pop("last_failed_train_step_count")
+
+    wrapper.load_model_state(legacy_state)
+
+    assert wrapper.step_count == 10
+    assert wrapper._last_failed_train_step_count is None
+    assert len(wrapper.replay_buffer) >= wrapper.batch_size
+    assert wrapper.should_train() is True
+
+
+@pytest.mark.unit
+@pytest.mark.ml
+def test_weights_only_load_preserves_failed_train_backoff():
+    wrapper = _make_wrapper(batch_size=10, train_freq=4)
+    for index in range(10):
+        _store(wrapper, float(index))
+
+    _fail_nonterminal_train(wrapper)
+    recorded = wrapper._last_failed_train_step_count
+    policy_state = wrapper.get_model_state()["policy_state_dict"]
+
+    wrapper.load_model_state({"policy_state_dict": policy_state})
+
+    assert wrapper.step_count == 10
+    assert wrapper._last_failed_train_step_count == recorded
+    assert wrapper.should_train() is False
+
+
 @pytest.mark.unit
 @pytest.mark.ml
 def test_legacy_checkpoint_resets_stale_last_train_step_count():

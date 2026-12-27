@@ -390,6 +390,25 @@ class TestDecisionModule(unittest.TestCase):
             mock_train.assert_called_once()
             self.assertTrue(module._is_trained)
 
+    def test_train_if_ready_legacy_none_return_counts_as_success(self):
+        """Legacy ``train()`` implementations that return None still count as trained."""
+        module = DecisionModule(
+            self.mock_agent,
+            self.mock_env.action_space,
+            self.observation_space,
+            self.config,
+        )
+        legacy_algorithm = Mock()
+        legacy_algorithm.should_train.return_value = True
+        legacy_algorithm.train.return_value = None
+        module.algorithm = legacy_algorithm
+
+        trained_now = module.train_if_ready()
+
+        self.assertTrue(trained_now)
+        self.assertTrue(module._is_trained)
+        legacy_algorithm.train.assert_called_once_with(batch=None)
+
     def test_update_logs_learning_experience(self):
         """Test that update logs learning experience to database."""
         # Set up mock agent with full database chain
