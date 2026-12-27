@@ -22,7 +22,7 @@ Typical usage::
     runner = CohortRunner(
         base_config=base_config,
         experiment_config_template=template,
-        seeds=[1, 2, 3],
+        seeds=[1, 2, 3, 4, 5],
         output_dir="experiments/cohort_run",
     )
     aggregate = runner.run()
@@ -55,6 +55,7 @@ from farm.runners.evolution_experiment import (
     EvolutionExperimentConfig,
     EvolutionExperimentResult,
 )
+from farm.runners.replication import check_replication
 from farm.stats import paired_ttest
 from farm.utils.logging import get_logger
 
@@ -146,6 +147,9 @@ class CohortAggregateResult:
         Serialised :class:`~farm.runners.EvolutionExperimentConfig`
         template (seed field reflects the template value, *not* individual
         overrides).
+    ``low_replication_warning``
+        Caveat string when fewer than the recommended minimum of seeds
+        were run; ``None`` when the cohort meets that floor.
     """
 
     config: Dict[str, Any]
@@ -176,6 +180,7 @@ class CohortAggregateResult:
     # Per-control seed results and paired treatment-minus-control comparisons.
     control_arm_results: Dict[str, List[CohortSeedResult]] = field(default_factory=dict)
     control_comparisons: Dict[str, Dict[str, Any]] = field(default_factory=dict)
+    low_replication_warning: Optional[str] = None
 
 
 def _lower_bound_occupancy(
@@ -270,6 +275,9 @@ class CohortRunner:
     control_arms:
         Policy controls to run on the same candidate seeds as evolution.
         Supported values are ``"random"`` and ``"no_learning"``.
+    require_min_replicates:
+        When ``True``, refuse to run if fewer than the recommended minimum
+        of seeds are configured.  The default warns and continues.
     """
 
     def __init__(
@@ -282,6 +290,7 @@ class CohortRunner:
         planned_analysis: Optional[str] = None,
         correction_method: Optional[str] = None,
         control_arms: Sequence[str] = CONTROL_ARM_NAMES,
+        require_min_replicates: bool = False,
     ) -> None:
         if not seeds:
             raise ValueError("seeds must be a non-empty list.")
@@ -301,6 +310,7 @@ class CohortRunner:
         self.planned_analysis = planned_analysis
         self.correction_method = correction_method
         self.control_arms = tuple(control_arms)
+        self.require_min_replicates = require_min_replicates
 
     # ------------------------------------------------------------------
     # Public API
@@ -314,6 +324,11 @@ class CohortRunner:
         cohort-level JSON and CSV summaries are written to *output_dir*
         after all seeds complete.
         """
+        low_replication_warning = check_replication(
+            len(self.seeds),
+            require_min_replicates=self.require_min_replicates,
+            unit="seeds",
+        )
         logger.info(
             "cohort_run_start",
             num_seeds=len(self.seeds),
@@ -413,6 +428,7 @@ class CohortRunner:
 
         total_elapsed = time.time() - cohort_start
         aggregate = self._aggregate(seed_results, total_elapsed, control_arm_results)
+        aggregate.low_replication_warning = low_replication_warning
 
         if self.output_dir:
             os.makedirs(self.output_dir, exist_ok=True)
@@ -595,6 +611,7 @@ class CohortRunner:
                 for arm, results in aggregate.control_arm_results.items()
             },
             "control_comparisons": aggregate.control_comparisons,
+            "low_replication_warning": aggregate.low_replication_warning,
         }
         with open(json_path, "w", encoding="utf-8") as fp:
             json.dump(payload, fp, indent=2)

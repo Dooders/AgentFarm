@@ -36,6 +36,7 @@ from farm.runners.cohort_runner import (  # noqa: E402
     _safe_stdev,
     _serialize_experiment_config,
 )
+from farm.runners.replication import MIN_RECOMMENDED_REPLICATES  # noqa: E402
 
 run_cohort_experiment = importlib.import_module("run_cohort_experiment")
 
@@ -259,6 +260,7 @@ class TestCohortRunnerRun(unittest.TestCase):
         fake_results=None,
         output_dir=None,
         control_arms=(),
+        require_min_replicates=False,
     ) -> CohortAggregateResult:
         if fake_results is None:
             fake_results = [_make_fake_result(best_fitness=float(5 + i)) for i in range(len(seeds))]
@@ -280,6 +282,7 @@ class TestCohortRunnerRun(unittest.TestCase):
             seeds=seeds,
             output_dir=output_dir,
             control_arms=control_arms,
+            require_min_replicates=require_min_replicates,
         )
         with patch.object(
             EvolutionExperiment, "__init__", fake_experiment_init
@@ -387,6 +390,7 @@ class TestCohortRunnerRun(unittest.TestCase):
             "total_elapsed_seconds",
             "seed_results",
             "config",
+            "low_replication_warning",
         }
         for key in required_keys:
             self.assertIn(key, data, f"Missing key: {key}")
@@ -546,7 +550,9 @@ class TestRunCohortExperimentCLI(unittest.TestCase):
             args = run_cohort_experiment._parse_args()
         finally:
             sys.argv = argv
-        self.assertEqual(args.num_seeds, 3)
+        self.assertEqual(args.num_seeds, MIN_RECOMMENDED_REPLICATES)
+        self.assertEqual(args.num_seeds, 5)
+        self.assertFalse(args.require_min_replicates)
 
     def test_parse_args_num_seeds_custom(self):
         argv = sys.argv[:]
@@ -662,8 +668,8 @@ class TestRunCohortExperimentCLI(unittest.TestCase):
                 ]
                 fake_aggregate = CohortAggregateResult(
                     config={},
-                    num_seeds=3,
-                    seeds=[0, 1, 2],
+                    num_seeds=5,
+                    seeds=[0, 1, 2, 3, 4],
                     seed_results=[
                         CohortSeedResult(
                             seed=i,
@@ -675,7 +681,7 @@ class TestRunCohortExperimentCLI(unittest.TestCase):
                             elapsed_seconds=0.1,
                             lower_bound_occupancy=None,
                         )
-                        for i in range(3)
+                        for i in range(5)
                     ],
                     best_fitness_mean=5.0,
                     best_fitness_std=0.0,
@@ -727,6 +733,113 @@ class TestRunCohortExperimentCLI(unittest.TestCase):
         finally:
             sys.argv = argv
         self.assertAlmostEqual(args.interior_bias_fraction, 0.123)
+
+    def test_parse_args_require_min_replicates_flag(self):
+        argv = sys.argv[:]
+        try:
+            sys.argv = [
+                "run_cohort_experiment.py",
+                "--generations",
+                "1",
+                "--population-size",
+                "2",
+                "--steps-per-candidate",
+                "1",
+                "--require-min-replicates",
+            ]
+            args = run_cohort_experiment._parse_args()
+        finally:
+            sys.argv = argv
+        self.assertTrue(args.require_min_replicates)
+
+
+class TestCohortReplicationPolicy(unittest.TestCase):
+    def _run_with_fake_results(self, seeds, output_dir=None, require_min_replicates=False):
+        fake_results = [
+            _make_fake_result(best_fitness=float(5 + i)) for i in range(len(seeds))
+        ]
+        call_count = [0]
+
+        def fake_experiment_init(self_inner, base_config, config):
+            self_inner.base_config = base_config
+            self_inner.config = config
+
+        def fake_run(self_inner, **kwargs):
+            idx = call_count[0]
+            call_count[0] += 1
+            return fake_results[idx]
+
+        runner = CohortRunner(
+            base_config=_make_base_config(),
+            experiment_config_template=_make_experiment_config(),
+            seeds=seeds,
+            output_dir=output_dir,
+            control_arms=(),
+            require_min_replicates=require_min_replicates,
+        )
+        with patch.object(
+            EvolutionExperiment, "__init__", fake_experiment_init
+        ), patch.object(EvolutionExperiment, "run", fake_run):
+            return runner.run()
+
+    def test_low_seed_counts_warn_and_record_aggregate_field(self):
+        for seeds in ([1], [1, 2, 3]):
+            with self.subTest(seeds=seeds), tempfile.TemporaryDirectory() as output_dir:
+                with patch("farm.runners.replication.logger") as mock_logger:
+                    result = self._run_with_fake_results(seeds, output_dir=output_dir)
+                mock_logger.warning.assert_called()
+                warning_kwargs = mock_logger.warning.call_args.kwargs
+                self.assertEqual(warning_kwargs["count"], len(seeds))
+                self.assertEqual(warning_kwargs["min_recommended"], 5)
+                self.assertIsNotNone(result.low_replication_warning)
+                with open(os.path.join(output_dir, "cohort_aggregate.json"), encoding="utf-8") as handle:
+                    payload = json.load(handle)
+                self.assertIn("recommended minimum of 5", payload["low_replication_warning"])
+
+    def test_recommended_seed_count_sets_warning_none(self):
+        seeds = [1, 2, 3, 4, 5]
+        with tempfile.TemporaryDirectory() as output_dir:
+            with patch("farm.runners.replication.logger") as mock_logger:
+                result = self._run_with_fake_results(seeds, output_dir=output_dir)
+            mock_logger.warning.assert_not_called()
+            self.assertIsNone(result.low_replication_warning)
+            with open(os.path.join(output_dir, "cohort_aggregate.json"), encoding="utf-8") as handle:
+                payload = json.load(handle)
+            self.assertIsNone(payload["low_replication_warning"])
+
+    def test_require_min_replicates_rejects_low_seed_counts(self):
+        with self.assertRaises(ValueError):
+            self._run_with_fake_results([1, 2, 3], require_min_replicates=True)
+
+    def test_require_min_replicates_allows_recommended_seed_count(self):
+        result = self._run_with_fake_results(
+            [1, 2, 3, 4, 5],
+            require_min_replicates=True,
+        )
+        self.assertEqual(result.num_seeds, 5)
+        self.assertIsNone(result.low_replication_warning)
+
+    def test_cli_require_min_replicates_fails_below_minimum(self):
+        with tempfile.TemporaryDirectory() as output_dir:
+            argv = sys.argv[:]
+            try:
+                sys.argv = [
+                    "run_cohort_experiment.py",
+                    "--generations",
+                    "1",
+                    "--population-size",
+                    "2",
+                    "--steps-per-candidate",
+                    "1",
+                    "--num-seeds",
+                    "2",
+                    "--require-min-replicates",
+                    "--output-dir",
+                    output_dir,
+                ]
+                self.assertEqual(run_cohort_experiment.main(), 1)
+            finally:
+                sys.argv = argv
 
 
 if __name__ == "__main__":

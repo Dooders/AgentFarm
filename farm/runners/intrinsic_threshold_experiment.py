@@ -54,6 +54,7 @@ from farm.core.initial_diversity import InitialDiversityConfig, SeedingMode
 from farm.core.simulation import run_simulation
 from farm.provenance.preregistration import record_preregistration
 from farm.runners.intrinsic_evolution_experiment import IntrinsicEvolutionPolicy
+from farm.runners.replication import DEFAULT_EXPERIMENT_SEEDS, check_replication
 from farm.utils.logging import get_logger
 
 logger = get_logger(__name__)
@@ -306,7 +307,8 @@ class IntrinsicThresholdExperimentConfig:
     """Configuration for :class:`IntrinsicThresholdExperiment`."""
 
     num_steps: int = 200
-    seeds: Tuple[int, ...] = (42,)
+    seeds: Tuple[int, ...] = DEFAULT_EXPERIMENT_SEEDS
+    require_min_replicates: bool = False
     output_dir: str = "experiments/intrinsic_thresholds"
     families: Tuple[str, ...] = DRIVER_FAMILIES
     protocols: Tuple[str, ...] = ("sweep", "hysteresis")
@@ -408,14 +410,18 @@ class IntrinsicThresholdExperimentResult:
     family_summaries: Dict[str, Any]
     hysteresis: Dict[str, Any]
     output_dir: Optional[str] = None
+    low_replication_warning: Optional[str] = None
 
     def to_dict(self) -> Dict[str, Any]:
-        return {
+        payload = {
             "runs": [run.to_dict() for run in self.runs],
             "family_summaries": self.family_summaries,
             "hysteresis": self.hysteresis,
             "output_dir": self.output_dir,
         }
+        if self.low_replication_warning is not None:
+            payload["low_replication_warning"] = self.low_replication_warning
+        return payload
 
 
 class IntrinsicThresholdExperiment:
@@ -489,6 +495,11 @@ class IntrinsicThresholdExperiment:
         correction_method: Optional[str] = None,
     ) -> IntrinsicThresholdExperimentResult:
         """Execute the configured matrix and persist artifacts."""
+        low_replication_warning = check_replication(
+            len(self.config.seeds),
+            require_min_replicates=self.config.require_min_replicates,
+            unit="seeds",
+        )
         if self.config.output_dir:
             os.makedirs(self.config.output_dir, exist_ok=True)
 
@@ -562,6 +573,7 @@ class IntrinsicThresholdExperiment:
             family_summaries=family_summaries,
             hysteresis=hysteresis,
             output_dir=self.config.output_dir,
+            low_replication_warning=low_replication_warning,
         )
         self._persist(result)
         logger.info(
@@ -848,6 +860,7 @@ class IntrinsicThresholdExperiment:
             "family_summaries": result.family_summaries,
             "hysteresis": result.hysteresis,
             "n_runs": len(result.runs),
+            "low_replication_warning": result.low_replication_warning,
             "runs": [
                 {
                     key: value
