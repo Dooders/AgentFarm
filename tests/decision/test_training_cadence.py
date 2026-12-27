@@ -374,6 +374,38 @@ def test_failed_train_does_not_advance_cadence(failure_mode):
     assert wrapper.should_train() is False
 
 
+@pytest.mark.unit
+@pytest.mark.ml
+def test_non_spatial_2d_observation_shape_trains():
+    """2D non-spatial observations are flattened feature maps, not width-only vectors."""
+    wrapper = DQNWrapper(
+        num_actions=4,
+        state_dim=12,
+        observation_shape=(4, 3),
+        batch_size=4,
+        train_freq=1,
+    )
+    assert wrapper.policy.model.q_layers[0].in_features == 12
+
+    unbatched = torch.zeros(4, 3)
+    q_values, _ = wrapper.policy.model(unbatched)
+    assert tuple(q_values.shape) == (1, 4)
+
+    batched = torch.zeros(4, 4, 3)
+    q_values, _ = wrapper.policy.model(batched)
+    assert tuple(q_values.shape) == (4, 4)
+
+    for index in range(4):
+        state = np.full((4, 3), float(index), dtype=np.float32)
+        wrapper.store_experience(state, 0, 0.0, state, False)
+
+    metrics = wrapper.train_on_batch({})
+    assert "replay_beta" in metrics
+    assert wrapper._last_train_step_count == 4
+    action = wrapper.select_action(np.zeros((4, 3), dtype=np.float32))
+    assert 0 <= action < 4
+
+
 def _algorithm_of(agent):
     behavior = getattr(agent, "behavior", None)
     module = getattr(behavior, "decision_module", None) if behavior is not None else None

@@ -814,9 +814,10 @@ class TianshouWrapper(RLAlgorithm):
                                 nn.Linear(h2, num_actions),
                             )
                         else:
-                            # Fully connected layers for 1D and 2D observations
-                            # 2D observations are flattened feature vectors
-                            input_size = observation_shape[0]
+                            # Fully connected layers for 1D and 2D observations.
+                            # 2D observations are flattened feature vectors, so
+                            # the linear input width is the product of the shape.
+                            input_size = int(np.prod(observation_shape))
                             self.q_layers = nn.Sequential(
                                 nn.Linear(input_size, h1),
                                 nn.ReLU(),
@@ -826,6 +827,20 @@ class TianshouWrapper(RLAlgorithm):
                                 nn.ReLU(),
                                 nn.Linear(h3, num_actions),
                             )
+
+                    def _as_feature_batch(self, obs):
+                        """Return non-spatial observations as a ``(B, F)`` feature batch.
+
+                        A single observation may arrive as a 1D vector or as an
+                        unbatched tensor whose shape matches ``observation_shape``
+                        (for example ``(4, 3)``). Batched inputs keep their leading
+                        axis, including square ``(B, F)`` batches and flattened
+                        ``(B, 1)`` rows stored for ``observation_shape=(1, 1)``.
+                        """
+                        feature_dim = int(np.prod(self.observation_shape))
+                        if obs.dim() == 1 or tuple(obs.shape) == tuple(self.observation_shape):
+                            return obs.reshape(1, feature_dim)
+                        return obs.reshape(obs.shape[0], feature_dim)
 
                     def forward(self, obs, state=None, info=None):
                         # Spatial inputs keep their declared rank: unbatched
@@ -837,10 +852,8 @@ class TianshouWrapper(RLAlgorithm):
                         if self.is_spatial:
                             if obs.dim() == len(self.observation_shape):
                                 obs = obs.unsqueeze(0)
-                        elif obs.dim() == 1:
-                            obs = obs.unsqueeze(0)
-                        elif obs.dim() > 2:
-                            obs = obs.reshape(obs.shape[0], -1)
+                        else:
+                            obs = self._as_feature_batch(obs)
 
                         if self.is_spatial:
                             x = self.conv_layers(obs)
