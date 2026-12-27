@@ -146,7 +146,18 @@ class TestAnalyzeSimulationChart(unittest.TestCase):
         result = self.analyzer._analyze_simulation_chart(
             "evolutionary_metrics", self.sim_df
         )
-        self.assertIn("Evolutionary Analysis", result)
+        self.assertIn("Lineage Analysis", result)
+        self.assertIn("Average lineage diversity", result)
+        self.assertIn("genetic_diversity is a deprecated alias", result)
+
+    def test_generational_analysis_uses_lineage_diversity_labels(self, mock_llm):
+        df = self.sim_df.copy()
+        df["current_max_generation"] = [1, 1, 2, 2, 2]
+        result = self.analyzer._analyze_generational_analysis(df)
+        self.assertIn("Lineage diversity", result)
+        self.assertNotIn("Evolution rate", result)
+        self.assertNotIn("Genetic diversity", result)
+        self.assertIn("genetic_diversity is a deprecated alias", result)
 
     def test_dispatch_resource_distribution_entropy(self, mock_llm):
         result = self.analyzer._analyze_simulation_chart(

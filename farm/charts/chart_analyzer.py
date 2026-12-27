@@ -40,7 +40,7 @@ from .chart_simulation import (
     plot_resource_sharing,
     plot_rewards,
 )
-from .chart_utils import save_plot  # Import from utilities module
+from .chart_utils import lineage_diversity_series, save_plot  # Import from utilities module
 from .llm_client import LLMClient
 
 logger = get_logger(__name__)
@@ -388,17 +388,23 @@ Resource Sharing Analysis:
 """
 
     def _analyze_evolutionary_metrics(self, df: pd.DataFrame) -> str:
-        """Analyze evolutionary metrics chart."""
-        avg_diversity = df["genetic_diversity"].mean()
-        diversity_trend = df["genetic_diversity"].diff().mean()
+        """Analyze lineage-diversity metrics chart.
+
+        ``genetic_diversity`` is a deprecated alias for lineage diversity
+        (unique lineages / population), not a genotype-distance measure.
+        """
+        diversity = lineage_diversity_series(df)
+        avg_diversity = diversity.mean()
+        diversity_trend = diversity.diff().mean()
         avg_dominance = df["dominant_genome_ratio"].mean()
 
         return f"""
-Evolutionary Analysis:
-- Average genetic diversity: {avg_diversity:.2f}
-- Diversity trend: {"Increasing" if diversity_trend > 0 else "Decreasing"}
+Lineage Analysis:
+- Average lineage diversity: {avg_diversity:.2f}
+- Lineage diversity trend: {"Increasing" if diversity_trend > 0 else "Decreasing"}
 - Average genome dominance: {avg_dominance:.1f}%
-- Population stability: {"Stable" if abs(diversity_trend) < 0.01 else "Evolving"}
+- Lineage mix: {"Stable" if abs(diversity_trend) < 0.01 else "Changing"}
+- Note: genetic_diversity is a deprecated alias for lineage diversity
 """
 
     def _analyze_resource_distribution_entropy(self, df: pd.DataFrame) -> str:
@@ -529,8 +535,9 @@ Reproduction Resource Analysis:
 Generational Analysis:
 - Current generation: {df["current_max_generation"].max()}
 - Average lifespan: {df["average_agent_age"].mean():.1f} steps
-- Genetic diversity: {df["genetic_diversity"].mean():.2f}
-- Evolution rate: {"Rapid" if df["genetic_diversity"].diff().mean() > 0.01 else "Stable"}
+- Lineage diversity: {lineage_diversity_series(df).mean():.2f}
+- Lineage mix: {"Changing" if lineage_diversity_series(df).diff().mean() > 0.01 else "Stable"}
+- Note: genetic_diversity is a deprecated alias for lineage diversity (unique lineages / population)
 """
 
     def _analyze_reproduction_failure_reasons(self, df: pd.DataFrame) -> str:

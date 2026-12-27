@@ -5,6 +5,7 @@ from sqlalchemy import create_engine
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import sessionmaker
 
+from farm.database.data_types import SimulationState
 from farm.database.models import (
     AgentModel,
     AgentStateModel,
@@ -13,6 +14,7 @@ from farm.database.models import (
     ResourceModel,
     Simulation,
     SimulationStepModel,
+    metrics_for_simulation_step,
 )
 
 
@@ -80,6 +82,60 @@ class TestAsDictMethods:
         result = step.as_dict()
         assert result["system_agents"] == 0
         assert result["independent_agents"] == 0
+
+    def test_simulation_step_lineage_diversity_aliases_genetic_diversity(self):
+        step = SimulationStepModel(genetic_diversity=0.4)
+        assert step.lineage_diversity == 0.4
+        result = step.as_dict()
+        assert result["lineage_diversity"] == 0.4
+        assert result["genetic_diversity"] == 0.4
+
+        aliased = SimulationStepModel(lineage_diversity=0.25)
+        assert aliased.genetic_diversity == 0.25
+        assert aliased.lineage_diversity == 0.25
+
+
+class TestMetricsForSimulationStep:
+    def test_drops_canonical_key_and_keeps_column_alias(self):
+        stored = metrics_for_simulation_step(
+            {"total_agents": 3, "lineage_diversity": 0.5, "genetic_diversity": 0.5}
+        )
+        assert "lineage_diversity" not in stored
+        assert stored["genetic_diversity"] == 0.5
+        assert stored["total_agents"] == 3
+
+    def test_copies_canonical_value_when_alias_missing(self):
+        stored = metrics_for_simulation_step({"lineage_diversity": 0.75})
+        assert stored["genetic_diversity"] == 0.75
+        assert "lineage_diversity" not in stored
+
+
+class TestSimulationStateLineageAlias:
+    def test_fills_lineage_diversity_from_deprecated_alias(self):
+        state = SimulationState(
+            total_agents=1,
+            system_agents=1,
+            independent_agents=0,
+            control_agents=0,
+            total_resources=1.0,
+            average_agent_resources=1.0,
+            births=0,
+            deaths=0,
+            current_max_generation=0,
+            resource_efficiency=1.0,
+            resource_distribution_entropy=0.0,
+            average_agent_health=1.0,
+            average_agent_age=0.0,
+            average_reward=0.0,
+            combat_encounters=0,
+            successful_attacks=0,
+            resources_shared=0.0,
+            genetic_diversity=0.6,
+            dominant_genome_ratio=1.0,
+            resources_consumed=0.0,
+        )
+        assert state.lineage_diversity == 0.6
+        assert state.genetic_diversity == 0.6
 
 
 class TestReprs:

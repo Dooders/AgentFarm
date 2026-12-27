@@ -137,6 +137,7 @@ class MetricsTracker:
         self.cumulative_metrics = CumulativeMetrics()
         self.custom_metrics: Dict[str, Any] = {}
         self.previous_total_resources = 0
+        self.lineage_diversity = 0.0
 
     def record_birth(self) -> None:
         """Record a birth event."""
@@ -268,6 +269,23 @@ class MetricsTracker:
         self.cumulative_metrics = CumulativeMetrics()
         self.custom_metrics.clear()
         self.previous_total_resources = 0
+        self.lineage_diversity = 0.0
+
+    @property
+    def genetic_diversity(self) -> float:
+        """Deprecated alias for :attr:`lineage_diversity`."""
+        return self.lineage_diversity
+
+    @staticmethod
+    def calculate_lineage_diversity(unique_lineages: int, total_agents: int) -> float:
+        """Return unique lineages divided by population size.
+
+        This is a lineage-count ratio, not a genotype-distance diversity
+        measure. ``genetic_diversity`` is a deprecated alias for the same value.
+        """
+        if total_agents <= 0:
+            return 0.0
+        return unique_lineages / total_agents
 
     def get_metrics_summary(self) -> Dict[str, Any]:
         """Get a summary of key metrics."""
@@ -378,7 +396,9 @@ class MetricsTracker:
         - average_agent_resources, average_agent_health, average_agent_age, average_reward
         - resource_efficiency, resource_distribution_entropy
         - births, deaths
-        - genetic_diversity, dominant_genome_ratio
+        - lineage_diversity (unique lineages / population)
+        - genetic_diversity (deprecated alias for lineage_diversity)
+        - dominant_genome_ratio
         
         Note: Combat encounters, successful attacks, and resources shared metrics
         are no longer included as they can be derived from the actions table.
@@ -430,7 +450,7 @@ class MetricsTracker:
                 # Generation
                 if agent.generation > current_max_generation:
                     current_max_generation = agent.generation
-                # Genetic diversity (lineage grouping)
+                # Lineage diversity (group by base genome_id / lineage)
                 base_genome_id = get_base_genome_id(agent.genome_id)
                 genome_counts[base_genome_id] = genome_counts.get(base_genome_id, 0) + 1
 
@@ -438,7 +458,10 @@ class MetricsTracker:
             average_age = age_sum / total_agents if total_agents > 0 else 0.0
             average_reward = reward_sum / total_agents if total_agents > 0 else 0.0
             average_agent_resources = resource_level_sum / total_agents if total_agents > 0 else 0.0
-            genetic_diversity = len(genome_counts) / total_agents if total_agents > 0 else 0.0
+            lineage_diversity = self.calculate_lineage_diversity(len(genome_counts), total_agents)
+            self.lineage_diversity = lineage_diversity
+            # Deprecated alias: persist and expose the same value under the historical name.
+            genetic_diversity = lineage_diversity
             dominant_genome_ratio = max(genome_counts.values()) / total_agents if genome_counts else 0.0
 
             # Calculate resource metrics
@@ -484,6 +507,7 @@ class MetricsTracker:
                 "average_agent_health": average_health,
                 "average_agent_age": average_age,
                 "average_reward": average_reward,
+                "lineage_diversity": lineage_diversity,
                 "genetic_diversity": genetic_diversity,
                 "dominant_genome_ratio": dominant_genome_ratio,
             }
