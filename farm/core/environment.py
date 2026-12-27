@@ -2544,6 +2544,7 @@ class Environment(AECEnv):
             enemies=None,  # Let observation system use spatial index for efficiency
             goal_world_pos=resolve_goal_world_pos(*world_sources),
             landmarks_world=resolve_landmarks_world(*world_sources),
+            replace_landmarks_world=True,
             recent_damage_world=None,
             ally_signals_world=None,
             trails_world_points=None,
@@ -2796,12 +2797,21 @@ class Environment(AECEnv):
     def _reset_agent_perception_observation(self, agent: Any) -> None:
         """Clear an agent's live perception buffer, including ``KNOWN_EMPTY`` pose."""
         perception = agent.get_component("perception") if hasattr(agent, "get_component") else None
-        agent_observation = (
-            getattr(perception, "agent_observation", None) if perception is not None else None
+        reset_episode = (
+            getattr(perception, "reset_episode_state", None) if perception is not None else None
         )
-        reset_observation = getattr(agent_observation, "reset", None)
-        if callable(reset_observation):
-            reset_observation()
+        if callable(reset_episode):
+            reset_episode()
+        else:
+            agent_observation = (
+                getattr(perception, "agent_observation", None) if perception is not None else None
+            )
+            reset_observation = getattr(agent_observation, "reset", None)
+            if callable(reset_observation):
+                reset_observation()
+        invalidate_obs_cache = getattr(agent, "_invalidate_obs_cache", None)
+        if callable(invalidate_obs_cache):
+            invalidate_obs_cache()
 
     def reset(
         self, seed: Optional[int] = None, options: Optional[Dict[str, Any]] = None

@@ -54,6 +54,7 @@ evolution search, or GPU placement stayed the same.
 | 2026-12-24 | [#1205](https://github.com/Dooders/AgentFarm/pull/1205) | A starvation death or an off-turn death before the agent acts writes one `pass` row to `agent_actions`, if that agent was alive at the start of the step. A death after the agent already acted, including through `Environment.step`, keeps the executed-action row. A child born during the step and killed before its first turn writes no row. | Fingerprint matched against the previous `dev`. Recorded `agent_actions` counts rise by one row per death that previously wrote none. | Analyses that count, group, or threshold `agent_actions`, including runs with starvation or combat deaths. |
 | 2026-12-27 | [#1300](https://github.com/Dooders/AgentFarm/pull/1300) | Default observation channels dropped from 13 to 6 (`SELF_HP`, `ALLIES_HP`, `ENEMIES_HP`, `RESOURCES`, `VISIBILITY`, `KNOWN_EMPTY`). The global registry stays at 13. Enabling `GOAL` or `LANDMARKS` without a world source raises at environment creation. | Changes observation shape, conv input, replay payload, and default trajectories. Smaller default observations also raise the default per-agent replay `memory_size` cap by about 2×. Existing 13-channel replay buffers will not load with the 6-channel default. Pre-#1300 checkpoints that stored all 13 registry names restore with `GOAL`/`LANDMARKS` left as zero planes and a warning when no world source is configured. Runs with different channel sets are not directly comparable and cannot share weights or replay. | Default development and learning runs, checkpoint restore, replay analysis, and any comparison across the 13-channel and 6-channel defaults. |
 | 2026-12-27 | [#1303](https://github.com/Dooders/AgentFarm/pull/1303) | `KNOWN_EMPTY` now shifts egocentrically when an agent moves. Previously observed empty cells translate by `(-dx, -dy)` in the local window, decay by `gamma_known`, and can appear as decayed memory in the corners of the `(S, S)` window. | Changes default observation tensors and trajectories. Fingerprint diverges from the previous `dev`. The PR requires `allow-fingerprint-change`. | Default development and learning runs, and any analysis of known-empty memory. |
+| 2026-12-27 | review follow-up | `KNOWN_EMPTY` is reprojected from world cells after movement or turning, including non-right-angle orientations. Legacy unsourced `GOAL`/`LANDMARKS` restore is limited to the pre-#1300 13-channel layout. | Default 0° movement still matches the previous integer shift. Diagonal facings no longer accumulate rounding drift. | Known-empty memory, checkpoint restore, and custom `GOAL`/`LANDMARKS` runs. |
 
 ## M0 gate on `dev`
 
@@ -64,9 +65,9 @@ exit criterion: 53 agents moved, the RESOURCES channel maximum was
 Attack and share rows were present. `tests/integration/test_engine_semantics.py`
 has no remaining xfail markers, and that suite passed.
 
-`KNOWN_EMPTY` now shifts egocentrically when an agent moves. Other DYNAMIC
-maps that are supplied as world layers stay aligned by cropping the world
-grid at the agent's new position.
+`KNOWN_EMPTY` now reprojects into the current egocentric window when an agent
+moves or turns. Other DYNAMIC maps that are supplied as world layers stay
+aligned by cropping the world grid at the agent's new position.
 
 When a later merge closes an open item, add a row to the table above.
 

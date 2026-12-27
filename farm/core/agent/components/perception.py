@@ -110,6 +110,18 @@ class PerceptionComponent(AgentComponent):
             return self.agent_observation.config.R
         return self.config.perception_radius
 
+    def reset_episode_state(self) -> None:
+        """Clear spatial-query caches and the live observation buffer for a new episode."""
+        self._spatial_cache = {
+            "resources": None,
+            "agents": None,
+            "last_position": None,
+            "last_radius": None,
+        }
+        self.last_perception = None
+        if self.agent_observation is not None:
+            self.agent_observation.reset()
+
     def on_step_start(self) -> None:
         """Called at start of step."""
         # Invalidate spatial cache at the start of each step to ensure fresh data
@@ -619,6 +631,7 @@ class PerceptionComponent(AgentComponent):
                     enemies=None,  # Let observation system use spatial index for efficiency
                     goal_world_pos=resolve_goal_world_pos(*world_sources),
                     landmarks_world=resolve_landmarks_world(*world_sources),
+                    replace_landmarks_world=True,
                     recent_damage_world=[],  # TODO: Implement if needed
                     ally_signals_world=[],  # TODO: Implement if needed
                     trails_world_points=[],  # TODO: Implement if needed
