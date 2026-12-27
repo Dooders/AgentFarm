@@ -216,3 +216,18 @@ class TestPackedReplayBuffer:
         assert packed_next.dense is not None
         _assert_bit_equal(buffer.buffer[0]["state"], state)
         _assert_bit_equal(buffer.buffer[0]["next_state"], next_state)
+
+    def test_dict_conversion_and_splat_unpack_observations(self):
+        buffer = PrioritizedReplayBuffer(max_size=4)
+        state = _realistic_six_channel(21)
+        next_state = _realistic_six_channel(22)
+        buffer.append(state, 0, 1.0, next_state, False)
+        entry = buffer.buffer[0]
+
+        as_dict = dict(entry)
+        splatted = {**entry}
+        for snapshot in (as_dict, splatted, entry.copy()):
+            assert isinstance(snapshot["state"], np.ndarray)
+            assert isinstance(snapshot["next_state"], np.ndarray)
+            _assert_bit_equal(snapshot["state"], state)
+            _assert_bit_equal(snapshot["next_state"], next_state)

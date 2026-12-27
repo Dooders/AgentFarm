@@ -362,7 +362,7 @@ class PrioritizedReplayBuffer(ExperienceReplayBuffer):
         if not observations_bit_equal(previous_next, state):
             return
         self._next_aliased[previous] = True
-        dict.__setitem__(previous_experience, "next_state", stored_observation(self.buffer[index], "state"))
+        previous_experience["next_state"] = stored_observation(self.buffer[index], "state")
 
     def append(
         self,

@@ -13,6 +13,7 @@ contiguous float32 array; it never returns a view of live observation caches.
 from __future__ import annotations
 
 import threading
+from collections import UserDict
 from collections.abc import Iterable
 from typing import Any
 
@@ -80,12 +81,13 @@ class PackedObservation:
         return unpacked.astype(dtype, copy=False)
 
 
-class UnpackingExperience(dict):
+class UnpackingExperience(UserDict):
     """Replay entry that stores packed observations and unpacks them on read.
 
     Direct ``buffer[i]["state"]`` / ``["next_state"]`` access therefore still
     returns contiguous float32 arrays, matching the historical contract used by
-    checkpoints, transfer slices, Tianshou training, and tests.
+    checkpoints, transfer slices, Tianshou training, and tests. ``UserDict`` is
+    used instead of ``dict`` so ``dict(entry)`` and ``{**entry}`` also unpack.
     """
 
     def __getitem__(self, key: Any) -> Any:
@@ -100,7 +102,7 @@ class UnpackingExperience(dict):
         return default
 
     def items(self):
-        for key, value in super().items():
+        for key, value in self.data.items():
             if key in _OBS_KEYS:
                 yield key, unpack_observation(value)
             else:
@@ -231,6 +233,8 @@ def unpack_observation_batch(packed_observations: Iterable[PackedObservation]) -
     return batch
 
 
-def stored_observation(entry: dict, key: str) -> PackedObservation:
+def stored_observation(entry: dict | UnpackingExperience, key: str) -> PackedObservation:
     """Return the packed observation stored under ``key`` without unpacking."""
+    if isinstance(entry, UnpackingExperience):
+        return entry.data[key]
     return dict.__getitem__(entry, key)
