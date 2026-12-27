@@ -61,6 +61,14 @@ Baseline packaged release at `0.1.0`. Detailed history is captured in the dated 
   intrinsic-evolution checkpoint applies the saved channel list on a copy of
   the restore config, so a reused `SimulationConfig` keeps its original
   `observation.channels` value.
+- **Persistent RL training failures back off** — a failed non-terminal update
+  now waits `train_freq` stores before retrying, so a stuck `sample()`, target,
+  or `policy.learn()` error no longer resamples and logs on every simulation
+  step. `DecisionModule.train_if_ready()` returns `False` and leaves
+  `_is_trained` unchanged when the update did not succeed.
+- **DQN accepts 2D non-spatial observation shapes** — `AdaptiveQNet` sizes its
+  linear input from the full flattened observation and batches tensors such as
+  `(4, 3)` or `(B, 4, 3)` instead of assuming `observation_shape[0]` features.
 
 ---
 
