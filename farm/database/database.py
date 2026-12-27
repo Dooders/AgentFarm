@@ -48,12 +48,14 @@ import os
 import queue
 import threading
 import time
+import weakref
 from datetime import datetime
 from typing import Any, Callable, Dict, List, Optional
 
 from farm.utils.logging import get_logger
 
 import pandas as pd
+import psutil
 from sqlalchemy import create_engine, event, text
 from sqlalchemy.orm import joinedload, scoped_session, sessionmaker
 from sqlalchemy.pool import QueuePool
@@ -75,6 +77,7 @@ from .models import (
     SimulationConfig,
     SimulationStepModel,
 )
+from .pragma_docs import get_pragma_profile
 from .utilities import (
     create_database_schema,
     ensure_simulation_config_provenance_columns,
@@ -196,6 +199,8 @@ class SimulationDatabase(DatabaseProtocol):
         self.db_path = db_path
         self.config = config
         self.simulation_id = simulation_id
+        self._closed = False
+        self._sqlite_pragma_listener = None
 
         # Configure pragma settings from config
         pragma_profile = "balanced"
@@ -314,8 +319,6 @@ class SimulationDatabase(DatabaseProtocol):
 
         # Apply any specific overrides (only if they differ from profile defaults)
         # Get the profile defaults to compare against
-        from .pragma_docs import get_pragma_profile
-
         profile_defaults = get_pragma_profile(pragma_profile)
 
         # Only apply overrides if they are explicitly set and different from profile defaults
@@ -341,18 +344,23 @@ class SimulationDatabase(DatabaseProtocol):
         cursor.close()
         conn.close()
 
-        # Also set up the event listener for future connections
+        # Also set up the event listener for future connections.
+        # Capture a weakref so the listener cannot keep this database alive after close.
+        db_ref = weakref.ref(self)
+
         @event.listens_for(self.engine, "connect")
         def set_sqlite_pragma(dbapi_connection, connection_record):
+            db = db_ref()
+            if db is None or getattr(db, "_closed", False):
+                return
+
             cursor = dbapi_connection.cursor()
 
             # Apply the selected pragma profile
-            self._direct_apply_pragma_profile(cursor, pragma_profile)
+            db._direct_apply_pragma_profile(cursor, pragma_profile)
 
             # Apply any specific overrides (only if they differ from profile defaults)
             # Get the profile defaults to compare against
-            from .pragma_docs import get_pragma_profile
-
             profile_defaults = get_pragma_profile(pragma_profile)
 
             # Only apply overrides if they are explicitly set and different from profile defaults
@@ -376,6 +384,8 @@ class SimulationDatabase(DatabaseProtocol):
                 cursor.execute(f"PRAGMA {pragma}={value}")
 
             cursor.close()
+
+        self._sqlite_pragma_listener = set_sqlite_pragma
 
         # Create session factory
         session_factory = sessionmaker(bind=self.engine, expire_on_commit=False)
@@ -739,19 +749,50 @@ class SimulationDatabase(DatabaseProtocol):
         return ResourceRepository(self.session_manager)
 
     def close(self) -> None:
-        """Close the database connection and clean up resources."""
+        """Close the database connection and clean up resources.
+
+        Safe to call more than once. Releases the SQLite connect listener and
+        breaks the database/logger reference cycle so the instance can be
+        garbage-collected after callers drop their references.
+        """
+        if getattr(self, "_closed", False):
+            return
+        self._closed = True
+
         try:
-            if hasattr(self, "engine") and self.engine:
-                self.engine.dispose()
+            db_logger = getattr(self, "logger", None)
+            if db_logger is not None:
+                flush = getattr(db_logger, "flush_all_buffers", None)
+                if callable(flush):
+                    try:
+                        flush()
+                    except Exception as e:
+                        logger.error(f"Error flushing database buffers during close: {e}")
+                # Break DataLogger.db <-> SimulationDatabase.logger cycle.
+                if hasattr(db_logger, "db"):
+                    db_logger.db = None
+
+            engine = getattr(self, "engine", None)
+            listener = getattr(self, "_sqlite_pragma_listener", None)
+            if engine is not None and listener is not None:
+                try:
+                    event.remove(engine, "connect", listener)
+                except Exception as e:
+                    logger.debug(f"SQLite pragma listener already removed: {e}")
+                self._sqlite_pragma_listener = None
+
+            session_factory = getattr(self, "Session", None)
+            if session_factory is not None:
+                try:
+                    session_factory.remove()
+                except Exception as e:
+                    logger.debug(f"Error removing scoped sessions during close: {e}")
+
+            if engine is not None:
+                engine.dispose()
                 logger.debug("Database engine disposed")
         except Exception as e:
             logger.error(f"Error closing database connection: {e}")
-        finally:
-            try:
-                # Additional cleanup if needed
-                pass
-            except Exception as e:
-                logger.error(f"Final cleanup error: {e}")
 
     def get_table_row_count(self, table_name: str) -> int:
         """Get the number of rows in a specified table.
@@ -1391,6 +1432,8 @@ class InMemorySimulationDatabase(SimulationDatabase):
         self.memory_warning_threshold = 0.7  # 70% of limit
         self.memory_critical_threshold = 0.9  # 90% of limit
         self.memory_usage_samples = []
+        self._memory_monitor_stop = threading.Event()
+        self._memory_monitor_thread = None
 
         # Override memory limit if specified in config
         if memory_limit_mb is None and config and hasattr(config, "in_memory_db_memory_limit_mb"):
@@ -1405,48 +1448,68 @@ class InMemorySimulationDatabase(SimulationDatabase):
 
     def _start_memory_monitoring(self):
         """Start background thread for memory usage monitoring."""
-        import os
-        import threading
-        import time
-
-        import psutil
+        db_ref = weakref.ref(self)
+        stop_event = self._memory_monitor_stop
 
         def monitor_memory():
             process = psutil.Process(os.getpid())
-            while True:
+            while not stop_event.is_set():
+                db = db_ref()
+                if db is None or getattr(db, "_closed", False):
+                    break
                 try:
                     # Get memory usage in MB
                     memory_info = process.memory_info()
                     memory_mb = memory_info.rss / (1024 * 1024)
 
                     # Store in rolling window (last 5 samples)
-                    self.memory_usage_samples.append(memory_mb)
-                    if len(self.memory_usage_samples) > 5:
-                        self.memory_usage_samples.pop(0)
+                    db.memory_usage_samples.append(memory_mb)
+                    if len(db.memory_usage_samples) > 5:
+                        db.memory_usage_samples.pop(0)
 
                     # Check against thresholds
-                    if self.memory_limit_mb:
-                        usage_ratio = memory_mb / self.memory_limit_mb
-                        if usage_ratio > self.memory_critical_threshold:
+                    memory_limit_mb = db.memory_limit_mb
+                    if memory_limit_mb:
+                        usage_ratio = memory_mb / memory_limit_mb
+                        if usage_ratio > db.memory_critical_threshold:
                             logger.critical(
                                 f"CRITICAL: Memory usage at {usage_ratio:.1%} of limit "
-                                f"({memory_mb:.1f}MB/{self.memory_limit_mb}MB). "
+                                f"({memory_mb:.1f}MB/{memory_limit_mb}MB). "
                                 f"Consider persisting to disk immediately."
                             )
-                        elif usage_ratio > self.memory_warning_threshold:
+                        elif usage_ratio > db.memory_warning_threshold:
                             logger.warning(
                                 f"WARNING: Memory usage at {usage_ratio:.1%} of limit "
-                                f"({memory_mb:.1f}MB/{self.memory_limit_mb}MB)."
+                                f"({memory_mb:.1f}MB/{memory_limit_mb}MB)."
                             )
                 except Exception as e:
                     logger.error(f"Error in memory monitoring: {e}")
+                finally:
+                    db = None
 
-                # Check every 5 seconds
-                time.sleep(5)
+                # Check every 5 seconds, but wake immediately when close() stops the monitor.
+                stop_event.wait(5)
 
         # Start monitoring thread
-        thread = threading.Thread(target=monitor_memory, daemon=True)
+        thread = threading.Thread(target=monitor_memory, daemon=True, name="monitor_memory")
+        self._memory_monitor_thread = thread
         thread.start()
+
+    def _stop_memory_monitoring(self) -> None:
+        """Signal the memory monitor thread to exit and wait briefly for it."""
+        stop_event = getattr(self, "_memory_monitor_stop", None)
+        if stop_event is not None:
+            stop_event.set()
+
+        thread = getattr(self, "_memory_monitor_thread", None)
+        if thread is not None and thread.is_alive() and thread is not threading.current_thread():
+            thread.join(timeout=2.0)
+        self._memory_monitor_thread = None
+
+    def close(self) -> None:
+        """Stop memory monitoring, then close the in-memory database."""
+        self._stop_memory_monitoring()
+        super().close()
 
     def get_memory_usage(self):
         """Get current memory usage statistics.
