@@ -828,16 +828,19 @@ class TianshouWrapper(RLAlgorithm):
                             )
 
                     def forward(self, obs, state=None, info=None):
-                        # Handle different observation dimensions
-                        if obs.dim() == 1:  # Single 1D observation
-                            obs = obs.unsqueeze(0)  # Add batch dimension
-                        elif obs.dim() == 2:  # Single 2D observation (batch_size, features) or (features,)
-                            if obs.shape[0] == self.observation_shape[0]:
-                                # This is a single observation with shape (features,)
-                                obs = obs.unsqueeze(0)  # Add batch dimension
-                            # Otherwise, it's already batched (batch_size, features)
-                        elif obs.dim() == 3:  # Single 3D observation (C, H, W)
-                            obs = obs.unsqueeze(0)  # Add batch dimension
+                        # Spatial inputs keep their declared rank: unbatched
+                        # (C, H, W) vs batched (B, C, H, W). Non-spatial inputs
+                        # are feature vectors, so only a 1D tensor is unbatched.
+                        # Using ``observation_shape`` rank for every net would
+                        # treat a flattened (B, 1) batch as unbatched when
+                        # ``observation_shape`` is (1, 1).
+                        if self.is_spatial:
+                            if obs.dim() == len(self.observation_shape):
+                                obs = obs.unsqueeze(0)
+                        elif obs.dim() == 1:
+                            obs = obs.unsqueeze(0)
+                        elif obs.dim() > 2:
+                            obs = obs.reshape(obs.shape[0], -1)
 
                         if self.is_spatial:
                             x = self.conv_layers(obs)
@@ -1548,6 +1551,12 @@ class TianshouWrapper(RLAlgorithm):
                     tianshou_batch, batch_size=train_batch_size, repeat=1  # type: ignore
                 )
 
+                # Record cadence as soon as the weights have been updated.
+                # Later priority or metric bookkeeping must not reopen this
+                # store for another gradient step if it raises.
+                if not include_latest:
+                    self._last_train_step_count = self.step_count
+
                 # Update PER priorities after optimizer step (uniform sampling ignores them).
                 if self.replay_strategy == "prioritized":
                     td_errors = self._estimate_td_errors(
@@ -1586,11 +1595,6 @@ class TianshouWrapper(RLAlgorithm):
                         "replay_is_weight_mean": float(np.mean(is_weights)),
                     }
                 )
-                # Callers such as AlgorithmBenchmark gate on should_train() and
-                # then invoke train_on_batch() directly. Record the store so the
-                # post-warmup interval still applies on that path.
-                if not include_latest:
-                    self._last_train_step_count = self.step_count
                 return metrics
 
             return {"loss": 0.0}
@@ -1613,8 +1617,12 @@ class TianshouWrapper(RLAlgorithm):
         Repeated readiness checks at the same ``step_count`` return False
         after a training update has already run for that store, so deferred
         callers cannot double-train without a new transition. Cadence
-        advances when ``train()`` or a non-terminal ``train_on_batch()``
-        update runs.
+        advances when a non-terminal ``train_on_batch()`` call finishes
+        ``policy.learn()``. Later priority or metric bookkeeping failures
+        still consume the slot because the weights already changed. A
+        failure before ``learn()`` returns leaves ``_last_train_step_count``
+        unchanged so the next eligible pass can retry. Terminal
+        ``include_latest=True`` updates bypass cadence and do not record it.
 
         Agents that die before the buffer reaches ``batch_size``, or on the
         same simulation step that fills the buffer, are not trained by the
@@ -1707,7 +1715,17 @@ class TianshouWrapper(RLAlgorithm):
         return state
 
     def load_model_state(self, state: Dict[str, Any]) -> None:
-        """Load a saved model state."""
+        """Load a saved model state.
+
+        Checkpoints written before cadence tracking omit
+        ``last_train_step_count``. When a restored ``step_count`` arrives
+        without that key, the wrapper resets ``_last_train_step_count`` to
+        ``None`` so a previously trained instance cannot keep a stale
+        last-train step. After that legacy load, ``should_train()`` is true
+        on the next eligible pass once the replay buffer is at least
+        ``batch_size``. Weights-only payloads, such as Lamarckian warm-start,
+        omit both fields and leave the current cadence marker unchanged.
+        """
         if "policy_state_dict" in state and self.policy is not None:
             try:
                 self.policy.load_state_dict(state["policy_state_dict"])
@@ -1720,6 +1738,13 @@ class TianshouWrapper(RLAlgorithm):
         if "last_train_step_count" in state:
             last_train_step = state["last_train_step_count"]
             self._last_train_step_count = None if last_train_step is None else int(last_train_step)
+        elif "step_count" in state:
+            # Legacy checkpoints restore a training step without cadence
+            # metadata. Drop any in-memory last-train step so a lower
+            # restored ``step_count`` cannot stall ``should_train()``.
+            # Weights-only payloads omit ``step_count`` and must keep the
+            # current marker so the same store cannot train again.
+            self._last_train_step_count = None
 
         optimizer_state = state.get("optimizer_state")
         if isinstance(optimizer_state, dict):
@@ -1771,11 +1796,19 @@ class TianshouWrapper(RLAlgorithm):
             self._apply_eps_to_policy()
 
     def train(self, batch: Any, **kwargs: Any) -> None:
-        """Train method required by ActionAlgorithm interface."""
+        """Train method required by ActionAlgorithm interface.
+
+        ``DecisionModule.train_if_ready()`` calls this after ``should_train()``.
+        Cadence is recorded once a non-terminal ``train_on_batch()`` call
+        finishes ``policy.learn()``, which also blocks a second deferred
+        call at the same ``step_count``. Failures before that point leave
+        cadence unchanged so the next eligible pass can retry. The deferred
+        loop visits each alive agent at most once per simulation step, so a
+        persistent failure retries on a later step instead of spinning in
+        the current pass. ``AlgorithmBenchmark`` calls ``train_on_batch()``
+        directly and relies on the same cadence recording.
+        """
         if self.should_train() and self.policy is not None:
-            # Record the store before the update so a second deferred call at
-            # the same step_count cannot train again on the same transition.
-            self._last_train_step_count = self.step_count
             try:
                 self.train_on_batch({})
             except Exception as e:

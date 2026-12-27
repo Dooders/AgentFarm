@@ -34,6 +34,36 @@ Baseline packaged release at `0.1.0`. Detailed history is captured in the dated 
 
 ## Entries
 
+### 2026-12-26
+
+#### Changed
+
+- **RL training starts at `batch_size`** — Tianshou wrappers now run the first
+  gradient update as soon as the replay buffer reaches `batch_size`, then use
+  `rl_train_freq` as the post-warmup interval in stored transitions. Same-seed
+  experiment trajectories therefore differ from runs made before this cadence
+  change, including when `batch_size` is not a multiple of `rl_train_freq`.
+  ([#1268](https://github.com/Dooders/AgentFarm/pull/1268))
+
+#### Fixed
+
+- **Legacy RL checkpoints reset training cadence** — loading a checkpoint that
+  restores `step_count` without `last_train_step_count` now clears
+  `_last_train_step_count`, so a previously trained wrapper cannot stall
+  `should_train()` behind a stale step. Weights-only payloads leave the current
+  cadence marker unchanged.
+- **Failed RL updates no longer consume the cadence slot** — cadence advances
+  once a non-terminal `train_on_batch()` call finishes `policy.learn()`. A
+  failure before that point can retry on the next eligible pass; later
+  bookkeeping errors still keep the slot consumed because the weights already
+  changed.
+- **DQN batches whose size equals the observation width now train** —
+  `AdaptiveQNet` treats non-spatial inputs as feature vectors, so a square
+  `(batch_size, features)` batch and a flattened `(batch, 1)` batch for
+  `observation_shape=(1, 1)` are no longer mistaken for a single observation.
+
+---
+
 ### 2026-09-12
 
 #### Docs
