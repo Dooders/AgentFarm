@@ -1982,6 +1982,7 @@ class AgentObservation:
             try:
                 self._clear_sparse_channel(self.registry.get_index("LANDMARKS"))
             except KeyError:
+                # LANDMARKS is optional on compact registries that omit it.
                 pass
 
         # Optionally derive allies/enemies from spatial index if not provided
