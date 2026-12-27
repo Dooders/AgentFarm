@@ -1843,7 +1843,7 @@ class TianshouWrapper(RLAlgorithm):
                 )
             self._apply_eps_to_policy()
 
-    def train(self, batch: Any, **kwargs: Any) -> bool:
+    def train(self, state: Any, batch: Any, **kwargs: Any) -> bool:
         """Train method required by ActionAlgorithm interface.
 
         ``DecisionModule.train_if_ready()`` calls this after ``should_train()``.
