@@ -281,6 +281,9 @@ class TestAgentComponentConfig(unittest.TestCase):
         self.assertEqual(learning.memory_size, 2000)
         self.assertEqual(learning.dqn_hidden_size, 24)
         self.assertIs(learning.dqn_spatial_avg_pool, False)
+        for source in (learning, decision, projected, factory_default):
+            self.assertEqual(source.prior_strength, 0.1)
+            self.assertIs(source.explore_by_action_weight, True)
         self.assertEqual(decision.gamma, 0.95)
         self.assertEqual(decision.memory_size, 2000)
         self.assertEqual(decision.rl_buffer_size, 2000)
@@ -310,6 +313,8 @@ class TestAgentComponentConfig(unittest.TestCase):
         self.assertIn("memory_size: 2000", guide_text)
         self.assertIn("dqn_hidden_size: 24", guide_text)
         self.assertIn("dqn_spatial_avg_pool: false", guide_text)
+        self.assertIn("prior_strength: 0.1", guide_text)
+        self.assertIn("explore_by_action_weight: true", guide_text)
 
     def test_from_simulation_config_derives_perception_radius_from_observation(self):
         simulation_config = SimulationConfig()

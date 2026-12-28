@@ -454,8 +454,9 @@ class DecisionModule:
 
         DQN uses masked epsilon-greedy selection. ``prior_strength`` adds the
         chromosome weights to greedy scores, and ``explore_by_action_weight``
-        draws exploration from them. Both are off by default: greedy steps then
-        use Q alone and exploration is uniform over enabled actions.
+        draws exploration from them. Both are on by default. With strength 0 and
+        exploration by weight off, greedy steps use Q alone and exploration is
+        uniform over enabled actions.
         Other algorithms sample their policy probabilities times action weights.
         """
         state_np = self._normalize_state_for_algorithm(state)

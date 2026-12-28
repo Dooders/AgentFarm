@@ -12,8 +12,10 @@ DQN with 4x4 spatial average pooling enabled.
 Issue #1345 asks why learning loses to weights_only. Rewards are split by greedy
 and exploratory decisions and, for every arm, by decisions and off-turn deaths.
 Deaths are counted by cause and successful gathers next to gather choices,
-learning is paired against every control, and an optional
-``learning_prior`` arm adds the chromosome prior to the greedy score.
+learning is paired against every control. The ``learning`` arm uses the default
+settings. ``learning_uniform`` is the default from before #1345: greedy on Q
+alone, with uniform exploration. The optional ``learning_prior`` arm adds the
+chromosome prior to its greedy score.
 ``--include-explore`` adds ``learning_explore``, which draws exploration from the
 action weights instead of uniformly, and ``learning_both``, which also uses the
 prior. It also adds both with training off, to separate what the network learned
@@ -23,6 +25,7 @@ channels on top of the default set.
 
     PYTHONHASHSEED=0 python -m scripts.evaluate_dqn_learning --seeds 42,7 --steps 40
     PYTHONHASHSEED=0 python -m scripts.evaluate_dqn_learning --include-pooled --steps 500
+    PYTHONHASHSEED=0 python -m scripts.evaluate_dqn_learning --arms learning,no_learning,learning_uniform --steps 500
     PYTHONHASHSEED=0 python -m scripts.evaluate_dqn_learning --include-prior --steps 500
     PYTHONHASHSEED=0 python -m scripts.evaluate_dqn_learning --include-explore --steps 500
     PYTHONHASHSEED=0 python -m scripts.evaluate_dqn_learning --extra-channels DAMAGE_HEAT,TRAILS --steps 500
@@ -67,10 +70,14 @@ PRIOR_ARM_STRENGTH = 1.0
 CHANNELS_ARM = "learning_channels"
 EXPLORE_ARM = "learning_explore"
 BOTH_ARM = "learning_both"
-# DecisionConfig changes that define an arm. Everything else matches ``learning``.
+UNIFORM_ARM = "learning_uniform"
+# Action-selection settings that define an arm. Each names both settings, so an
+# arm means the same thing whatever the defaults are. ``learning`` uses the
+# defaults, and ``learning_uniform`` is what the defaults were before #1345.
 DECISION_ARMS: dict[str, dict[str, Any]] = {
-    PRIOR_ARM: {"prior_strength": PRIOR_ARM_STRENGTH},
-    EXPLORE_ARM: {"explore_by_action_weight": True},
+    UNIFORM_ARM: {"prior_strength": 0.0, "explore_by_action_weight": False},
+    PRIOR_ARM: {"prior_strength": PRIOR_ARM_STRENGTH, "explore_by_action_weight": False},
+    EXPLORE_ARM: {"prior_strength": 0.0, "explore_by_action_weight": True},
     BOTH_ARM: {"prior_strength": PRIOR_ARM_STRENGTH, "explore_by_action_weight": True},
 }
 # learning_both with a weaker prior. At strength 1 the gaps between log action
@@ -82,7 +89,9 @@ DECISION_ARMS.update(
 )
 # The same settings with training off. Without these, a gain from the action
 # weights themselves would look like a gain from learning.
-UNTRAINED_TWINS: dict[str, str] = {arm: f"no_{arm}" for arm in (EXPLORE_ARM, BOTH_ARM, *WEAK_PRIOR_ARMS)}
+UNTRAINED_TWINS: dict[str, str] = {
+    arm: f"no_{arm}" for arm in (UNIFORM_ARM, EXPLORE_ARM, BOTH_ARM, *WEAK_PRIOR_ARMS)
+}
 DECISION_ARMS.update({twin: DECISION_ARMS[arm] for arm, twin in UNTRAINED_TWINS.items()})
 NO_TRAINING_ARMS = frozenset({"no_learning", *UNTRAINED_TWINS.values()})
 KNOWN_ARMS: tuple[str, ...] = ARMS + (POOLED_ARM, CHANNELS_ARM, *DECISION_ARMS)
@@ -791,15 +800,17 @@ def build_report(runs: Sequence[dict[str, Any]], *, seeds: Sequence[int], steps:
             "weights_only": "sample chromosome/Chromosome-B prior; Q ignored at action time",
             "learning_pooled": "same as learning, with learning.dqn_spatial_avg_pool=true",
             "learning_channels": "same as learning, with extra observation channels (#1345)",
-            "learning_explore": "same as learning, with exploration drawn from the action weights (#1345)",
+            "learning_uniform": "Q alone with uniform exploration, the default before #1345",
+            "learning_explore": "learning_uniform with exploration drawn from the action weights (#1345)",
             "learning_both": "learning_prior and learning_explore together (#1345)",
+            "no_learning_uniform": "learning_uniform with training off (#1345)",
             **{
                 arm: f"learning_both with prior_strength={strength:g} (#1345)"
                 for arm, strength in WEAK_PRIOR_ARMS.items()
             },
             "no_learning_explore": "learning_explore with training off (#1345)",
             "no_learning_both": "learning_both with training off (#1345)",
-            "learning_prior": f"same as learning, with prior_strength={PRIOR_ARM_STRENGTH:g} on greedy scores (#1345)",
+            "learning_prior": f"learning_uniform with prior_strength={PRIOR_ARM_STRENGTH:g} on greedy scores (#1345)",
         },
         "runs": list(runs),
         "summary": aggregate_runs(runs, arms=arms),

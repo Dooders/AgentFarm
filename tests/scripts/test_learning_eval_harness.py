@@ -547,6 +547,8 @@ def test_decision_arms_change_only_their_own_settings():
     finally:
         harness._ORIG_DECIDE = original
     assert seen == {
+        "learning_uniform": {(0.0, False)},
+        "no_learning_uniform": {(0.0, False)},
         PRIOR_ARM: {(PRIOR_ARM_STRENGTH, False)},
         EXPLORE_ARM: {(0.0, True)},
         BOTH_ARM: {(PRIOR_ARM_STRENGTH, True)},
@@ -556,7 +558,7 @@ def test_decision_arms_change_only_their_own_settings():
         "learning_both_0.25": {(0.25, True)},
         "no_learning_both_0.1": {(0.1, True)},
         "no_learning_both_0.25": {(0.25, True)},
-        "learning": {(0.0, False)},
+        "learning": {(0.1, True)},
     }
     for run in report["runs"]:
         metrics = run["metrics"]

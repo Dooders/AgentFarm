@@ -102,22 +102,31 @@ Deferred simulation training visits only alive agents. Agents that die before th
 
 ## Action Selection
 
-For DQN, `DecisionModule.decide_action(...)` chooses the highest Q-value among
-enabled actions with probability `1 - epsilon`, and otherwise chooses uniformly
-among enabled actions. Training epsilon starts at `epsilon_start` and is
-multiplied by `epsilon_decay` after each decision, down to `epsilon_min`.
-Evaluation uses `eps_test` (defaulting to `epsilon_min`) without decaying the
-training schedule.
+For DQN, `DecisionModule.decide_action(...)` is epsilon-greedy over the enabled
+actions, guided lightly by the chromosome action weights:
 
-Chromosome action weights are ignored by DQN by default. Two independent
-`DecisionConfig` settings opt in:
+- **Greedy steps**, with probability `1 - epsilon`, maximize
+  `Q + prior_strength * log(max(action_weight, 1e-12))`. `prior_strength`
+  defaults to 0.1. At 0, or with an all-zero weight vector, they use Q alone.
+- **Exploration steps** are drawn in proportion to the action weights. Set
+  `explore_by_action_weight` to `false` to draw them uniformly. If no enabled
+  action has a positive weight, the draw is uniform.
 
-- `prior_strength` above zero changes greedy steps: they maximize
-  `Q + prior_strength * log(max(action_weight, 1e-12))`. An all-zero weight
-  vector leaves Q unchanged.
-- `explore_by_action_weight` changes exploration steps: they are drawn in
-  proportion to the action weights instead of uniformly. If no enabled action
-  has a positive weight, the draw stays uniform.
+Training epsilon starts at `epsilon_start` and is multiplied by `epsilon_decay`
+after each decision, down to `epsilon_min`. Evaluation uses `eps_test`
+(defaulting to `epsilon_min`) without decaying the training schedule.
+
+Both settings are in the `learning` config. To get the earlier behavior, greedy
+on Q alone with uniform exploration:
+
+```yaml
+prior_strength: 0
+explore_by_action_weight: false
+```
+
+Because the weights steer agents even before any training, a claim that learning
+helped needs the same run with training off beside it. The `no_learning` control
+arm in the cohort runner and the learning evaluation does this.
 
 Other algorithms retain probability-times-weight sampling, and weights-only
 agents retain their separate weighted behavior.
