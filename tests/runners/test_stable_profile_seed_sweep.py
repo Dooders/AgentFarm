@@ -625,6 +625,30 @@ class TestEndToEndPipeline(unittest.TestCase):
         self.assertTrue(robustness["speciation_direction_robust"].get("buffered", False))
         self.assertTrue(robustness["speciation_direction_robust"].get("conservative", False))
 
+    def test_a_held_learning_rate_is_reported_as_unchanged(self):
+        """A gene held with ``--fixed-genes`` must not look like it evolved."""
+        # The last digit differs, as when averaging 0.001 over 8 and 30 agents.
+        held = [0.001, math.nextafter(0.001, 1.0)]
+        profiles = ["conservative", "balanced", "buffered"]
+        for profile in profiles:
+            for seed in range(4):
+                snapshots = [
+                    _make_snapshot(step, learning_rate_vals=[value]) for step, value in zip([0, 200], held)
+                ]
+                _write_run_dir(self.base, profile, seed, _make_trajectory([0, 200], [0.6, 0.6]), snapshots)
+
+        aggs = {}
+        for profile, seed_dirs in _discover_runs(self.base, profiles).items():
+            aggs[profile] = _aggregate_profile([{**_extract_run_metrics(d), "seed": seed} for seed, d in seed_dirs])
+        robustness = _assess_robustness(aggs)
+
+        self.assertFalse(robustness["learning_rate_flip_robust"])
+        for group in ("convergent_robust_genes", "direction_flip_robust_genes", "seed_sensitive_genes"):
+            self.assertNotIn("learning_rate", robustness[group])
+        markdown = _build_markdown(aggs, robustness, {p: 4 for p in profiles}, {})
+        self.assertEqual(markdown.count("| no change |"), 3)
+        self.assertIn("learning_rate did not change in any run", markdown)
+
 
 # ── Tests: _t_ci respects the alpha argument ─────────────────────────────────
 
@@ -664,6 +688,10 @@ class TestPctShiftEdgeCases(unittest.TestCase):
 
     def test_normal_initial_returns_finite_shift(self):
         self.assertFalse(math.isnan(_pct_shift(1e-6, 2e-6)))
+
+    def test_rounding_differences_are_not_a_shift(self):
+        self.assertEqual(_pct_shift(0.001, 0.001 * (1 + 5e-16)), 0.0)
+        self.assertGreater(_pct_shift(0.001, 0.001 * (1 + 1e-9)), 0.0)
 
 
 # ── Tests: _mean_trajectory restricts to common interval ─────────────────────

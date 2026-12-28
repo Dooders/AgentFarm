@@ -157,9 +157,15 @@ def _pct_shift(initial: float, final: float) -> float:
     Returns NaN when either input is NaN or when ``|initial| < 1e-12``: with
     a tiny baseline the percent-change blows up and is more misleading than
     useful for a downstream comparison.
+
+    Differences at rounding level count as no change. Averaging a constant gene
+    over two population sizes can differ in the last digits, and the robustness
+    checks only look at the sign.
     """
     if math.isnan(initial) or math.isnan(final) or abs(initial) < 1e-12:
         return float("nan")
+    if math.isclose(initial, final, rel_tol=1e-12):
+        return 0.0
     return 100.0 * (final - initial) / abs(initial)
 
 
@@ -365,6 +371,7 @@ def _aggregate_profile(runs: List[Dict[str, Any]]) -> Dict[str, Any]:
             "sign_agreement": _sign_agreement(vals),
             "all_positive": all(v > 0 for v in vals),
             "all_negative": all(v < 0 for v in vals),
+            "all_zero": all(v == 0 for v in vals),
         }
         # _summarise emits "n" too; rename for parity with the previous schema.
         per_gene[gene]["mean_pct_shift"] = per_gene[gene].pop("mean")
@@ -427,7 +434,7 @@ def _assess_robustness(
         agreements: List[float] = []
         for p in profiles:
             g = profile_aggs[p].get("per_gene", {}).get(gene)
-            if g is None:
+            if g is None or g.get("all_zero"):
                 continue
             means.append(g["mean_pct_shift"])
             agreements.append(g["sign_agreement"])
@@ -706,6 +713,8 @@ def _build_markdown(
             assessment = "consistently ↑"
         elif lr.get("all_negative"):
             assessment = "consistently ↓"
+        elif lr.get("all_zero"):
+            assessment = "no change"
         elif sa >= SIGN_AGREEMENT_THRESHOLD:
             sign_str = "↑" if lr["mean_pct_shift"] > 0 else "↓"
             assessment = f"predominantly {sign_str}"
@@ -729,6 +738,10 @@ def _build_markdown(
             f"**learning_rate direction flip is robust across seeds:** "
             f"buffered seeds shift {buf_dir}; conservative seeds shift {con_dir}."
         )
+    elif profiles and all(
+        profile_aggs[p].get("per_gene", {}).get("learning_rate", {}).get("all_zero") for p in profiles
+    ):
+        lines.append("learning_rate did not change in any run, for example because it was held with `--fixed-genes`.")
     else:
         lines.append(
             "learning_rate direction flip **not fully robust across seeds**: "
