@@ -452,8 +452,10 @@ class DecisionModule:
     ) -> int:
         """Decide which action to take given the current state.
 
-        DQN uses masked epsilon-greedy selection. Its optional chromosome prior
-        affects greedy scores only; exploration is uniform over enabled actions.
+        DQN uses masked epsilon-greedy selection. ``prior_strength`` adds the
+        chromosome weights to greedy scores, and ``explore_by_action_weight``
+        draws exploration from them. Both are off by default: greedy steps then
+        use Q alone and exploration is uniform over enabled actions.
         Other algorithms sample their policy probabilities times action weights.
         """
         state_np = self._normalize_state_for_algorithm(state)
@@ -465,6 +467,7 @@ class DecisionModule:
                 mask,
                 action_weights=action_weights,
                 prior_strength=self.config.prior_strength,
+                explore_by_action_weight=self.config.explore_by_action_weight,
             )
             return self._map_to_enabled_index(chosen, enabled_actions)
 

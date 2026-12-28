@@ -415,6 +415,45 @@ class TestEpsilonGreedyWiring(unittest.TestCase):
         self.assertGreater(actions.count(0), 200)
         self.assertGreater(actions.count(1), 200)
 
+    def test_weighted_exploration_follows_weights_within_the_mask(self):
+        import numpy as np
+
+        module = _make_module(DecisionConfig(
+            epsilon_start=1, epsilon_min=1, epsilon_decay=1, explore_by_action_weight=True
+        ))
+        weights = np.array([0.6, 0.3, 0.0, 0.1])
+        np.random.seed(42)
+        full = [module.decide_action(np.zeros(8), action_weights=weights) for _ in range(2000)]
+        for action, share in enumerate(weights):
+            self.assertAlmostEqual(full.count(action) / 2000, share, delta=0.04)
+        # Actions 3 and 1 keep their 1:3 ratio once the rest are masked out.
+        masked = [module.decide_action(np.zeros(8), [3, 1], weights) for _ in range(2000)]
+        self.assertAlmostEqual(masked.count(0) / 2000, 0.25, delta=0.04)
+        self.assertFalse(module.algorithm.last_action_was_greedy)
+
+    def test_weighted_exploration_falls_back_to_uniform_without_usable_weights(self):
+        import numpy as np
+
+        module = _make_module(DecisionConfig(
+            epsilon_start=1, epsilon_min=1, epsilon_decay=1, explore_by_action_weight=True
+        ))
+        np.random.seed(42)
+        for weights in (None, np.array([1.0, 0.0, 0.0, 0.0])):
+            actions = [module.decide_action(np.zeros(8), [3, 1], weights) for _ in range(500)]
+            self.assertGreater(actions.count(0), 200)
+            self.assertGreater(actions.count(1), 200)
+        with self.assertRaisesRegex(ValueError, "finite non-negative"):
+            module.decide_action(np.zeros(8), action_weights=np.array([1.0, -1.0, 0.0, 0.0]))
+
+    def test_weighted_exploration_leaves_greedy_steps_alone(self):
+        import numpy as np
+
+        module = _make_module(DecisionConfig(epsilon_start=0, epsilon_min=0, explore_by_action_weight=True))
+        with patch.object(module.algorithm, "_policy_q_values", return_value=np.array([0.0, 1.0, 3.0, 2.0])):
+            action = module.decide_action(np.zeros(8), action_weights=np.array([1.0, 0.0, 0.0, 0.0]))
+        self.assertEqual(action, 2)
+        self.assertTrue(module.algorithm.last_action_was_greedy)
+
     def test_evaluation_uses_test_epsilon_without_decay(self):
         import numpy as np
 

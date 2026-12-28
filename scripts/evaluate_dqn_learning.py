@@ -14,12 +14,17 @@ and exploratory decisions and, for every arm, by decisions and off-turn deaths.
 Deaths are counted by cause and successful gathers next to gather choices,
 learning is paired against every control, and an optional
 ``learning_prior`` arm adds the chromosome prior to the greedy score.
+``--include-explore`` adds ``learning_explore``, which draws exploration from the
+action weights instead of uniformly, and ``learning_both``, which also uses the
+prior. It also adds both with training off, to separate what the network learned
+from what the weights supply.
 ``--extra-channels`` adds a ``learning_channels`` arm that observes the named
 channels on top of the default set.
 
     PYTHONHASHSEED=0 python -m scripts.evaluate_dqn_learning --seeds 42,7 --steps 40
     PYTHONHASHSEED=0 python -m scripts.evaluate_dqn_learning --include-pooled --steps 500
     PYTHONHASHSEED=0 python -m scripts.evaluate_dqn_learning --include-prior --steps 500
+    PYTHONHASHSEED=0 python -m scripts.evaluate_dqn_learning --include-explore --steps 500
     PYTHONHASHSEED=0 python -m scripts.evaluate_dqn_learning --extra-channels DAMAGE_HEAT,TRAILS --steps 500
 """
 
@@ -60,7 +65,27 @@ PRIOR_ARM = "learning_prior"
 # the product the live policy sampled from before #1261.
 PRIOR_ARM_STRENGTH = 1.0
 CHANNELS_ARM = "learning_channels"
-KNOWN_ARMS: tuple[str, ...] = ARMS + (POOLED_ARM, PRIOR_ARM, CHANNELS_ARM)
+EXPLORE_ARM = "learning_explore"
+BOTH_ARM = "learning_both"
+# DecisionConfig changes that define an arm. Everything else matches ``learning``.
+DECISION_ARMS: dict[str, dict[str, Any]] = {
+    PRIOR_ARM: {"prior_strength": PRIOR_ARM_STRENGTH},
+    EXPLORE_ARM: {"explore_by_action_weight": True},
+    BOTH_ARM: {"prior_strength": PRIOR_ARM_STRENGTH, "explore_by_action_weight": True},
+}
+# learning_both with a weaker prior. At strength 1 the gaps between log action
+# weights can exceed the gaps between Q-values, so the weights decide.
+WEAK_PRIOR_STRENGTHS: tuple[float, ...] = (0.1, 0.25)
+WEAK_PRIOR_ARMS: dict[str, float] = {f"{BOTH_ARM}_{strength:g}": strength for strength in WEAK_PRIOR_STRENGTHS}
+DECISION_ARMS.update(
+    {arm: {"prior_strength": strength, "explore_by_action_weight": True} for arm, strength in WEAK_PRIOR_ARMS.items()}
+)
+# The same settings with training off. Without these, a gain from the action
+# weights themselves would look like a gain from learning.
+UNTRAINED_TWINS: dict[str, str] = {arm: f"no_{arm}" for arm in (EXPLORE_ARM, BOTH_ARM, *WEAK_PRIOR_ARMS)}
+DECISION_ARMS.update({twin: DECISION_ARMS[arm] for arm, twin in UNTRAINED_TWINS.items()})
+NO_TRAINING_ARMS = frozenset({"no_learning", *UNTRAINED_TWINS.values()})
+KNOWN_ARMS: tuple[str, ...] = ARMS + (POOLED_ARM, CHANNELS_ARM, *DECISION_ARMS)
 DEATH_CAUSES: tuple[str, ...] = ("starvation", "combat", "other")
 CONTROL_ARMS: tuple[str, ...] = ("weights_only", "no_learning", "random")
 PREREGISTERED_SEEDS: tuple[int, ...] = (42, 7, 13, 21, 99)
@@ -93,6 +118,7 @@ SUMMARY_KEYS = (
     "deaths_starvation",
     "deaths_combat",
     "deaths_other",
+    "agents_ever_alive",
     "greedy_decision_rate",
     "mean_reward_greedy",
     "mean_reward_exploratory",
@@ -322,7 +348,7 @@ def _patched_decide(self, state, enabled_actions=None, action_weights=None) -> i
 
 
 def _patched_train_if_ready(self) -> bool:
-    if _RECORDER is not None and _RECORDER.arm == "no_learning":
+    if _RECORDER is not None and _RECORDER.arm in NO_TRAINING_ARMS:
         return False
     return _ORIG_TRAIN(self)
 
@@ -339,7 +365,7 @@ def _patched_store(self, state, action, reward, next_state, done, **kwargs):
 
 
 def _patched_train_on_batch(self, batch, **kwargs):
-    if _RECORDER is not None and _RECORDER.arm == "no_learning":
+    if _RECORDER is not None and _RECORDER.arm in NO_TRAINING_ARMS:
         return {"loss": 0.0}
     result = _ORIG_TRAIN_BATCH(self, batch, **kwargs)
     # Successful updates attach replay diagnostics; no-ops/failures return {"loss": 0.0}.
@@ -355,9 +381,9 @@ def _patched_dm_init(self, agent, action_space, observation_space, *args, **kwar
     _ORIG_INIT(self, agent, action_space, observation_space, *args, **kwargs)
     if self.algorithm is not None:
         self.algorithm._eval_agent_id = self.agent_id  # type: ignore[attr-defined]
-    if _RECORDER is not None and _RECORDER.arm == PRIOR_ARM:
+    if _RECORDER is not None and _RECORDER.arm in DECISION_ARMS:
         # Copy first: agents can share one config object, and it outlives the arm.
-        self.config = self.config.model_copy(update={"prior_strength": PRIOR_ARM_STRENGTH})
+        self.config = self.config.model_copy(update=DECISION_ARMS[_RECORDER.arm])
 
 
 def _patched_record_food(self, action_result) -> None:
@@ -521,6 +547,8 @@ def collect_run_metrics(
         **split_reward_by_choice(recorder.rewards, greedy_flags),
         **split_reward_by_choice(last_rewards, [greedy_flags[index] for index in last_window], "_last_100"),
         **{f"deaths_{cause}": int(count) for cause, count in recorder.deaths.items()},
+        # Minus the starting population, this is the number of births.
+        "agents_ever_alive": sum(recorder.deaths.values()) + len(env.alive_agent_objects),
         "gather_success_count": int(recorder.gather_successes),
         "gather_success_rate": (
             float(recorder.gather_successes / recorder.gathers_executed) if recorder.gathers_executed else None
@@ -726,8 +754,8 @@ def analyze_learning_report(report: dict[str, Any], metric: str = "mean_step_rew
         )
     analysis["versus_controls"] = [
         _paired_metric(runs, arm, control, name)
-        for arm in ("learning", PRIOR_ARM, CHANNELS_ARM)
-        for control in ("learning", *CONTROL_ARMS)
+        for arm in ("learning", CHANNELS_ARM, *DECISION_ARMS)
+        for control in ("learning", *CONTROL_ARMS, UNTRAINED_TWINS.get(arm))
         if arm != control and arm in arms and control in arms
         for name in (metric, f"{metric}_last_100")
     ]
@@ -763,6 +791,14 @@ def build_report(runs: Sequence[dict[str, Any]], *, seeds: Sequence[int], steps:
             "weights_only": "sample chromosome/Chromosome-B prior; Q ignored at action time",
             "learning_pooled": "same as learning, with learning.dqn_spatial_avg_pool=true",
             "learning_channels": "same as learning, with extra observation channels (#1345)",
+            "learning_explore": "same as learning, with exploration drawn from the action weights (#1345)",
+            "learning_both": "learning_prior and learning_explore together (#1345)",
+            **{
+                arm: f"learning_both with prior_strength={strength:g} (#1345)"
+                for arm, strength in WEAK_PRIOR_ARMS.items()
+            },
+            "no_learning_explore": "learning_explore with training off (#1345)",
+            "no_learning_both": "learning_both with training off (#1345)",
             "learning_prior": f"same as learning, with prior_strength={PRIOR_ARM_STRENGTH:g} on greedy scores (#1345)",
         },
         "runs": list(runs),
@@ -780,7 +816,7 @@ def _cell(metric: dict[str, float], width: int, digits: int) -> str:
 def _format_diagnostics(report: dict[str, Any], arms: Sequence[str]) -> list[str]:
     """Lines for the #1345 splits: reward source, greedy vs exploratory, gather success, and controls."""
     header = (
-        f"{'arm':<16} {'r_decide':>9} {'deaths':>7} {'+decide':>8} {'+death':>8} {'starve':>7} {'combat':>7} "
+        f"{'arm':<23} {'r_decide':>9} {'deaths':>7} {'+decide':>8} {'+death':>8} {'starve':>7} {'combat':>7} {'agents':>7} "
         f"{'greedy':>8} {'r_greedy':>9} {'r_expl':>9} "
         f"{'gr_100':>8} {'r_gr_100':>9} {'r_ex_100':>9} {'gath_ok':>8} {'food':>8}"
     )
@@ -790,9 +826,10 @@ def _format_diagnostics(report: dict[str, Any], arms: Sequence[str]) -> list[str
         if not row:
             continue
         lines.append(
-            f"{arm:<16} {_cell(row['mean_decision_reward'], 9, 4)} {_cell(row['off_turn_deaths'], 7, 1)} "
+            f"{arm:<23} {_cell(row['mean_decision_reward'], 9, 4)} {_cell(row['off_turn_deaths'], 7, 1)} "
             f"{_cell(row['reward_from_decisions'], 8, 4)} {_cell(row['reward_from_off_turn_deaths'], 8, 4)} "
             f"{_cell(row['deaths_starvation'], 7, 1)} {_cell(row['deaths_combat'], 7, 1)} "
+            f"{_cell(row['agents_ever_alive'], 7, 1)} "
             f"{_cell(row['greedy_decision_rate'], 8, 3)} {_cell(row['mean_reward_greedy'], 9, 4)} "
             f"{_cell(row['mean_reward_exploratory'], 9, 4)} {_cell(row['greedy_decision_rate_last_100'], 8, 3)} "
             f"{_cell(row['mean_reward_greedy_last_100'], 9, 4)} "
@@ -810,7 +847,7 @@ def _format_diagnostics(report: dict[str, Any], arms: Sequence[str]) -> list[str
 
 def format_summary_table(report: dict[str, Any]) -> str:
     header = (
-        f"{'arm':<16} {'agree':>7} {'entropy':>8} {'H_unif':>7} {'def_e':>6} {'def_l':>6} "
+        f"{'arm':<23} {'agree':>7} {'entropy':>8} {'H_unif':>7} {'def_e':>6} {'def_l':>6} "
         f"{'stores':>7} {'learn':>6} {'trained':>8} {'alive':>6} {'reward':>8} {'last100':>8} "
         f"{'rss_mb':>7} {'ms/step':>8} {'move':>7} {'gather':>7}"
     )
@@ -825,7 +862,7 @@ def format_summary_table(report: dict[str, Any]) -> str:
         if not row:
             continue
         lines.append(
-            f"{arm:<16} {row['greedy_agreement']['mean']:7.3f} {row['softmax_entropy']['mean']:8.3f} "
+            f"{arm:<23} {row['greedy_agreement']['mean']:7.3f} {row['softmax_entropy']['mean']:8.3f} "
             f"{row['uniform_entropy']:7.3f} {row['probe_greedy_defend_share_early']['mean']:6.3f} "
             f"{row['probe_greedy_defend_share_late']['mean']:6.3f} {row['replay_stores']['mean']:7.1f} "
             f"{row['learn_steps']['mean']:6.1f} {row['trained_agent_fraction']['mean']:8.3f} "
@@ -898,6 +935,16 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--include-pooled", action="store_true", help="Append the #1327 learning_pooled arm")
     parser.add_argument("--include-prior", action="store_true", help="Append the #1345 learning_prior arm")
     parser.add_argument(
+        "--include-weak-prior",
+        action="store_true",
+        help="Append the #1345 learning_both arms with a weaker prior, each also with training off",
+    )
+    parser.add_argument(
+        "--include-explore",
+        action="store_true",
+        help="Append the #1345 learning_explore and learning_both arms, each also with training off",
+    )
+    parser.add_argument(
         "--extra-channels", default="", help="Append the learning_channels arm with these comma-separated channels"
     )
     parser.add_argument("--max-probes", type=int, default=32)
@@ -912,6 +959,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         arms.append(POOLED_ARM)
     if args.include_prior and PRIOR_ARM not in arms:
         arms.append(PRIOR_ARM)
+    if args.include_explore:
+        explore = (EXPLORE_ARM, BOTH_ARM)
+        arms.extend(arm for arm in (*explore, *(UNTRAINED_TWINS[arm] for arm in explore)) if arm not in arms)
+    if args.include_weak_prior:
+        arms.extend(arm for arm in (*WEAK_PRIOR_ARMS, *(UNTRAINED_TWINS[arm] for arm in WEAK_PRIOR_ARMS)) if arm not in arms)
     extra_channels = [name.strip() for name in args.extra_channels.split(",") if name.strip()]
     if extra_channels and CHANNELS_ARM not in arms:
         arms.append(CHANNELS_ARM)
