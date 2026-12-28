@@ -241,15 +241,31 @@ def _serialize_action_weights(agent: Any) -> Optional[Dict[str, float]]:
         return None
     try:
         weights = getter()
-    except Exception:
+    except Exception as exc:
+        logger.warning(
+            "checkpoint_action_weights_export_failed",
+            agent_id=getattr(agent, "agent_id", None),
+            error=str(exc),
+        )
         return None
     if not isinstance(weights, dict):
+        logger.warning(
+            "checkpoint_action_weights_export_invalid",
+            agent_id=getattr(agent, "agent_id", None),
+            value_type=type(weights).__name__,
+        )
         return None
     serialized: Dict[str, float] = {}
     for name, value in weights.items():
         try:
             serialized[str(name)] = float(value)
-        except (TypeError, ValueError):
+        except (TypeError, ValueError) as exc:
+            logger.warning(
+                "checkpoint_action_weights_export_failed",
+                agent_id=getattr(agent, "agent_id", None),
+                action=str(name),
+                error=str(exc),
+            )
             return None
     return serialized
 
@@ -423,7 +439,12 @@ def _serialize_temporal_grids(environment: Any) -> Optional[Dict[str, Any]]:
     for name in names():
         try:
             payload[str(name)] = getter(name).copy()
-        except Exception:
+        except Exception as exc:
+            logger.warning(
+                "checkpoint_temporal_grid_export_failed",
+                channel=str(name),
+                error=str(exc),
+            )
             continue
     return payload
 
@@ -601,7 +622,13 @@ def _restore_action_weights(agent: Any, weights: Optional[Dict[str, Any]]) -> No
         if action.name in weights:
             try:
                 action.weight = float(weights[action.name])
-            except (TypeError, ValueError):
+            except (TypeError, ValueError) as exc:
+                logger.warning(
+                    "checkpoint_restore_action_weight_skipped",
+                    agent_id=getattr(agent, "agent_id", None),
+                    action=action.name,
+                    error=str(exc),
+                )
                 continue
 
 
@@ -711,7 +738,12 @@ def _restore_temporal_grids(environment: Any, grids_state: Optional[Dict[str, An
         try:
             target = getter(name)
             target[...] = values
-        except Exception:
+        except Exception as exc:
+            logger.warning(
+                "checkpoint_restore_temporal_grid_skipped",
+                channel=str(name),
+                error=str(exc),
+            )
             continue
 
 

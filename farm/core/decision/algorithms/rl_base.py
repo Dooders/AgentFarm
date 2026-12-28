@@ -454,6 +454,10 @@ class PrioritizedReplayBuffer(ExperienceReplayBuffer):
         ``(N * P(i))^{-beta} / max_j(w_j)`` to down-weight over-represented
         high-priority transitions.
 
+        Optional fields stored via ``append(..., **kwargs)`` are taken from the
+        union of keys in the sampled entries. A missing value is filled with
+        ``None`` so every returned field stays aligned with ``batch["indices"]``.
+
         Args:
             batch_size: Number of transitions to sample.
 
@@ -483,20 +487,22 @@ class PrioritizedReplayBuffer(ExperienceReplayBuffer):
             weights = (n * probs[indices]) ** (-self.beta)
             is_weights = (weights / weights.max()).astype(np.float32)
 
-        packed_states = [stored_observation(self.buffer[int(idx)], "state") for idx in indices]
-        packed_next_states = [stored_observation(self.buffer[int(idx)], "next_state") for idx in indices]
+        sampled_entries = [self.buffer[int(idx)] for idx in indices]
+        packed_states = [stored_observation(entry, "state") for entry in sampled_entries]
+        packed_next_states = [stored_observation(entry, "next_state") for entry in sampled_entries]
         batch: Dict[str, Any] = {
             "state": unpack_observation_batch(packed_states),
             "next_state": unpack_observation_batch(packed_next_states),
         }
-        extra_keys = [key for key in self.buffer[0] if key not in ("state", "next_state")]
+        extra_keys = []
+        seen_keys = {"state", "next_state"}
+        for entry in sampled_entries:
+            for key in entry:
+                if key not in seen_keys:
+                    extra_keys.append(key)
+                    seen_keys.add(key)
         for key in extra_keys:
-            batch[key] = []
-        for idx in indices:
-            entry = self.buffer[int(idx)]
-            for key in extra_keys:
-                if key in entry:
-                    cast(list, batch[key]).append(entry[key])
+            batch[key] = [entry[key] if key in entry else None for entry in sampled_entries]
 
         # Convert lists to arrays (mirrors SimpleReplayBuffer behaviour)
         for key in extra_keys:

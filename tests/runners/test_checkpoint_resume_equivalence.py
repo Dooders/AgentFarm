@@ -174,6 +174,28 @@ def _assert_agent_snapshots_equal(live: dict, restored: dict) -> None:
         np.testing.assert_array_equal(left, right)
 
 
+def test_prioritized_wrapped_ring_round_trip_samples_same_indices_and_weights():
+    buffer = PrioritizedReplayBuffer(max_size=4, replay_strategy="prioritized")
+    observations = [np.full((2, 3, 3), float(i), dtype=np.float32) for i in range(6)]
+    for index in range(5):
+        buffer.append(observations[index], index % 3, float(index), observations[index + 1], False)
+    assert len(buffer) == buffer.max_size
+    assert buffer.position != 0
+    buffer.update_priorities(np.arange(4), np.array([0.2, 1.5, 0.7, 2.0], dtype=np.float64))
+
+    restored = PrioritizedReplayBuffer(max_size=4, replay_strategy="prioritized")
+    restored.load_ring_state(buffer.export_ring_state())
+    assert len(restored) == len(buffer)
+    assert restored.position == buffer.position
+
+    np.random.seed(123)
+    original_batch = buffer.sample(3)
+    np.random.seed(123)
+    restored_batch = restored.sample(3)
+    np.testing.assert_array_equal(original_batch["indices"], restored_batch["indices"])
+    np.testing.assert_array_equal(original_batch["is_weights"], restored_batch["is_weights"])
+
+
 def test_packed_ring_round_trip_preserves_cursor_and_aliases():
     buffer = PrioritizedReplayBuffer(max_size=4, replay_strategy="uniform")
     observations = [np.full((2, 3, 3), float(i), dtype=np.float32) for i in range(6)]
@@ -370,4 +392,36 @@ def test_legacy_checkpoint_without_new_keys_still_restores(tmp_path):
     assert len(algorithm.replay_buffer) == 0
     assert algorithm.epsilon == pytest.approx(
         payload["agents"][0]["model_state"]["plasticity_state"]["epsilon"]
+    )
+
+
+@requires_tianshou
+@pytest.mark.ml
+def test_restore_logs_warning_for_wrong_temporal_grid_shape(tmp_path):
+    config = _testing_config()
+    with patch("farm.runners.intrinsic_evolution_experiment.clear_checkpoint", lambda *_: None):
+        IntrinsicEvolutionExperiment(
+            config,
+            _experiment_config(str(tmp_path), num_steps=8, checkpoint_interval=8),
+        ).run()
+    payload = load_checkpoint_payload(str(tmp_path))
+    assert payload is not None
+    grids = payload.get("temporal_grids")
+    assert isinstance(grids, dict) and grids
+    channel = next(iter(grids))
+    grids[channel] = np.zeros((2, 3), dtype=np.float32)
+
+    with patch("farm.runners.intrinsic_evolution_checkpoint.logger") as mock_logger:
+        restore_environment_from_checkpoint(
+            payload,
+            config=config,
+            path=str(tmp_path),
+            policy=IntrinsicEvolutionPolicy(),
+            policy_rng=random.Random(0),
+        )
+
+    mock_logger.warning.assert_called()
+    assert any(
+        call.args and call.args[0] == "checkpoint_restore_temporal_grid_skipped"
+        for call in mock_logger.warning.call_args_list
     )

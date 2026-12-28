@@ -36,12 +36,38 @@ Baseline packaged release at `0.1.0`. Detailed history is captured in the dated 
 
 ### 2026-12-28
 
+#### Added
+
+- **Lossless packed replay observation storage** — `PrioritizedReplayBuffer`
+  stores `state` and `next_state` as a `+1.0` bitmask plus sparse
+  `(index, float32)` pairs, with a dense float32 fallback when packing would
+  not shrink the payload. Training results stay bit-identical while replay
+  memory drops for the sparse default observations.
+  ([#1333](https://github.com/Dooders/AgentFarm/pull/1333))
+
 #### Fixed
 
 - **Packed replay storage review fixes** — compact packing now accounts for
   retained object overhead, builds packed arrays only when they will be kept,
   unpacks scalar observations, samples mixed optional fields, and compares
   packed payloads without reconstructing arrays on every insert.
+  ([#1338](https://github.com/Dooders/AgentFarm/pull/1338))
+- **Intrinsic-evolution checkpoints preserve epsilon and learning rate** —
+  resumed agents keep the exploration rate and learning rate they had at
+  checkpoint time instead of resetting to chromosome `epsilon_start` and the
+  undamped P2 rate.
+  ([#1334](https://github.com/Dooders/AgentFarm/pull/1334))
+- **Aligned optional replay sample fields** — `PrioritizedReplayBuffer.sample()`
+  now takes optional keys from the sampled batch, fills missing values with
+  `None`, and keeps every returned field aligned with `batch["indices"]`.
+- **Checkpoint restore warnings for skipped grids and action weights** —
+  temporal-grid shape or copy failures and action-weight export/restore
+  failures now log a warning instead of failing silently.
+
+#### Docs
+
+- **Deep Q-learning replay layout** — the concept page now describes packed
+  observation storage and unpacking to owned float32 arrays on read.
 
 ### 2026-12-27
 
