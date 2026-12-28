@@ -552,6 +552,10 @@ def test_decision_arms_change_only_their_own_settings():
         BOTH_ARM: {(PRIOR_ARM_STRENGTH, True)},
         "no_learning_explore": {(0.0, True)},
         "no_learning_both": {(PRIOR_ARM_STRENGTH, True)},
+        "learning_both_0.1": {(0.1, True)},
+        "learning_both_0.25": {(0.25, True)},
+        "no_learning_both_0.1": {(0.1, True)},
+        "no_learning_both_0.25": {(0.25, True)},
         "learning": {(0.0, False)},
     }
     for run in report["runs"]:
