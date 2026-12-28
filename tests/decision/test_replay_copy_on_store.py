@@ -7,6 +7,7 @@ import pytest
 import torch
 
 from farm.config import SimulationConfig
+from farm.core.decision.algorithms.observation_pack import stored_observation
 from farm.core.decision.algorithms.rl_base import PrioritizedReplayBuffer
 from farm.core.simulation import run_simulation
 
@@ -19,10 +20,6 @@ def _fill_consecutive(buffer: PrioritizedReplayBuffer, count: int, *, terminal_l
     for i in range(count):
         done = terminal_last and i == count - 1
         buffer.append(_obs(float(i)), i % 3, float(i), _obs(float(i + 1)), done)
-
-
-def _data_ptr(array: np.ndarray) -> int:
-    return int(array.__array_interface__["data"][0])
 
 
 class TestReplayCopyOnStore:
@@ -82,8 +79,8 @@ class TestReplayCopyOnStore:
         assert buffer._next_aliased[1]
         assert buffer._next_aliased[2]
         assert not buffer._next_aliased[3]
-        assert _data_ptr(buffer.buffer[0]["next_state"]) == _data_ptr(buffer.buffer[1]["state"])
-        assert _data_ptr(buffer.buffer[1]["next_state"]) == _data_ptr(buffer.buffer[2]["state"])
+        assert stored_observation(buffer.buffer[0], "next_state") is stored_observation(buffer.buffer[1], "state")
+        assert stored_observation(buffer.buffer[1], "next_state") is stored_observation(buffer.buffer[2], "state")
         np.testing.assert_array_equal(buffer.buffer[0]["next_state"], buffer.buffer[1]["state"])
 
     def test_terminal_next_state_keeps_fallback_slot(self):
@@ -93,7 +90,7 @@ class TestReplayCopyOnStore:
 
         assert not buffer._next_aliased[0]
         np.testing.assert_array_equal(buffer.buffer[0]["next_state"], _obs(1.0))
-        assert _data_ptr(buffer.buffer[0]["next_state"]) != _data_ptr(buffer.buffer[1]["state"])
+        assert stored_observation(buffer.buffer[0], "next_state") is not stored_observation(buffer.buffer[1], "state")
 
     def test_nonconsecutive_next_state_keeps_fallback_slot(self):
         buffer = PrioritizedReplayBuffer(max_size=8)
@@ -102,7 +99,7 @@ class TestReplayCopyOnStore:
 
         assert not buffer._next_aliased[0]
         np.testing.assert_array_equal(buffer.buffer[0]["next_state"], _obs(9.0))
-        assert _data_ptr(buffer.buffer[0]["next_state"]) != _data_ptr(buffer.buffer[1]["state"])
+        assert stored_observation(buffer.buffer[0], "next_state") is not stored_observation(buffer.buffer[1], "state")
 
     def test_ring_wraparound_preserves_remaining_snapshots(self):
         buffer = PrioritizedReplayBuffer(max_size=4)
@@ -182,10 +179,15 @@ class TestReplayCopyOnStore:
         sampled_states = np.array(batch["state"], copy=True)
         sampled_next = np.array(batch["next_state"], copy=True)
 
-        buffer._states[:] = -1.0
-        for fallback in buffer._next_fallback:
-            if fallback is not None:
-                fallback[:] = -2.0
+        for entry in buffer.buffer:
+            packed_state = stored_observation(entry, "state")
+            packed_next = stored_observation(entry, "next_state")
+            for packed in (packed_state, packed_next):
+                if packed.dense is not None:
+                    packed.dense[:] = -1.0
+                else:
+                    packed.sparse_values[:] = -1.0
+                    packed.ones_mask[:] = 0
 
         np.testing.assert_array_equal(batch["state"], sampled_states)
         np.testing.assert_array_equal(batch["next_state"], sampled_next)
@@ -249,11 +251,11 @@ def test_live_replay_keeps_historical_snapshots_after_perceive():
                 np.testing.assert_array_equal(entry["state"], state_snapshot)
                 np.testing.assert_array_equal(entry["next_state"], next_snapshot)
 
-            pointers = set()
+            stored_ids = set()
             for entry in buffer.buffer:
-                pointers.add(_data_ptr(entry["state"]))
-                pointers.add(_data_ptr(entry["next_state"]))
-            assert len(pointers) > 1
+                stored_ids.add(id(stored_observation(entry, "state")))
+                stored_ids.add(id(stored_observation(entry, "next_state")))
+            assert len(stored_ids) > 1
 
             current_snapshots = [
                 (np.array(entry["state"], copy=True), np.array(entry["next_state"], copy=True))
