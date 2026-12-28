@@ -347,7 +347,19 @@ def _serialize_agent(agent: Any) -> Dict[str, Any]:
         "food_gathered": _as_float(getattr(agent, "food_gathered", 0.0)),
         # ``None`` unless the run's policy tracks birth networks.
         "birth_policy_state": getattr(agent, "birth_policy_state", None),
+        # ``None`` unless this agent is on ``control_arm="random"``.
+        "control_arm_rng_state": _serialize_control_arm_rng_state(agent),
     }
+
+
+def _serialize_control_arm_rng_state(agent: Any) -> Optional[Any]:
+    """Return the random-arm RNG state, or ``None`` when the agent has none."""
+    behavior = getattr(agent, "behavior", None)
+    rng = getattr(behavior, "_control_arm_rng", None) if behavior is not None else None
+    getter = getattr(rng, "getstate", None)
+    if not callable(getter):
+        return None
+    return getter()
 
 
 def _capture_rng_states(policy_rng: Optional[random.Random]) -> Dict[str, Any]:
@@ -826,6 +838,10 @@ def build_agent_from_record(
     agent.food_gathered = _as_float(raw_agent.get("food_gathered", 0.0))
     birth_policy_state = raw_agent.get("birth_policy_state")
     agent.birth_policy_state = birth_policy_state if isinstance(birth_policy_state, dict) else None
+    # Older checkpoints omit this key. Resume then reseeds from the agent ID.
+    control_arm_rng_state = raw_agent.get("control_arm_rng_state")
+    if control_arm_rng_state is not None:
+        agent._control_arm_rng_state = control_arm_rng_state
     return agent
 
 

@@ -14,6 +14,8 @@ from unittest.mock import Mock, patch
 import gymnasium
 import numpy as np
 
+from farm.config import SimulationConfig
+from farm.core.agent.config.component_configs import AgentComponentConfig
 from farm.core.decision.config import DecisionConfig
 from farm.core.decision.decision import DecisionModule, TIANSHOU_AVAILABLE
 
@@ -404,7 +406,7 @@ class TestEpsilonGreedyWiring(unittest.TestCase):
         import numpy as np
 
         module = _make_module(DecisionConfig(
-            epsilon_start=1, epsilon_min=1, epsilon_decay=1, prior_strength=10
+            epsilon_start=1, epsilon_min=1, epsilon_decay=1, prior_strength=10, explore_by_action_weight=False
         ))
         np.random.seed(42)
         with patch.object(module.algorithm, "_policy_q_values", return_value=np.array([0.0, 1.0, 3.0, 2.0])):
@@ -414,6 +416,73 @@ class TestEpsilonGreedyWiring(unittest.TestCase):
             ]
         self.assertGreater(actions.count(0), 200)
         self.assertGreater(actions.count(1), 200)
+
+    def test_default_learner_uses_a_light_prior_and_weighted_exploration(self):
+        for config in (
+            DecisionConfig(),
+            AgentComponentConfig.from_simulation_config(SimulationConfig()).decision,
+            AgentComponentConfig.from_simulation_config(SimulationConfig.from_centralized_config()).decision,
+        ):
+            self.assertEqual(config.prior_strength, 0.1)
+            self.assertIs(config.explore_by_action_weight, True)
+
+        # A light prior settles near-ties but does not override a clear preference.
+        module = _make_module(DecisionConfig(epsilon_start=0, epsilon_min=0))
+        weights = np.array([0.7, 0.1, 0.1, 0.1])
+        with patch.object(module.algorithm, "_policy_q_values", return_value=np.array([1.0, 1.05, 0.0, 0.0])):
+            self.assertEqual(module.decide_action(np.zeros(8), action_weights=weights), 0)
+        with patch.object(module.algorithm, "_policy_q_values", return_value=np.array([1.0, 1.5, 0.0, 0.0])):
+            self.assertEqual(module.decide_action(np.zeros(8), action_weights=weights), 1)
+
+    def test_learning_config_can_restore_q_alone_with_uniform_exploration(self):
+        config = SimulationConfig()
+        config.learning.prior_strength = 0.0
+        config.learning.explore_by_action_weight = False
+        projected = AgentComponentConfig.from_simulation_config(config).decision
+        self.assertEqual(projected.prior_strength, 0.0)
+        self.assertIs(projected.explore_by_action_weight, False)
+        restored = SimulationConfig.from_dict(config.to_dict())
+        self.assertEqual(restored.learning.prior_strength, 0.0)
+        self.assertIs(restored.learning.explore_by_action_weight, False)
+
+    def test_weighted_exploration_follows_weights_within_the_mask(self):
+        import numpy as np
+
+        module = _make_module(DecisionConfig(
+            epsilon_start=1, epsilon_min=1, epsilon_decay=1, explore_by_action_weight=True
+        ))
+        weights = np.array([0.6, 0.3, 0.0, 0.1])
+        np.random.seed(42)
+        full = [module.decide_action(np.zeros(8), action_weights=weights) for _ in range(2000)]
+        for action, share in enumerate(weights):
+            self.assertAlmostEqual(full.count(action) / 2000, share, delta=0.04)
+        # Actions 3 and 1 keep their 1:3 ratio once the rest are masked out.
+        masked = [module.decide_action(np.zeros(8), [3, 1], weights) for _ in range(2000)]
+        self.assertAlmostEqual(masked.count(0) / 2000, 0.25, delta=0.04)
+        self.assertFalse(module.algorithm.last_action_was_greedy)
+
+    def test_weighted_exploration_falls_back_to_uniform_without_usable_weights(self):
+        import numpy as np
+
+        module = _make_module(DecisionConfig(
+            epsilon_start=1, epsilon_min=1, epsilon_decay=1, explore_by_action_weight=True
+        ))
+        np.random.seed(42)
+        for weights in (None, np.array([1.0, 0.0, 0.0, 0.0])):
+            actions = [module.decide_action(np.zeros(8), [3, 1], weights) for _ in range(500)]
+            self.assertGreater(actions.count(0), 200)
+            self.assertGreater(actions.count(1), 200)
+        with self.assertRaisesRegex(ValueError, "finite non-negative"):
+            module.decide_action(np.zeros(8), action_weights=np.array([1.0, -1.0, 0.0, 0.0]))
+
+    def test_weighted_exploration_leaves_greedy_steps_alone(self):
+        import numpy as np
+
+        module = _make_module(DecisionConfig(epsilon_start=0, epsilon_min=0, explore_by_action_weight=True))
+        with patch.object(module.algorithm, "_policy_q_values", return_value=np.array([0.0, 1.0, 3.0, 2.0])):
+            action = module.decide_action(np.zeros(8), action_weights=np.array([1.0, 0.0, 0.0, 0.0]))
+        self.assertEqual(action, 2)
+        self.assertTrue(module.algorithm.last_action_was_greedy)
 
     def test_evaluation_uses_test_epsilon_without_decay(self):
         import numpy as np

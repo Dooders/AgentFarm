@@ -23,6 +23,8 @@ _DQN_DEFAULT_FIELDS = (
     ("memory_size", "rl_buffer_size"),
     ("dqn_hidden_size", "dqn_hidden_size"),
     ("dqn_spatial_avg_pool", "dqn_spatial_avg_pool"),
+    ("prior_strength", "prior_strength"),
+    ("explore_by_action_weight", "explore_by_action_weight"),
 )
 
 
@@ -497,6 +499,8 @@ class AgentComponentConfig:
                 ("training_frequency", "rl_train_freq"),
                 ("dqn_hidden_size", "dqn_hidden_size"),
                 ("dqn_spatial_avg_pool", "dqn_spatial_avg_pool"),
+                ("prior_strength", "prior_strength"),
+                ("explore_by_action_weight", "explore_by_action_weight"),
                 ("tau", "tau"),
             )
             for learning_field, decision_field in learning_to_decision_fields:

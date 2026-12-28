@@ -56,6 +56,8 @@ batch_size: 32
 training_frequency: 4
 dqn_hidden_size: 24
 dqn_spatial_avg_pool: false  # Optional 4x4 AdaptiveAvgPool2d before the spatial Q-head; off keeps the measured flatten
+prior_strength: 0.1  # Weight of the chromosome action weights in greedy DQN choices; 0 uses Q alone
+explore_by_action_weight: true  # Draw DQN exploration from the action weights; false draws it uniformly
 tau: 0.005  # Legacy soft target updates only; ignored by Tianshou DQN
 dqn_state_cache_size: 100
 gradient_clip_norm: 1.0

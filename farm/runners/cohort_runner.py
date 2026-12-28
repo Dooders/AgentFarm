@@ -37,6 +37,7 @@ import json
 import os
 import random
 import time
+import zlib
 from dataclasses import asdict, dataclass, field
 from types import MethodType
 from typing import Any, Dict, List, Optional, Sequence
@@ -672,15 +673,35 @@ def _replace_seed(
     return dataclasses.replace(template, seed=seed, output_dir=output_dir)
 
 
+def control_arm_rng_seed(seed: int, agent_id: Any) -> int:
+    """Return a stable RNG seed for one ``control_arm="random"`` agent.
+
+    The seed depends on the run seed and the agent ID, so founders and
+    newborns keep independent streams even when they join at the same
+    population size.
+    """
+    return zlib.crc32(f"{seed}:{agent_id}".encode("utf-8"))
+
+
+def _control_arm_rng_for_agent(agent: Any, seed: int) -> random.Random:
+    """Build this agent's random-arm RNG, restoring a checkpointed state if present."""
+    rng = random.Random(control_arm_rng_seed(seed, getattr(agent, "agent_id", "")))
+    saved_state = getattr(agent, "_control_arm_rng_state", None)
+    if saved_state is not None:
+        rng.setstate(saved_state)
+        delattr(agent, "_control_arm_rng_state")
+    return rng
+
+
 def _apply_control_arm(environment: Any, arm: str, seed: int) -> None:
     """Install the requested policy control on every agent in an environment."""
     if arm == "random":
-        for index, agent in enumerate(list(environment.alive_agent_objects)):
+        for agent in list(environment.alive_agent_objects):
             behavior = getattr(agent, "behavior", None)
             if behavior is None:
                 continue
             if getattr(behavior, "_control_arm", None) != arm:
-                rng = random.Random(seed + index)
+                rng = _control_arm_rng_for_agent(agent, seed)
 
                 def _random_action(
                     _behavior, core, _state, enabled_actions=None, _rng=rng
@@ -690,6 +711,7 @@ def _apply_control_arm(environment: Any, arm: str, seed: int) -> None:
 
                 behavior.decide_action = MethodType(_random_action, behavior)
                 behavior._control_arm = arm
+                behavior._control_arm_rng = rng
             _disable_learning(agent)
     elif arm == "no_learning":
         for agent in list(environment.alive_agent_objects):

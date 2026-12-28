@@ -688,7 +688,11 @@ class IntrinsicEvolutionExperimentConfig:
     default the checkpoint is deleted on completion.
 
     ``control_arm`` replaces every agent's policy with a control: ``"random"``
-    picks actions uniformly and ``"no_learning"`` never trains.
+    picks actions uniformly and ``"no_learning"`` never trains. Each random-arm
+    agent draws from its own RNG, seeded from the run seed and ``agent_id``.
+    Checkpoints save that RNG state, so a resumed ``control_arm="random"`` run
+    matches an uninterrupted run. Older checkpoints without the saved state
+    still load and reseed from the agent ID.
     """
 
     num_steps: int = 2000

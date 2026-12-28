@@ -176,6 +176,14 @@
           "type": "boolean",
           "default": false
         },
+        "prior_strength": {
+          "type": "number",
+          "default": 0.1
+        },
+        "explore_by_action_weight": {
+          "type": "boolean",
+          "default": true
+        },
         "tau": {
           "type": "number",
           "default": 0.005

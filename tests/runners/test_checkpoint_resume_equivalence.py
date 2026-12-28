@@ -20,6 +20,7 @@ from farm.runners.intrinsic_evolution_checkpoint import (
     load_checkpoint_payload,
     restore_environment_from_checkpoint,
 )
+from farm.runners import intrinsic_evolution_experiment as experiment_module
 from farm.runners.intrinsic_evolution_experiment import (
     InitialConditionsConfig,
     IntrinsicEvolutionExperiment,
@@ -48,6 +49,7 @@ def _experiment_config(
     num_steps: int,
     resume: bool = False,
     checkpoint_interval: int = CHECKPOINT_STEP,
+    control_arm: str | None = None,
 ) -> IntrinsicEvolutionExperimentConfig:
     return IntrinsicEvolutionExperimentConfig(
         num_steps=num_steps,
@@ -57,6 +59,7 @@ def _experiment_config(
         output_dir=output_dir,
         resume=resume,
         initial_conditions=InitialConditionsConfig(profile="legacy"),
+        control_arm=control_arm,
     )
 
 
@@ -325,6 +328,63 @@ def test_uninterrupted_and_resumed_runs_match(tmp_path):
     resumed = IntrinsicEvolutionExperiment(
         config,
         _experiment_config(str(resumed_dir), num_steps=N_STEPS, resume=True),
+    ).run()
+
+    assert uninterrupted.final_population == resumed.final_population
+    assert uninterrupted.num_steps_completed == resumed.num_steps_completed
+    assert uninterrupted.final_gene_statistics == resumed.final_gene_statistics
+
+    uninterrupted_rows = _read_jsonl(uninterrupted_dir / GeneTrajectoryLogger.TRAJECTORY_FILENAME)
+    resumed_rows = _read_jsonl(resumed_dir / GeneTrajectoryLogger.TRAJECTORY_FILENAME)
+    assert uninterrupted_rows == resumed_rows
+    assert any(
+        row.get("step", 0) >= CHECKPOINT_STEP for row in uninterrupted_rows
+    ), "trajectory must include post-checkpoint steps"
+
+
+@requires_tianshou
+@pytest.mark.ml
+def test_uninterrupted_and_resumed_random_control_arm_runs_match(tmp_path):
+    config = _testing_config()
+    uninterrupted_dir = tmp_path / "uninterrupted"
+    resumed_dir = tmp_path / "resumed"
+    uninterrupted_dir.mkdir()
+    resumed_dir.mkdir()
+
+    uninterrupted = IntrinsicEvolutionExperiment(
+        config,
+        _experiment_config(str(uninterrupted_dir), num_steps=N_STEPS, control_arm="random"),
+    ).run()
+
+    real_run_simulation = experiment_module.run_simulation
+
+    def stop_after_checkpoint(*args, **kwargs):
+        original_on_step_end = kwargs.get("on_step_end")
+
+        def _on_step_end(environment, step):
+            if original_on_step_end is not None:
+                original_on_step_end(environment, step)
+            if step + 1 >= CHECKPOINT_STEP:
+                raise KeyboardInterrupt("checkpoint-and-stop for resume equivalence")
+
+        kwargs["on_step_end"] = _on_step_end
+        return real_run_simulation(*args, **kwargs)
+
+    with patch.object(experiment_module, "run_simulation", stop_after_checkpoint):
+        with pytest.raises(KeyboardInterrupt):
+            IntrinsicEvolutionExperiment(
+                config,
+                _experiment_config(str(resumed_dir), num_steps=N_STEPS, control_arm="random"),
+            ).run()
+
+    interrupted_payload = load_checkpoint_payload(str(resumed_dir))
+    assert interrupted_payload is not None
+    assert interrupted_payload["agents"]
+    assert all(agent.get("control_arm_rng_state") is not None for agent in interrupted_payload["agents"])
+
+    resumed = IntrinsicEvolutionExperiment(
+        config,
+        _experiment_config(str(resumed_dir), num_steps=N_STEPS, resume=True, control_arm="random"),
     ).run()
 
     assert uninterrupted.final_population == resumed.final_population
