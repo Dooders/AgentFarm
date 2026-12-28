@@ -29,8 +29,13 @@ GCLOUD = r"""
 echo "$*" >> "$FAKE/gcloud.log"
 case "$*" in
   *"project-info describe"*) echo "CPUS_ALL_REGIONS,${QUOTA:-64},0" ;;
+  *"instances list"*) echo "${VM_STATE:-}" ;;
+  *"storage ls"*"/saved") [ -e "$FAKE/bucket/saved" ] ;;
   *"storage ls"*) exit 1 ;;
-  *"storage rsync"*) cp -r "$3"/. "$FAKE/bucket/" ;;
+  *"storage rsync"*)
+    if [ -n "${LAST_UPLOAD_FAILS:-}" ] && grep -q DONE "$3/status.txt"; then exit 1; fi
+    cp -r "$3"/. "$FAKE/bucket/" ;;
+  *"storage cp"*) cp -r "$FAKE/bucket/." "${@: -1}" ;;
   *"instances create"*)
     for arg in "$@"; do case "$arg" in *startup-script=*) cp "${arg#*script=}" "$FAKE/startup.sh" ;; esac; done ;;
 esac
@@ -77,7 +82,7 @@ def cloud(tmp_path):
         path.write_text(f"#!/usr/bin/env bash\n{body}\n", encoding="utf-8")
         path.chmod(0o755)
 
-    def run(*command, answer="", **extra):
+    def run(*command, answer="", cwd=tmp_path, **extra):
         env = {
             **os.environ,
             "PATH": f"{tmp_path / 'bin'}:{os.environ['PATH']}",
@@ -92,6 +97,7 @@ def cloud(tmp_path):
             ["bash", *map(str, command)],
             input=answer,
             env=env,
+            cwd=cwd,
             capture_output=True,
             text=True,
             timeout=120,
@@ -152,3 +158,44 @@ def test_no_machine_without_a_yes_and_enough_quota(cloud, tmp_path, answer, quot
     result = cloud(SCRIPT, "start", "stage1", answer=answer, QUOTA=quota)
     assert result.returncode == 1
     assert "instances create" not in (tmp_path / "gcloud.log").read_text(encoding="utf-8")
+
+
+def test_machine_is_kept_until_everything_is_saved(cloud, tmp_path):
+    def deletions():
+        return (tmp_path / "gcloud.log").read_text(encoding="utf-8").count("instances delete")
+
+    cloud(SCRIPT, "start", "pilot", answer="yes\n")
+    cloud(tmp_path / "startup.sh", LAST_UPLOAD_FAILS="1")
+    assert deletions() == 0
+    ran = len(_ladder_commands(tmp_path))
+
+    # The disk still holds the rest, so results must not send anyone to delete it.
+    refused = cloud(SCRIPT, "results", "pilot", VM_STATE="TERMINATED")
+    assert refused.returncode == 1
+    assert "instances start ladder-cpu-pilot" in refused.stdout
+    assert deletions() == 0
+
+    # Starting the machine again saves the files without running the ladder twice.
+    cloud(tmp_path / "startup.sh")
+    assert len(_ladder_commands(tmp_path)) == ran
+    assert deletions() == 1
+    fetched = cloud(SCRIPT, "results", "pilot", VM_STATE="TERMINATED")
+    assert fetched.returncode == 0, fetched.stderr
+    assert "DONE all seeds finished" in (tmp_path / "ladder_cpu_pilot" / "status.txt").read_text(encoding="utf-8")
+    assert deletions() == 2
+
+
+def test_restart_partway_is_reported_as_a_failure(cloud, tmp_path):
+    cloud(SCRIPT, "start", "pilot", answer="yes\n")
+    (tmp_path / "work" / "out").mkdir(parents=True)
+    (tmp_path / "work" / "started").touch()
+    log = cloud(tmp_path / "startup.sh").stdout
+    assert "FAILED the machine restarted before the run ended" in log
+    assert not (tmp_path / "python.log").exists()
+
+
+def test_results_wait_for_a_running_machine(cloud, tmp_path):
+    result = cloud(SCRIPT, "results", "stage1", VM_STATE="RUNNING")
+    assert result.returncode == 1
+    assert "still running" in result.stdout
+    assert "instances delete" not in (tmp_path / "gcloud.log").read_text(encoding="utf-8")

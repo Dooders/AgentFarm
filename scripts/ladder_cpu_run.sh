@@ -65,12 +65,12 @@ check_quota() {
   fi
 }
 
-vm_exists() {
-  [[ -n "$(gcloud compute instances list --project="$PROJECT" --filter="name=$VM" --format='value(name)')" ]]
+vm_state() {  # RUNNING, TERMINATED (stopped, disk kept) and so on. Nothing if there is no machine
+  gcloud compute instances list --project="$PROJECT" --filter="name=$VM" --format='value(status)'
 }
 
 delete_vm() {
-  if vm_exists; then
+  if [[ -n "$(vm_state)" ]]; then
     gcloud compute instances delete "$VM" --project="$PROJECT" --zone="$ZONE" --quiet
   else
     echo "No machine is running."
@@ -94,23 +94,35 @@ export OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 NUMEXPR_NUM_TH
 WORK="${WORK:-/opt/ladder}"
 REPO="$WORK/AgentFarm"
 OUT="$WORK/out"
-[ -e "$WORK/started" ] && exit 0   # a reboot must not start a second copy
 mkdir -p "$OUT/logs" "$OUT/newborns" "$OUT/colonies/patchy" "$OUT/colonies/spread" "$WORK/colonies"
-touch "$WORK/started"
 
 say() { echo "$(date -u +%H:%M:%S) $*" | tee -a "$OUT/status.txt"; }
 upload() { gcloud storage rsync "$OUT" "$STORE" --recursive >/dev/null 2>&1; }
-finish() {
-  say "$1"
-  upload || { sleep 30; upload; }
-  # Deleting itself needs a permission the machine may not have. Shutting down is the fallback:
-  # the CPUs stop billing, and "results" or "stop" removes the disk.
+save_and_stop() {
   local meta=http://metadata.google.internal/computeMetadata/v1/instance
-  gcloud compute instances delete "$(hostname -s)" --quiet \
-    --zone="$(curl -s -H Metadata-Flavor:Google "$meta/zone" | awk -F/ '{print $NF}')" >/dev/null 2>&1
+  for _ in 1 2 3 4 5; do
+    # "saved" goes up only after everything else has, so it proves that nothing is missing.
+    if upload && touch "$OUT/saved" && upload; then
+      # Deleting itself needs a permission the machine may not have. Shutting down is the
+      # fallback: the CPUs stop billing, and "results" or "stop" removes the disk.
+      gcloud compute instances delete "$(hostname -s)" --quiet \
+        --zone="$(curl -s -H Metadata-Flavor:Google "$meta/zone" | awk -F/ '{print $NF}')" >/dev/null 2>&1
+      break
+    fi
+    sleep "${RETRY:-30}"
+  done
+  # If nothing could be saved, this keeps the disk. Starting the machine again retries.
   shutdown -h now
   exit 0
 }
+finish() { say "$1"; save_and_stop; }
+
+# A restart must not run anything twice. It only saves what is on the disk.
+if [ -e "$WORK/started" ]; then
+  grep -qE ' (DONE|FAILED) ' "$OUT/status.txt" 2>/dev/null || say "FAILED the machine restarted before the run ended"
+  save_and_stop
+fi
+touch "$WORK/started"
 
 say "SETUP installing"
 {
@@ -192,7 +204,7 @@ EOF
 
 start() {
   check_quota
-  if vm_exists; then echo "$VM already exists. Use status, results or stop."; return 1; fi
+  if [[ -n "$(vm_state)" ]]; then echo "$VM already exists. Use status, results or stop."; return 1; fi
   if gcloud storage ls "$STORE/**" >/dev/null 2>&1; then
     echo "$STORE already holds results. Move or delete them first, so two runs are not mixed."
     return 1
@@ -226,15 +238,25 @@ start() {
 status() {
   gcloud storage cat "$STORE/status.txt" 2>/dev/null || echo "Nothing reported yet."
   gcloud storage cat "$STORE/progress.txt" 2>/dev/null || true
-  if vm_exists; then echo "The machine still exists."; else echo "The machine is gone, so nothing is billing except storage."; fi
+  case "$(vm_state)" in
+    '') echo "The machine is gone, so nothing is billing except storage." ;;
+    TERMINATED) echo "The machine has stopped. Its disk is kept until you run results or stop." ;;
+    *) echo "The machine is running." ;;
+  esac
 }
 
 results() {
-  local report folder="ladder_cpu_$RUN"
-  report="$(gcloud storage cat "$STORE/status.txt" 2>/dev/null || true)"
-  if ! grep -qE ' (DONE|FAILED) ' <<<"$report" && vm_exists; then
-    echo "It is still running. Use status, or stop to give up."
-    return 1
+  local folder="ladder_cpu_$RUN"
+  if ! gcloud storage ls "$STORE/saved" >/dev/null 2>&1; then
+    case "$(vm_state)" in
+      '') echo "The machine was deleted before the run ended, so these records are partial." ;;
+      TERMINATED)
+        echo "The machine stopped before everything was saved. The rest is still on its disk."
+        echo "Start it again to retry the upload, then run results. Do not run stop: it deletes the disk."
+        echo "  gcloud compute instances start $VM --project=$PROJECT --zone=$ZONE"
+        return 1 ;;
+      *) echo "It is still running. Use status, or stop to give up."; return 1 ;;
+    esac
   fi
   mkdir -p "$folder"
   gcloud storage cp --recursive "$STORE/*" "$folder/"
