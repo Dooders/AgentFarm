@@ -22,6 +22,7 @@ from scripts.evaluate_dqn_learning import (
     DEATH_CAUSES,
     DECISION_ARMS,
     EXPLORE_ARM,
+    NO_TRAINING_ARMS,
     POOLED_ARM,
     PREREGISTERED_SEEDS,
     PRIOR_ARM,
@@ -130,10 +131,11 @@ def test_installed_arm_restores_default_decision_methods():
     assert DecisionModule.train_if_ready is original_train
 
 
-def test_no_learning_train_if_ready_is_blocked():
-    recorder = ArmRecorder(arm="no_learning")
+@pytest.mark.parametrize("arm", sorted(NO_TRAINING_ARMS))
+def test_no_learning_train_if_ready_is_blocked(arm):
+    recorder = ArmRecorder(arm=arm)
     module = Mock()
-    with installed_arm("no_learning", recorder):
+    with installed_arm(arm, recorder):
         assert DecisionModule.train_if_ready(module) is False
 
 
@@ -548,6 +550,8 @@ def test_decision_arms_change_only_their_own_settings():
         PRIOR_ARM: {(PRIOR_ARM_STRENGTH, False)},
         EXPLORE_ARM: {(0.0, True)},
         BOTH_ARM: {(PRIOR_ARM_STRENGTH, True)},
+        "no_learning_explore": {(0.0, True)},
+        "no_learning_both": {(PRIOR_ARM_STRENGTH, True)},
         "learning": {(0.0, False)},
     }
     for run in report["runs"]:
@@ -580,3 +584,20 @@ def test_channels_arm_adds_channels_to_the_default_set_only_for_its_own_arm():
     )
     assert report["extra_channels"] == ["DAMAGE_HEAT"]
     assert report["runs"][0]["metrics"]["replay_stores"] > 0
+
+
+def test_trained_arms_are_paired_with_their_untrained_twins():
+    runs = [
+        {"seed": seed, "arm": arm, "metrics": _metric_row(mean_step_reward=value + seed / 1000)}
+        for seed in (1, 2, 3)
+        for arm, value in {EXPLORE_ARM: 0.09, BOTH_ARM: 0.10, "no_learning_explore": 0.05, "no_learning_both": 0.08}.items()
+    ]
+    pairs = {
+        (pair["left_arm"], pair["right_arm"]): pair["mean_difference"]
+        for pair in harness.analyze_learning_report({"runs": runs})["versus_controls"]
+        if pair["metric"] == "mean_step_reward"
+    }
+    assert pairs == {
+        (EXPLORE_ARM, "no_learning_explore"): pytest.approx(0.04),
+        (BOTH_ARM, "no_learning_both"): pytest.approx(0.02),
+    }
