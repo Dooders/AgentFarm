@@ -77,7 +77,7 @@ def run_colonies(args: argparse.Namespace) -> int:
                 print(f"colony {target}")
                 continue
             status = colony_status(target)
-            if status in ("ready", "died_out"):
+            if status in ("ready", "died_out", "control"):
                 print(f"done already ({status}): {target}")
                 continue
             if status == "unfinished":
@@ -158,11 +158,13 @@ def run_newborns(args: argparse.Namespace) -> int:
 def food_check(args: argparse.Namespace) -> int:
     """Print how well early food ranks newborns by their later offspring."""
     correlations = []
-    for database in sorted({_find_db(path.parent) for path in Path(args.colonies).glob(f"*/seed_*/{COLONY_FILENAME}")} - {None}):
+    colonies = Path(args.colonies).glob(f"*/seed_*/{COLONY_FILENAME}")
+    for database in sorted({_find_db(path.parent) for path in colonies} - {None}):
         pairs = food_offspring_pairs(database, food_age=args.food_age, offspring_age=args.offspring_age)
         food, offspring = zip(*pairs) if pairs else ((), ())
         # A rank correlation needs both columns to vary.
-        rho = float(spearmanr(food, offspring).statistic) if len(set(food)) > 1 and len(set(offspring)) > 1 else math.nan
+        varies = len(set(food)) > 1 and len(set(offspring)) > 1
+        rho = float(spearmanr(food, offspring).statistic) if varies else math.nan
         if not math.isnan(rho):
             correlations.append(rho)
         print(f"{database.parent}: rank correlation {rho:.2f} over {len(pairs)} newborns")
@@ -196,10 +198,10 @@ def build_parser() -> argparse.ArgumentParser:
     colonies.add_argument(
         "--control-arm",
         choices=["random", "no_learning"],
-        help="Replace every agent's policy with a control. Use a separate --output-dir.",
+        help="Replace every agent's policy with a control. Use a separate --output-dir: these take no newborns.",
     )
     colonies.add_argument(
-        "--restart-unfinished", action="store_true", help="Delete and rerun colonies that were stopped before they ended."
+        "--restart-unfinished", action="store_true", help="Delete and rerun colonies stopped before they ended."
     )
     colonies.set_defaults(run=run_colonies)
 

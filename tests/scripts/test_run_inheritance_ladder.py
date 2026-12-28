@@ -18,11 +18,13 @@ from farm.runners.inheritance_ladder import (
 from scripts import run_inheritance_ladder as script
 
 
-def _colony(root: Path, world: str = "patchy", seed: int = 1, *, survivors: int | None = 30) -> Path:
+def _colony(
+    root: Path, world: str = "patchy", seed: int = 1, *, survivors: int | None = 30, control_arm: str | None = None
+) -> Path:
     """Write a colony's files. ``survivors=None`` leaves it unfinished."""
     target = script.colony_dir(root, world, seed)
     target.mkdir(parents=True)
-    ColonySettings(world=world, seed=seed).write(target)
+    ColonySettings(world=world, seed=seed, control_arm=control_arm).write(target)
     if survivors is not None:
         (target / METADATA_FILENAME).write_text(json.dumps({"final_population": survivors}), encoding="utf-8")
     return target
@@ -97,6 +99,14 @@ def test_newborns_skip_colonies_that_cannot_be_used(tmp_path, monkeypatch, capsy
     assert "missing" in capsys.readouterr().err
 
 
+def test_newborns_skip_control_colonies(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(script, "run_newborn", pytest.fail)
+    _colony(tmp_path / "colonies", control_arm="no_learning")
+
+    assert script.main(_newborn_args(tmp_path, "--worlds", "patchy", "--starts", "cold", "--seeds", "1")) == 1
+    assert "control" in capsys.readouterr().err
+
+
 def test_unfinished_colony_is_kept_unless_asked_to_restart(tmp_path, monkeypatch, capsys):
     target = _colony(tmp_path, survivors=None)
     (target / "partial.db").write_text("x", encoding="utf-8")
@@ -121,9 +131,9 @@ def test_unfinished_colony_is_kept_unless_asked_to_restart(tmp_path, monkeypatch
     assert not (target / "partial.db").exists()
 
 
-@pytest.mark.parametrize("survivors", [0, 30])
-def test_finished_colony_is_left_alone(tmp_path, monkeypatch, capsys, survivors):
-    _colony(tmp_path, survivors=survivors)
+@pytest.mark.parametrize(("survivors", "control_arm"), [(0, None), (30, None), (30, "random")])
+def test_finished_colony_is_left_alone(tmp_path, monkeypatch, capsys, survivors, control_arm):
+    _colony(tmp_path, survivors=survivors, control_arm=control_arm)
     monkeypatch.setattr(script, "run_donor_colony", pytest.fail)
 
     assert script.main(["colonies", "--output-dir", str(tmp_path), "--worlds", "patchy", "--seeds", "1"]) == 0

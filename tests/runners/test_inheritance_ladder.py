@@ -176,6 +176,15 @@ def test_colony_status_tells_stopped_extinct_and_ready_apart(tmp_path):
     assert colony_status(tmp_path) == "ready"
 
 
+def test_control_colonies_cannot_take_newborns(tmp_path):
+    _settings("patchy", control_arm="random").write(tmp_path)
+    (tmp_path / ladder.METADATA_FILENAME).write_text(json.dumps({"final_population": 9}), encoding="utf-8")
+
+    assert colony_status(tmp_path) == "control"
+    with pytest.raises(ValueError, match="status: control"):
+        run_newborn(tmp_path, tmp_path, MOST_TRAINED, "cold")
+
+
 def test_records_round_trip_and_skip_a_line_cut_short(tmp_path):
     path = tmp_path / "newborns" / "seed_1.jsonl"
     record = {
@@ -193,6 +202,9 @@ def test_records_round_trip_and_skip_a_line_cut_short(tmp_path):
         handle.write('{"host_world": "pat')
 
     assert read_records(path) == [record]
+    # The next record is not joined to the broken line.
+    append_record(path, {**record, "start": "dose_1"})
+    assert [row["start"] for row in read_records(path)] == ["cold", "dose_1"]
     assert record_key(record) == ("patchy", 1, "spread", 1, MOST_TRAINED, "cold", 100, 0.2)
     assert read_records(tmp_path / "missing.jsonl") == []
 
@@ -297,9 +309,27 @@ def test_colony_directory_is_never_overwritten(colonies):
 
 @requires_tianshou
 @pytest.mark.ml
-def test_no_learning_colony_never_trains(tmp_path):
+def test_no_learning_colony_never_trains(monkeypatch, tmp_path):
+    from farm.core import simulation
+
+    learning_pass = simulation._run_deferred_learning_updates
+    controlled = []
+
+    def _check_everyone_is_controlled(environment, *args, **kwargs):
+        controlled.extend(
+            getattr(agent.behavior.decision_module, "_control_learning_disabled", False)
+            and not agent.behavior.decision_module.algorithm.training_enabled
+            for agent in environment.alive_agent_objects
+        )
+        return learning_pass(environment, *args, **kwargs)
+
+    monkeypatch.setattr(simulation, "_run_deferred_learning_updates", _check_everyone_is_controlled)
+    monkeypatch.setattr(ladder, "FOUNDER_FOOD", 40)
     run_donor_colony(_settings("spread", control_arm="no_learning", num_steps=40), tmp_path / "control")
 
+    # Newborns included, from the step they are born.
+    assert (tmp_path / "control" / BIRTH_LOG_FILENAME).read_text(encoding="utf-8"), "founders should have bred"
+    assert controlled and all(controlled)
     payload = load_checkpoint_payload(str(tmp_path / "control"))
     assert payload["agents"]
     assert all(donor_training_updates(agent) == 0 for agent in payload["agents"])

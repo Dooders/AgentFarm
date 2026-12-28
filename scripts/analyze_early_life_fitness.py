@@ -347,8 +347,8 @@ def food_offspring_pairs(
 ) -> List[Tuple[float, float]]:
     """Pair each newborn's early food with its later number of offspring.
 
-    Includes every offspring born after ``warmup`` and early enough to reach
-    ``offspring_age`` before the run ended, whether or not it lived that long.
+    Includes every offspring born after ``warmup`` and early enough to reach both
+    ages before the run ended, whether or not it lived that long.
     """
     con = sqlite3.connect(str(db_path))
     try:
@@ -371,7 +371,7 @@ def food_offspring_pairs(
             _offspring_by_age(child_births.get(agent_id, ()), int(birth), offspring_age),
         )
         for agent_id, birth, _ in agents
-        if int(birth) > warmup and int(birth) + offspring_age <= int(last_step)
+        if int(birth) > warmup and int(birth) + max(food_age, offspring_age) <= int(last_step)
     ]
 
 

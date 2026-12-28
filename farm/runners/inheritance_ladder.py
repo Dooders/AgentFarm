@@ -209,18 +209,23 @@ def select_donors(payload: dict[str, Any]) -> dict[str, dict[str, Any]]:
 
 
 def colony_status(colony_dir: str | Path) -> str:
-    """Return ``"missing"``, ``"unfinished"``, ``"died_out"`` or ``"ready"``.
+    """Return ``"missing"``, ``"unfinished"``, ``"control"``, ``"died_out"`` or ``"ready"``.
 
     A run writes its metadata only when it ends by itself. One that was stopped
     can leave a checkpoint from partway through, so a checkpoint alone does not
-    mean the colony is finished. ``"died_out"`` means it ended with fewer than the
-    two agents that donor selection needs.
+    mean the colony is finished. ``"control"`` is a finished colony grown with a
+    control arm. Its checkpoint does not hold the control, so its agents would act
+    and learn normally once restored, and newborns cannot be tested there.
+    ``"died_out"`` means it ended with fewer than the two agents that donor
+    selection needs.
     """
     colony_dir = Path(colony_dir)
     if not (colony_dir / COLONY_FILENAME).is_file():
         return "missing"
     if not (colony_dir / METADATA_FILENAME).is_file():
         return "unfinished"
+    if ColonySettings.read(colony_dir).control_arm is not None:
+        return "control"
     metadata = json.loads((colony_dir / METADATA_FILENAME).read_text(encoding="utf-8"))
     return "ready" if metadata["final_population"] >= 2 else "died_out"
 
@@ -391,9 +396,14 @@ def run_newborn(
 
 def append_record(path: str | Path, record: dict[str, Any]) -> None:
     """Append one newborn's record to a JSON-lines file."""
-    os.makedirs(Path(path).parent, exist_ok=True)
+    path = Path(path)
+    os.makedirs(path.parent, exist_ok=True)
+    # An interrupted run can leave its last line cut short. Start a new one, or
+    # this record would be joined to it and lost as well.
+    existing = path.read_bytes() if path.is_file() else b""
+    cut_short = bool(existing) and not existing.endswith(b"\n")
     with open(path, "a", encoding="utf-8") as handle:
-        handle.write(json.dumps(record) + "\n")
+        handle.write(("\n" if cut_short else "") + json.dumps(record) + "\n")
 
 
 def record_key(record: dict[str, Any]) -> tuple[Any, ...]:

@@ -265,6 +265,9 @@ class TestFoodAndOffspring(unittest.TestCase):
         pairs = food_offspring_pairs(self.db_path, food_age=5, offspring_age=10)
         # A and B, then A1 (born 7). A2 (born 12) and C (born 18) are too late.
         self.assertEqual(sorted(pairs), [(0.0, 0.0), (1.0, 0.0), (5.0, 2.0)])
+        # The longer of the two ages decides, whichever it is.
+        swapped = food_offspring_pairs(self.db_path, food_age=10, offspring_age=5)
+        self.assertEqual(sorted(swapped), [(0.0, 0.0), (1.0, 0.0), (6.0, 1.0)])
 
 
 class TestMultiArmHelpers(unittest.TestCase):

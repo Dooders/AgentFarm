@@ -408,7 +408,10 @@ def apply_p3_policy_warmstart(
 
         optimizer_state = parent_state.get("optimizer_state")
         if isinstance(optimizer_state, dict) and optimizer_state:
-            child_payload["optimizer_state"] = optimizer_state
+            # Optimizer.load_state_dict can keep the tensors it is given, and
+            # Adam updates them in place. Without a copy, parent and child would
+            # go on sharing one set of moments after the birth.
+            child_payload["optimizer_state"] = copy.deepcopy(optimizer_state)
 
         replay_buffer_state = parent_state.get("replay_buffer_state")
         if isinstance(replay_buffer_state, dict) and replay_buffer_state:

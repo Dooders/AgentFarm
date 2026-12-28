@@ -928,7 +928,7 @@ class IntrinsicEvolutionExperiment:
             }
             latest_population = len(resume_environment.alive_agent_objects)
             if self.config.control_arm is not None:
-                _apply_control_arm(resume_environment, self.config.control_arm, simulation_seed or 0)
+                _install_control_arm(resume_environment, self.config.control_arm, simulation_seed or 0)
 
         def _write_checkpoint(environment: Any, logical_step: int) -> None:
             if not self.config.output_dir or logical_step <= 0:
@@ -1072,7 +1072,7 @@ class IntrinsicEvolutionExperiment:
                 for agent in environment.alive_agent_objects:
                     capture_birth_policy(agent)
             if self.config.control_arm is not None:
-                _apply_control_arm(environment, self.config.control_arm, simulation_seed or 0)
+                _install_control_arm(environment, self.config.control_arm, simulation_seed or 0)
             # Initial diversity seeding now happens inside run_simulation
             # before this hook fires; capture the metrics so they can be
             # included in the persisted experiment metadata.
@@ -1091,9 +1091,6 @@ class IntrinsicEvolutionExperiment:
         def _on_step_end(environment: Any, step: int) -> None:
             nonlocal prev_agent_ids
             logical_step = step + 1
-            if self.config.control_arm is not None:
-                # Agents born during this step start without the control.
-                _apply_control_arm(environment, self.config.control_arm, simulation_seed or 0)
             if policy.log_births and self.config.output_dir:
                 _append_births(self.config.output_dir, environment.inheritance_telemetry.drain_births())
             extra = _compute_step_telemetry(environment, prev_agent_ids)
@@ -1222,6 +1219,22 @@ class IntrinsicEvolutionExperiment:
         }
         with open(metadata_path, "w", encoding="utf-8") as handle:
             json.dump(payload, handle, indent=2)
+
+
+def _install_control_arm(environment: Any, arm: str, seed: int) -> None:
+    """Put every agent under ``arm``, including each newborn as it joins.
+
+    The end of the step would be too late for a newborn. One that inherited its
+    parent's experience can train in the step it is born.
+    """
+    add_agent = environment.add_agent
+
+    def _add_controlled_agent(*args: Any, **kwargs: Any) -> None:
+        add_agent(*args, **kwargs)
+        _apply_control_arm(environment, arm, seed)
+
+    environment.add_agent = _add_controlled_agent
+    _apply_control_arm(environment, arm, seed)
 
 
 def _append_births(output_dir: str, rows: List[Dict[str, Any]]) -> None:
