@@ -367,6 +367,19 @@ class TestRestoreEnvironmentPostconditions(unittest.TestCase):
             agent_id="child", position=(1, 2), current_health=1.0, resource_level=1.0, _decisions_made=7
         )
         self.assertEqual(_serialize_agent(agent)["decisions_made"], 7)
+        self.assertIsNone(_serialize_agent(agent)["control_arm_rng_state"])
+
+    def test_control_arm_rng_state_is_saved(self):
+        rng = random.Random(3)
+        rng.random()
+        agent = SimpleNamespace(
+            agent_id="child",
+            position=(1, 2),
+            current_health=1.0,
+            resource_level=1.0,
+            behavior=SimpleNamespace(_control_arm_rng=rng),
+        )
+        self.assertEqual(_serialize_agent(agent)["control_arm_rng_state"], rng.getstate())
 
     @patch("farm.core.simulation.create_services_from_environment")
     @patch("farm.core.agent.factory.AgentFactory")

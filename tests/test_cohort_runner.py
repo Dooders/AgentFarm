@@ -454,6 +454,7 @@ class TestCohortRunnerRun(unittest.TestCase):
         action = behavior.decide_action(agent, None, ["legal"])
         self.assertEqual(action, "legal")
         self.assertFalse(decision_module.train_if_ready())
+        self.assertIsNotNone(getattr(behavior, "_control_arm_rng", None))
 
         algorithm = SimpleNamespace(training_enabled=True)
         second_decision_module = SimpleNamespace(train_if_ready=lambda: True, algorithm=algorithm)
@@ -464,6 +465,75 @@ class TestCohortRunnerRun(unittest.TestCase):
         _apply_control_arm(environment, "no_learning", seed=17)
         self.assertFalse(second_decision_module.train_if_ready())
         self.assertFalse(algorithm.training_enabled)
+
+    def test_random_control_arm_seeds_from_agent_id_not_list_index(self):
+        """Agents that join at the same list index must still get distinct streams."""
+        actions = ["a", "b", "c", "d"]
+
+        def _agent(agent_id):
+            behavior = SimpleNamespace(
+                decision_module=SimpleNamespace(train_if_ready=lambda: True)
+            )
+            return SimpleNamespace(agent_id=agent_id, behavior=behavior, actions=actions)
+
+        def _sequence(agent, draws=12):
+            return [agent.behavior.decide_action(agent, None, actions) for _ in range(draws)]
+
+        founder = _agent("founder")
+        _apply_control_arm(SimpleNamespace(alive_agent_objects=[founder]), "random", seed=17)
+        founder_seq = _sequence(founder)
+
+        # Each newborn is the only living agent, so the old seed+index scheme
+        # would give every one of them Random(17 + 0).
+        newborn_a = _agent("newborn_a")
+        newborn_b = _agent("newborn_b")
+        _apply_control_arm(SimpleNamespace(alive_agent_objects=[newborn_a]), "random", seed=17)
+        _apply_control_arm(SimpleNamespace(alive_agent_objects=[newborn_b]), "random", seed=17)
+        seq_a = _sequence(newborn_a)
+        seq_b = _sequence(newborn_b)
+
+        self.assertNotEqual(seq_a, seq_b)
+        self.assertNotEqual(seq_a, founder_seq)
+        self.assertNotEqual(seq_b, founder_seq)
+
+        # The stream depends on agent ID, not on where the agent sits in the list.
+        left = _agent("same_id")
+        right = _agent("same_id")
+        _apply_control_arm(
+            SimpleNamespace(alive_agent_objects=[left, _agent("other")]),
+            "random",
+            seed=17,
+        )
+        _apply_control_arm(
+            SimpleNamespace(alive_agent_objects=[_agent("other"), right]),
+            "random",
+            seed=17,
+        )
+        self.assertEqual(_sequence(left), _sequence(right))
+
+    def test_random_control_arm_restores_checkpointed_rng_state(self):
+        actions = ["a", "b", "c", "d"]
+        behavior = SimpleNamespace(decision_module=SimpleNamespace(train_if_ready=lambda: True))
+        agent = SimpleNamespace(agent_id="agent_1", behavior=behavior, actions=actions)
+        _apply_control_arm(SimpleNamespace(alive_agent_objects=[agent]), "random", seed=9)
+        for _ in range(5):
+            behavior.decide_action(agent, None, actions)
+        saved_state = behavior._control_arm_rng.getstate()
+        expected = [behavior.decide_action(agent, None, actions) for _ in range(8)]
+
+        restored_behavior = SimpleNamespace(
+            decision_module=SimpleNamespace(train_if_ready=lambda: True)
+        )
+        restored = SimpleNamespace(
+            agent_id="agent_1",
+            behavior=restored_behavior,
+            actions=actions,
+            _control_arm_rng_state=saved_state,
+        )
+        _apply_control_arm(SimpleNamespace(alive_agent_objects=[restored]), "random", seed=9)
+        actual = [restored_behavior.decide_action(restored, None, actions) for _ in range(8)]
+        self.assertEqual(actual, expected)
+        self.assertFalse(hasattr(restored, "_control_arm_rng_state"))
 
     def test_control_arms_share_seeds_and_persist_paired_confidence_intervals(self):
         seeds = [10, 11, 12]
