@@ -787,3 +787,129 @@ class PrioritizedReplayBuffer(ExperienceReplayBuffer):
                 exp["done"],
                 **extra,
             )
+
+    def export_ring_state(self) -> Dict[str, Any]:
+        """Serialize the live ring, including packed observations and the write cursor.
+
+        Unlike :meth:`get_transfer_slice`, this keeps slot order, aliases, and
+        ``position`` so a restored buffer samples the same indices as the
+        original. Observations stay in the packed representation from
+        :mod:`farm.core.decision.algorithms.observation_pack`.
+        """
+        entries: List[Dict[str, Any]] = []
+        for index, experience in enumerate(self.buffer):
+            raw = experience.data if isinstance(experience, UnpackingExperience) else experience
+            packed_state = raw["state"]
+            if not hasattr(packed_state, "shape"):
+                packed_state = pack_observation(packed_state)
+            aliased = bool(self._next_aliased[index])
+            item: Dict[str, Any] = {
+                key: value for key, value in raw.items() if key not in ("state", "next_state")
+            }
+            item["state"] = packed_state
+            item["next_aliased"] = aliased
+            if not aliased:
+                packed_next = raw["next_state"]
+                if not hasattr(packed_next, "shape"):
+                    packed_next = pack_observation(packed_next)
+                item["next_state"] = packed_next
+            entries.append(item)
+        return {
+            "format": "packed_ring_v1",
+            "max_size": int(self.max_size),
+            "position": int(self.position),
+            "entries": entries,
+            "priorities": self.priorities[: len(self.buffer)].tolist(),
+            "next_aliased": [bool(flag) for flag in self._next_aliased[: len(self.buffer)]],
+            "beta": float(self.beta),
+            "beta_step_count": int(self._beta_step_count),
+            "alpha": float(self.alpha),
+            "epsilon": float(self.epsilon),
+            "replay_strategy": self.replay_strategy,
+            "obs_shape": list(self._obs_shape) if self._obs_shape is not None else None,
+        }
+
+    def load_ring_state(self, ring_state: Dict[str, Any]) -> None:
+        """Restore a payload produced by :meth:`export_ring_state`."""
+        if not isinstance(ring_state, dict):
+            raise ValueError("ring_state must be a dictionary")
+        entries = ring_state.get("entries")
+        if not isinstance(entries, list):
+            raise ValueError("ring_state entries must be a list")
+        if len(entries) > self.max_size:
+            raise ValueError(
+                f"ring_state has {len(entries)} entries but buffer max_size is {self.max_size}"
+            )
+
+        restored: List[UnpackingExperience] = []
+        obs_shape = None
+        for index, raw in enumerate(entries):
+            if not isinstance(raw, dict) or "state" not in raw or "action" not in raw:
+                raise ValueError(f"ring entry at index {index} is missing required fields")
+            packed_state = raw["state"]
+            if not hasattr(packed_state, "shape"):
+                packed_state = pack_observation(unpack_observation(packed_state))
+            if obs_shape is None:
+                obs_shape = tuple(int(dim) for dim in packed_state.shape)
+            elif tuple(int(dim) for dim in packed_state.shape) != obs_shape:
+                raise ValueError(f"ring entry at index {index} has mismatched observation shape")
+            aliased = bool(raw.get("next_aliased", False))
+            packed_next = packed_state if aliased else raw.get("next_state")
+            if packed_next is None:
+                raise ValueError(f"ring entry at index {index} is missing next_state")
+            if not hasattr(packed_next, "shape"):
+                packed_next = pack_observation(unpack_observation(packed_next))
+            extra = {
+                key: value
+                for key, value in raw.items()
+                if key not in {"state", "action", "reward", "next_state", "done", "next_aliased"}
+            }
+            restored.append(
+                UnpackingExperience(
+                    {
+                        "state": packed_state,
+                        "action": raw["action"],
+                        "reward": raw["reward"],
+                        "next_state": packed_next,
+                        "done": raw["done"],
+                        **extra,
+                    }
+                )
+            )
+
+        self.clear()
+        self.buffer = restored
+        if obs_shape is not None:
+            self._obs_shape = obs_shape
+        n = len(self.buffer)
+        raw_priorities = ring_state.get("priorities", [])
+        priorities = np.asarray(raw_priorities, dtype=np.float64).reshape(-1)
+        if priorities.shape[0] != n:
+            raise ValueError(
+                f"ring_state priorities length {priorities.shape[0]} does not match entries {n}"
+            )
+        self.priorities[:n] = priorities
+        aliased_flags = ring_state.get("next_aliased")
+        if isinstance(aliased_flags, list) and len(aliased_flags) == n:
+            self._next_aliased[:n] = np.asarray(aliased_flags, dtype=bool)
+        else:
+            for index, raw in enumerate(entries):
+                self._next_aliased[index] = bool(raw.get("next_aliased", False))
+        for index, experience in enumerate(self.buffer):
+            if self._next_aliased[index] and n > 0:
+                raw_next = self.buffer[(index + 1) % n]
+                packed_next = (
+                    raw_next.data["state"] if isinstance(raw_next, UnpackingExperience) else raw_next["state"]
+                )
+                if isinstance(experience, UnpackingExperience):
+                    experience.data["next_state"] = packed_next
+                else:
+                    experience["next_state"] = packed_next
+        position = ring_state.get("position")
+        self.position = int(position) % self.max_size if position is not None else (n % self.max_size)
+        if ring_state.get("beta") is not None:
+            self.beta = float(ring_state["beta"])
+        if ring_state.get("beta_step_count") is not None:
+            self._beta_step_count = int(ring_state["beta_step_count"])
+        if ring_state.get("replay_strategy") in ("uniform", "prioritized"):
+            self.replay_strategy = ring_state["replay_strategy"]

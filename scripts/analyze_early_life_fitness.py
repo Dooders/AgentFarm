@@ -164,6 +164,73 @@ def _read_warmstart_rate(run_dir: Path) -> Optional[float]:
     return float(applied) / total if total > 0 else float("nan")
 
 
+def _read_newborn_greedy_share(run_dir: Path) -> Dict[int, float]:
+    """Read the greedy share of offspring decisions by steps since birth.
+
+    Returns ``{horizon: share}``. It is empty for runs recorded before the
+    counters existed and omits horizons with no offspring decisions.
+    """
+    meta_path = run_dir / "intrinsic_evolution_metadata.json"
+    if not meta_path.exists():
+        return {}
+    try:
+        meta = json.loads(meta_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return {}
+    metrics = meta.get("policy_inheritance_metrics") if isinstance(meta, dict) else None
+    shares = metrics.get("newborn_greedy_share") if isinstance(metrics, dict) else None
+    if not isinstance(shares, dict):
+        return {}
+    return {int(horizon): float(share) for horizon, share in shares.items() if share is not None}
+
+
+def _greedy_share_by_profile(
+    runs_by_profile: Dict[str, Dict[int, Dict[str, Any]]],
+) -> Dict[str, Dict[int, float]]:
+    """Average each profile's per-run greedy shares, weighting runs equally."""
+    summary: Dict[str, Dict[int, float]] = {}
+    for profile, runs in runs_by_profile.items():
+        by_horizon: Dict[int, List[float]] = defaultdict(list)
+        for run in runs.values():
+            for horizon, share in run.get("newborn_greedy_share", {}).items():
+                by_horizon[horizon].append(share)
+        if by_horizon:
+            summary[profile] = {h: _mean(v) for h, v in sorted(by_horizon.items())}
+    return summary
+
+
+def _greedy_share_lines(
+    greedy_share_by_arm: Optional[Dict[str, Dict[str, Dict[int, float]]]],
+    profiles: Sequence[str],
+    arms: Sequence[str],
+) -> List[str]:
+    """Render the greedy-share table, or nothing when no run recorded it."""
+    by_arm = greedy_share_by_arm or {}
+    horizons = sorted({h for arm in by_arm.values() for shares in arm.values() for h in shares})
+    if not horizons:
+        return []
+    lines = [
+        "## Newborn decisions made by the network",
+        "",
+        "| Profile | Arm | " + " | ".join(f"First {h} steps" for h in horizons) + " |",
+        "| --- | --- | " + " | ".join(["---"] * len(horizons)) + " |",
+    ]
+    for profile in profiles:
+        for arm in arms:
+            shares = by_arm.get(arm, {}).get(profile, {})
+            lines.append(f"| {profile} | {arm} | " + " | ".join(_fmt(shares.get(h), 3) for h in horizons) + " |")
+    return lines + [
+        "",
+        (
+            "_Share of offspring decisions chosen by the Q-network; the rest were random "
+            "exploration. Inherited weights only affect the network's share. If arms differ "
+            "here, part of any fitness gap can come from exploration. Counts every birth, "
+            "including those during warmup._"
+        ),
+        "",
+    ]
+
+
 def _read_ecology_context(run_dir: Path) -> Dict[str, Any]:
     """Read ecology density context from run metadata.
 
@@ -537,6 +604,7 @@ def _build_markdown(
     treatment_arm: str,
     *,
     ecology_by_arm: Optional[Dict[str, Dict[str, Dict[str, Any]]]] = None,
+    greedy_share_by_arm: Optional[Dict[str, Dict[str, Dict[int, float]]]] = None,
 ) -> str:
     profiles = [p for p in PROFILE_ORDER if p in paired]
     lines: List[str] = [
@@ -582,6 +650,8 @@ def _build_markdown(
                 f"| {profile} | {_fmt(warmstart_rates.get(profile, float('nan')), 3)} |"
             )
         lines.append("")
+
+    lines += _greedy_share_lines(greedy_share_by_arm, profiles, (baseline_arm, treatment_arm))
 
     for age in ages:
         lines += [f"## First {age} steps of life", ""]
@@ -668,6 +738,7 @@ def _build_multi_arm_markdown(
     treatment_arms: Sequence[str],
     *,
     ecology_by_arm: Optional[Dict[str, Dict[str, Dict[str, Any]]]] = None,
+    greedy_share_by_arm: Optional[Dict[str, Dict[str, Dict[int, float]]]] = None,
 ) -> str:
     lines: List[str] = [
         f"# Early-life offspring fitness: ladder vs {baseline_arm} (#904)",
@@ -726,6 +797,9 @@ def _build_multi_arm_markdown(
                 ]
                 lines.append(f"| {profile} | " + " | ".join(cells) + " |")
         lines.append("")
+
+    profiles_greedy = [p for p in PROFILE_ORDER if any(p in paired for paired in paired_by_arm.values())]
+    lines += _greedy_share_lines(greedy_share_by_arm, profiles_greedy, all_arms)
 
     for age in ages:
         lines += [f"## Net RL reward at age {age} (primary gate)", ""]
@@ -795,6 +869,7 @@ def _load_arm(
             if data is None:
                 print(f"  [{label}] {run_dir}: no offspring, skipping", file=sys.stderr)
                 continue
+            data["newborn_greedy_share"] = _read_newborn_greedy_share(run_dir)
             per_profile[profile][seed] = data
             rate = _read_warmstart_rate(run_dir)
             if rate is not None and not math.isnan(rate):
@@ -866,12 +941,17 @@ def _run_single_pair_analysis(
             for p in paired
         },
     }
+    greedy_share_by_arm = {
+        baseline_arm: _greedy_share_by_profile(baseline),
+        treatment_arm: _greedy_share_by_profile(treatment),
+    }
     summary = {
         "baseline_arm": baseline_arm,
         "treatment_arm": treatment_arm,
         "ages": list(ages),
         "profiles_analyzed": [p for p in PROFILE_ORDER if p in paired],
         "warmstart_rates": warmstart_rates,
+        "newborn_greedy_share_by_arm": greedy_share_by_arm,
         "ecology_by_arm": ecology_by_arm,
         "paired": paired,
         "rl_reward_curves": {
@@ -904,7 +984,7 @@ def _run_single_pair_analysis(
     md_path = output_dir / "early_life_summary.md"
     md_path.write_text(
         _build_markdown(paired, warmstart_rates, ages, baseline_arm, treatment_arm,
-                        ecology_by_arm=ecology_by_arm),
+                        ecology_by_arm=ecology_by_arm, greedy_share_by_arm=greedy_share_by_arm),
         encoding="utf-8",
     )
     print(f"\nDone. Outputs in: {output_dir}")
@@ -941,6 +1021,7 @@ def _run_multi_arm_analysis(
             for p in baseline
         }
     }
+    greedy_share_by_arm = {baseline_arm: _greedy_share_by_profile(baseline)}
     profiles_analyzed: List[str] = []
 
     for arm in treatment_arms:
@@ -949,6 +1030,7 @@ def _run_multi_arm_analysis(
             ab_dir / arm, arm, profiles, ages
         )
         warmstart_by_arm[arm] = {p: _mean(v) for p, v in warmstart_raw.items() if v}
+        greedy_share_by_arm[arm] = _greedy_share_by_profile(treatment)
         ecology_by_arm[arm] = {
             p: _summarize_ecology(treatment_ecology.get(p, []))
             for p in treatment
@@ -976,6 +1058,7 @@ def _run_multi_arm_analysis(
         "ages": list(ages),
         "profiles_analyzed": [p for p in PROFILE_ORDER if p in profiles_analyzed],
         "warmstart_by_arm": warmstart_by_arm,
+        "newborn_greedy_share_by_arm": greedy_share_by_arm,
         "ecology_by_arm": ecology_by_arm,
         "paired_by_arm": paired_by_arm,
         "robust_hits": _collect_robust_hits(paired_by_arm, ages),
@@ -991,6 +1074,7 @@ def _run_multi_arm_analysis(
         _build_multi_arm_markdown(
             paired_by_arm, warmstart_by_arm, ages, baseline_arm, treatment_arms,
             ecology_by_arm=ecology_by_arm,
+            greedy_share_by_arm=greedy_share_by_arm,
         ),
         encoding="utf-8",
     )

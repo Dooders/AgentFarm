@@ -28,6 +28,47 @@ Issue: [#849](https://github.com/Dooders/AgentFarm/issues/849)
 - `selection_pressure=low`
 - Initial diversity: independent mutation (`rate=1.0`, `scale=0.25`)
 - Speciation: GMM, `max_k=4`
+- `newborn_epsilon=0.2` for the re-run in
+  [#1271](https://github.com/Dooders/AgentFarm/issues/1271)
+
+## Newborn exploration
+
+Live DQN actions are epsilon-greedy, so inherited weights only affect the
+decisions a newborn makes greedily. By default the arms do not start newborns at
+the same exploration rate:
+
+| Arm | Exploration rate at birth |
+| --- | --- |
+| `baldwinian`, `lamarckian`, `p3`, `p4` | the child's `epsilon_start` gene |
+| `p2` | the parent's current rate × `--warmstart-plasticity-damping` |
+
+Pass `--newborn-epsilon VALUE` to start every newborn in every arm at `VALUE`.
+It replaces the gene and P2's damped rate. The child's `epsilon_decay` and
+`epsilon_min` genes still apply from there. The value is saved in each run's
+metadata under `policy.newborn_epsilon`.
+
+The re-run uses `0.2`. These figures come from the mutation code with this
+protocol's settings. They are not measured from runs, and they ignore selection:
+
+| `newborn_epsilon` | Network's share of the first 10 decisions | First 50 | Random actions in the first 32 |
+| --- | ---: | ---: | ---: |
+| unset (all arms except `p2`) | 56% | 78% | 8.5 |
+| 1.0 | 46% | 74% | 10.2 |
+| 0.5 | 72% | 84% | 6.0 |
+| **0.2** | **86%** | **88%** | **3.9** |
+| 0.1 | 89% | 90% | 3.4 |
+| 0.0 | 91% | 90% | 3.1 |
+
+- Going lower gains little, because each child's `epsilon_min` gene (about 0.10 on
+  average) takes over after the first decision.
+- `p2` keeps close to its usual behavior. Its newborns already start near 0.06.
+- Early exploration teaches newborns almost nothing before the readouts. Training
+  waits for a full batch, and `batch_size` is mutated too, so only about 13% of
+  children can have trained by age 50.
+
+`analyze_early_life_fitness.py` reports the share of newborn decisions the
+network made in each arm over the first 10, 25, 50 and 100 steps of life. Check
+that table before reading a fitness gap as an effect of inheritance.
 
 ## Ecology regime and divergence from the gate
 
@@ -83,6 +124,7 @@ after the fix lands.
 ```bash
 PYTHONHASHSEED=0 python scripts/run_inheritance_mode_ab.py \
   --output-dir experiments/inheritance_ab \
+  --newborn-epsilon 0.2 \
   --disk-database \
   --resume
 ```
@@ -94,6 +136,7 @@ PYTHONHASHSEED=0 python scripts/run_inheritance_mode_ab.py \
   --output-dir experiments/inheritance_ab_low_churn \
   --population 8 \
   --low-churn \
+  --newborn-epsilon 0.2 \
   --disk-database \
   --resume
 ```
@@ -132,7 +175,8 @@ Primary readouts:
 - Stability: `startup_transient.peak_death_rate`,
   `startup_transient.oscillation_amplitude`, `lineage.churn_rate`
 - Diversity impact: `speciation_final`, `speciation_slope`
-- Mechanism coverage: `warmstart_rate`, `gate_hit_rate` (P4), `blend_alpha` (P4)
+- Mechanism coverage: `warmstart_rate`, `gate_hit_rate` (P4), `blend_alpha` (P4),
+  `newborn_greedy_share`
 
 Per-profile recommendation categories (label-aware):
 

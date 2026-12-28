@@ -277,6 +277,23 @@ def test_inheritance_telemetry_records_decide_action_failures():
     }
 
 
+def test_inheritance_telemetry_reports_newborn_greedy_share():
+    telemetry = InheritanceTelemetry()
+    telemetry.record_newborn_decision(0, True)
+    telemetry.record_newborn_decision(9, False)
+    telemetry.record_newborn_decision(30, True)
+
+    payload = telemetry.to_dict()
+    assert payload["newborn_decisions"] == {"10": 2, "25": 2, "50": 3, "100": 3}
+    assert payload["newborn_greedy_decisions"] == {"10": 1, "25": 1, "50": 2, "100": 2}
+    assert payload["newborn_greedy_share"] == {"10": 0.5, "25": 0.5, "50": 2 / 3, "100": 2 / 3}
+
+
+def test_inheritance_telemetry_newborn_greedy_share_is_none_without_births():
+    share = InheritanceTelemetry().to_dict()["newborn_greedy_share"]
+    assert share == {"10": None, "25": None, "50": None, "100": None}
+
+
 def test_apply_skips_when_parent_behavior_is_none():
     """Missing ``parent.behavior`` must surface as NO_DECISION_MODULE, not raise."""
     parent = SimpleNamespace(behavior=None)
