@@ -26,10 +26,15 @@ from scripts.analyze_early_life_fitness import (  # noqa: E402
     PRIMARY_GATE_METRIC,
     _collect_robust_hits,
     _extract_run_early_life,
+    _greedy_share_by_profile,
+    _greedy_share_lines,
     _json_safe,
     _pair_profile,
     _parent_of,
     _read_ecology_context,
+    _read_newborn_greedy_share,
+    _run_multi_arm_analysis,
+    _run_single_pair_analysis,
     _resolve_treatment_arms,
     _summarize_ecology,
     _verdict,
@@ -320,6 +325,74 @@ class TestReadEcologyContext(unittest.TestCase):
         self.assertEqual(ctx["configured_max_population"], 32)
         self.assertNotIn("final_population", ctx)
         self.assertNotIn("saturation_ratio", ctx)
+
+
+class TestNewbornGreedyShare(unittest.TestCase):
+    """The report must show how often each arm's newborns used their network."""
+
+    SHARES = {"baldwinian": 0.25, "lamarckian": 0.5, "p2": 0.75}
+
+    def _write_metadata(self, run_dir: Path, metrics: object) -> None:
+        run_dir.mkdir(parents=True, exist_ok=True)
+        meta = {"initial_conditions": {"warmup_steps": 2}, "policy_inheritance_metrics": metrics}
+        (run_dir / "intrinsic_evolution_metadata.json").write_text(json.dumps(meta), encoding="utf-8")
+
+    def _write_arms(self, root: Path) -> None:
+        for arm, share in self.SHARES.items():
+            run_dir = root / arm / "stable_balanced" / "seed_1"
+            self._write_metadata(run_dir, {"newborn_greedy_share": {"10": share, "25": None}})
+            _build_db(run_dir / "simulation_sim_1.db")
+
+    def test_reads_horizons_and_drops_empty_ones(self):
+        with TemporaryDirectory() as tmp:
+            self._write_metadata(Path(tmp), {"newborn_greedy_share": {"10": 0.25, "25": 0.5, "50": None}})
+            self.assertEqual(_read_newborn_greedy_share(Path(tmp)), {10: 0.25, 25: 0.5})
+
+    def test_missing_or_older_metadata_returns_empty(self):
+        with TemporaryDirectory() as tmp:
+            run_dir = Path(tmp)
+            self.assertEqual(_read_newborn_greedy_share(run_dir), {})
+            for metrics in ({"warmstart_applied": 1}, None):
+                self._write_metadata(run_dir, metrics)
+                self.assertEqual(_read_newborn_greedy_share(run_dir), {})
+            (run_dir / "intrinsic_evolution_metadata.json").write_text("not json", encoding="utf-8")
+            self.assertEqual(_read_newborn_greedy_share(run_dir), {})
+
+    def test_averages_runs_and_ignores_runs_without_counts(self):
+        runs = {
+            "balanced": {1: {"newborn_greedy_share": {10: 0.2}}, 2: {"newborn_greedy_share": {10: 0.4}}, 3: {}},
+            "buffered": {1: {}},
+        }
+        summary = _greedy_share_by_profile(runs)
+        self.assertEqual(set(summary), {"balanced"})
+        self.assertAlmostEqual(summary["balanced"][10], 0.3)
+
+    def test_table_is_omitted_when_nothing_was_recorded(self):
+        self.assertEqual(_greedy_share_lines(None, ["balanced"], ["baldwinian"]), [])
+        self.assertEqual(_greedy_share_lines({"baldwinian": {}}, ["balanced"], ["baldwinian"]), [])
+
+    def test_ladder_report_lists_every_arm(self):
+        with TemporaryDirectory() as tmp:
+            root, out = Path(tmp), Path(tmp) / "out"
+            self._write_arms(root)
+            code = _run_multi_arm_analysis(root, "baldwinian", ["lamarckian", "p2"], ["balanced"], [3], out)
+            markdown = (out / "early_life_ladder_summary.md").read_text(encoding="utf-8")
+            summary = json.loads((out / "early_life_ladder_summary.json").read_text(encoding="utf-8"))
+        self.assertEqual(code, 0)
+        self.assertIn("## Newborn decisions made by the network", markdown)
+        for arm, share in self.SHARES.items():
+            self.assertIn(f"| balanced | {arm} | {share:.3f} |", markdown)
+            self.assertEqual(summary["newborn_greedy_share_by_arm"][arm]["balanced"], {"10": share})
+
+    def test_single_pair_report_lists_both_arms(self):
+        with TemporaryDirectory() as tmp:
+            root, out = Path(tmp), Path(tmp) / "out"
+            self._write_arms(root)
+            code = _run_single_pair_analysis(root, "baldwinian", "p2", ["balanced"], [3], out)
+            markdown = (out / "early_life_summary.md").read_text(encoding="utf-8")
+        self.assertEqual(code, 0)
+        self.assertIn("| balanced | baldwinian | 0.250 |", markdown)
+        self.assertIn("| balanced | p2 | 0.750 |", markdown)
 
 
 class TestSummarizeEcology(unittest.TestCase):

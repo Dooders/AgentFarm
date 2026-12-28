@@ -104,6 +104,7 @@ class TestWarmstartTuningForwarding(unittest.TestCase):
             runner_args.warmstart_fitness_gate_min_resources,
             P4_FITNESS_GATE_MIN_RESOURCES,
         )
+        self.assertIsNone(runner_args.newborn_epsilon)
 
     def test_overrides_forwarded_to_runner_args(self):
         args = _build_parser().parse_args(
@@ -113,6 +114,7 @@ class TestWarmstartTuningForwarding(unittest.TestCase):
                 "--warmstart-replay-buffer-limit", "64",
                 "--warmstart-blend-alpha", "0.75",
                 "--warmstart-fitness-gate-min-resources", "5.0",
+                "--newborn-epsilon", "0.2",
             ]
         )
         runner_args = _build_runner_args(args, "p4", Path("/tmp/out"))
@@ -120,6 +122,12 @@ class TestWarmstartTuningForwarding(unittest.TestCase):
         self.assertEqual(runner_args.warmstart_replay_buffer_limit, 64)
         self.assertEqual(runner_args.warmstart_blend_alpha, 0.75)
         self.assertEqual(runner_args.warmstart_fitness_gate_min_resources, 5.0)
+        self.assertEqual(runner_args.newborn_epsilon, 0.2)
+
+    def test_newborn_epsilon_is_the_same_for_every_arm(self):
+        args = _build_parser().parse_args(["--newborn-epsilon", "0.2"])
+        values = {_build_runner_args(args, arm, Path("/tmp/out")).newborn_epsilon for arm in ARM_PRESETS}
+        self.assertEqual(values, {0.2})
 
 
 class TestLowChurnFlag(unittest.TestCase):

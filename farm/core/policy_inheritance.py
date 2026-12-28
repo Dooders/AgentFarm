@@ -24,6 +24,11 @@ P2–P4 variant hooks are also provided here (see the variant ladder in
 * :func:`apply_p2_policy_warmstart` — weights + plasticity damping.
 * :func:`apply_p3_policy_warmstart` — weights + optimizer state + bounded replay slice.
 * :func:`apply_p4_policy_warmstart` — gated/blended transfer.
+
+Of these, only P2 changes the child's exploration rate. The others leave it at
+the child's own ``epsilon_start`` gene, so arms that copy the same weights can
+still differ in how often a newborn uses them.
+:func:`apply_newborn_epsilon` sets one starting value for every mode.
 """
 
 from __future__ import annotations
@@ -513,3 +518,23 @@ def apply_p4_policy_warmstart(
         blend_alpha=blend_alpha,
     )
     return None
+
+
+def apply_newborn_epsilon(offspring: Any, epsilon: float) -> bool:
+    """Start ``offspring`` at ``epsilon``, whatever its genes or warm start set.
+
+    Returns whether the value was applied. An algorithm without an exploration
+    schedule is left alone and logged, because a run that asked for matched
+    exploration would otherwise be mismatched without any sign of it.
+    """
+    decision_module = getattr(getattr(offspring, "behavior", None), "decision_module", None)
+    set_epsilon = getattr(getattr(decision_module, "algorithm", None), "set_epsilon", None)
+    if not callable(set_epsilon):
+        logger.warning(
+            "newborn_epsilon_unsupported",
+            offspring_id=getattr(offspring, "agent_id", None),
+            epsilon=epsilon,
+        )
+        return False
+    set_epsilon(epsilon)
+    return True

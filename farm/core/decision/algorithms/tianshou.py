@@ -134,6 +134,10 @@ class TianshouWrapper(RLAlgorithm):
         self._eps_decay = float(self.algorithm_config.get("eps_decay", 0.995))
         self._eps_current = self._eps_train
         self._train_mode = True
+        # Whether the latest DQN selection used the Q-network (True) or an
+        # exploration draw (False). None before the first selection, for
+        # non-DQN algorithms, and when no action was valid.
+        self.last_action_was_greedy: Optional[bool] = None
 
         # Initialize replay buffer (PER implementation supports uniform fallback).
         self.replay_buffer = PrioritizedReplayBuffer(
@@ -193,6 +197,18 @@ class TianshouWrapper(RLAlgorithm):
         Exposed for callers that manage selection separately.
         """
         self._decay_eps()
+
+    def set_epsilon(self, epsilon: float) -> None:
+        """Set the training exploration rate.
+
+        Decay continues from this value, and the configured final epsilon still
+        applies as a floor from the next decision onwards.
+        """
+        value = float(epsilon)
+        if not 0.0 <= value <= 1.0:
+            raise ValueError(f"epsilon must be between 0 and 1, got {epsilon!r}")
+        self._eps_current = value
+        self._apply_eps_to_policy()
 
     def set_train_mode(self, training: bool) -> None:
         """Toggle between training and evaluation epsilon."""
@@ -1341,6 +1357,8 @@ class TianshouWrapper(RLAlgorithm):
         if self.policy is None:
             raise RuntimeError("Policy not initialized")
 
+        self.last_action_was_greedy = None
+
         if action_mask is None:
             valid_mask = np.ones(self.num_actions, dtype=bool)
         else:
@@ -1359,11 +1377,13 @@ class TianshouWrapper(RLAlgorithm):
                 action = 0
             elif np.random.random() < self.epsilon:
                 action = int(np.random.choice(valid_actions))
+                self.last_action_was_greedy = False
             else:
                 q_values = self._policy_q_values(state)
                 if prior is not None:
                     q_values = q_values + prior
                 action = self._select_greedy_action(q_values, valid_mask)
+                self.last_action_was_greedy = True
         else:
             action = self._sample_from_logits(self._policy_q_values(state), valid_mask)
 

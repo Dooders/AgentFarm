@@ -186,6 +186,18 @@ class TestIntrinsicEvolutionPolicy(unittest.TestCase):
         with self.assertRaises(ValueError):
             IntrinsicEvolutionPolicy(warmstart_fitness_gate_min_resources=-1.0)
 
+    def test_newborn_epsilon_is_unset_by_default(self):
+        self.assertIsNone(IntrinsicEvolutionPolicy().newborn_epsilon)
+
+    def test_newborn_epsilon_accepts_the_unit_interval(self):
+        for value in (0.0, 0.2, 1.0):
+            self.assertEqual(IntrinsicEvolutionPolicy(newborn_epsilon=value).newborn_epsilon, value)
+
+    def test_invalid_newborn_epsilon_raises(self):
+        for bad in (-0.1, 1.1, float("nan")):
+            with self.assertRaises(ValueError):
+                IntrinsicEvolutionPolicy(newborn_epsilon=bad)
+
 
 class TestIntrinsicEvolutionExperimentConfig(unittest.TestCase):
     def test_rejects_zero_steps(self):
@@ -358,6 +370,7 @@ class TestRunnerOrchestration(unittest.TestCase):
             # Enums in the policy must serialize to plain string values.
             self.assertEqual(metadata["policy"]["mutation_mode"], "gaussian")
             self.assertEqual(metadata["policy"]["inheritance_mode"], "baldwinian")
+            self.assertIn("newborn_epsilon", metadata["policy"])
             inheritance_metrics = metadata["policy_inheritance_metrics"]
             self.assertEqual(inheritance_metrics["warmstart_applied"], 0)
             self.assertEqual(inheritance_metrics["warmstart_skipped"], 0)

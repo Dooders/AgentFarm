@@ -509,6 +509,13 @@ class IntrinsicEvolutionPolicy:
             parent's policy in ``θ_child = α·θ_parent + (1−α)·θ_init``.
         warmstart_fitness_gate_min_resources: P4 minimum parent resource level
             (>= 0) required to clear the fitness gate.
+        newborn_epsilon: Exploration rate in ``[0, 1]`` that every offspring
+            starts with, in every ``inheritance_mode``. It overrides the
+            child's ``epsilon_start`` gene and P2's damped ε, so arms differ in
+            what they inherit and not in how often newborns use it. The
+            child's ``epsilon_decay`` and ``epsilon_min`` genes still apply
+            from there. ``None`` (default) leaves each mode's own starting
+            value. Founders are not affected.
     """
 
     enabled: bool = True
@@ -531,6 +538,7 @@ class IntrinsicEvolutionPolicy:
     warmstart_replay_buffer_limit: int = P3_REPLAY_BUFFER_LIMIT
     warmstart_blend_alpha: float = P4_BLEND_ALPHA
     warmstart_fitness_gate_min_resources: float = P4_FITNESS_GATE_MIN_RESOURCES
+    newborn_epsilon: Optional[float] = None
     reproduction_pressure: ReproductionPressureConfig = field(
         default_factory=ReproductionPressureConfig
     )
@@ -572,6 +580,8 @@ class IntrinsicEvolutionPolicy:
             raise ValueError(
                 "warmstart_fitness_gate_min_resources must be non-negative."
             )
+        if self.newborn_epsilon is not None and not 0.0 <= self.newborn_epsilon <= 1.0:
+            raise ValueError("newborn_epsilon must be between 0 and 1 when set.")
         # Derive reproduction_pressure from the selection_pressure preset/scale when set.
         if self.selection_pressure is not None:
             derived = _preset_or_scale_to_pressure_config(self.selection_pressure)
