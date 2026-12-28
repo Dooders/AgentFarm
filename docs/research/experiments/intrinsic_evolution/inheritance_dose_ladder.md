@@ -78,7 +78,9 @@ skill hardly mattered. These values are a starting point, and the pilot may chan
 
 ## Stages
 
-1. **Pilot.** Seeds 1 to 6, which are not used again. It checks that:
+1. **Pilot.** Seeds 1 to 6, which are not used again. Each newborn from the most trained
+   parent is tested 10 times under `cold`, `dose_0` and `dose_1`: 720 runs of 50 steps. It
+   checks that:
    - Stage 1 could find an effect of a full dose (`pilot-check`, below),
    - both worlds keep a colony alive,
    - newborns gain less from a parent from the other world (the second primary test, from
@@ -88,11 +90,23 @@ skill hardly mattered. These values are a starting point, and the pilot may chan
 2. **Stage 1, matched newborns.** 24 seeds, 11 to 34. Restore one moment once per start
    and follow the same newborn. Parents are the most and the least trained agents alive.
    Each is tested at home and in the other world: 1,536 runs of 100 steps, with `dose_0`
-   and `dose_1` run on to 300.
+   and `dose_1` run on to 300. The three starts the primary tests need are then repeated
+   as many times as the pilot says, at 288 runs of 50 steps for each repeat.
 3. **Stage 2, living colonies.** Each birth draws its start at random. Needs code that
    does not exist yet.
 4. **Stage 3, evolved dose.** The dose becomes a gene. Needs code that does not exist
    yet.
+
+### Repeats
+
+One newborn's food by age 50 is mostly luck, so each can be run several times
+(`--repeats`). A repeat is the same newborn with the same parent in the same colony. From
+birth on it has its own luck: every random draw and where food regrows. A `cold` newborn
+also gets another random network, and one born in the other world gets another place to
+start. Within a repeat, every start still shares the same luck.
+
+Repeats are averaged before testing. They make each seed's number steadier, but they never
+count as extra seeds. `scrambled` uses the same shuffle in every repeat.
 
 ### The pilot check
 
@@ -102,9 +116,13 @@ seeds. It fails in two cases:
 
 - **Too small.** The whole 95% interval is inside ±10% of a cold newborn's food. The pilot
   has already ruled out an effect that matters.
-- **Too noisy.** The interval includes zero, and 24 seeds would usually miss a 10% effect.
-  The output says about how many seeds would be enough. Six seeds measure noise roughly,
-  so treat that number as a guide.
+- **Too noisy.** The interval includes zero, and even 20 repeats would usually miss a 10%
+  effect with 24 seeds. Six seeds are a poor guide to how much seeds differ, so this needs
+  clear evidence (a one-sided 5% test). In simulations it wrongly failed 7% of pilots or
+  fewer when 20 repeats were enough.
+
+If it passes, it says how many repeats each primary test needs. Stage 1 uses the larger
+number, up to 20.
 
 This replaces a check that learning colonies gather more food than `random` and
 `no_learning` ones. A colony's food total cannot show skill here. Each world grows a fixed
@@ -154,7 +172,9 @@ PYTHONHASHSEED=0 python scripts/run_inheritance_ladder.py colonies \
 python scripts/run_inheritance_ladder.py food-check --colonies $ROOT/colonies
 
 PYTHONHASHSEED=0 python scripts/run_inheritance_ladder.py newborns \
-  --colonies $ROOT/colonies --output-dir $ROOT/newborns --seeds $SEEDS
+  --colonies $ROOT/colonies --output-dir $ROOT/newborns --seeds $SEEDS \
+  --starts cold dose_0 dose_1 --donors most_trained \
+  --steps 50 --long-starts --repeats 10
 
 python scripts/run_inheritance_ladder.py pilot-check --newborns $ROOT/newborns
 
@@ -162,10 +182,12 @@ python scripts/run_inheritance_ladder.py analyze \
   --newborns $ROOT/newborns --output $ROOT/results.json
 ```
 
-Stage 1 is the same with its own directory and seeds, without the two checks.
+Stage 1 has its own directory and seeds, and skips the two checks. Run `newborns` twice
+into the same directory: once with no options after `--seeds`, for every start and parent,
+then with the options above and the number of repeats from the pilot.
 
-Add `--dry-run` to list the runs first. `newborns` skips runs it has already recorded, and
-seeds can run side by side.
+Add `--dry-run` to list the runs first. `newborns` skips runs it has already recorded, so
+raising `--repeats` later adds only the new ones. Seeds can run side by side.
 
 Each colony directory holds:
 
@@ -180,12 +202,12 @@ offspring and training updates at ages 10, 25, 50, 100 and 300.
 
 ## Limits
 
-- 24 seeds may be too few. One newborn gathers only about 7 or 8 food in 50 steps, a few
-  pieces at a time, so luck counts for a lot. If gathers arrive independently, 24 seeds
-  would usually find only a difference of about a third, not 10%. That is an estimate, not
-  a measurement. The pilot check measures it. If it fails as too noisy, testing each
-  newborn several times with different random numbers costs less than growing more
-  colonies, but needs code that does not exist yet.
+- Luck may still hide a small effect. One newborn gathers only about 7 or 8 food in 50
+  steps, a few pieces at a time. If gathers arrive independently, 24 seeds tested once
+  would usually find only a difference of about a third, and finding 10% would take about
+  9 to 12 repeats. That is an estimate, not a measurement. The pilot measures it.
+- Repeats only average out luck after birth. How much colonies and their parents differ
+  can only be averaged out with more seeds.
 - Moving picks a random direction, so agents can learn when to move but not where. There
   may be little skill to pass on. The pilot is there to find out.
 - Stage 1 adds one child to a settled colony. It does not show what happens when every

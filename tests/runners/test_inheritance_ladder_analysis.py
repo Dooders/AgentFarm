@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import math
 import random
+from collections.abc import Callable
 
 import pytest
 from scipy.stats import ttest_1samp
@@ -27,6 +28,7 @@ def _record(seed: int, host: str, donor: str, start: str, food: float, **overrid
         "donor_seed": seed,
         "donor_role": MOST_TRAINED,
         "start": start,
+        "repeat": 0,
         "steps": 300 if long_run else 100,
         "newborn_epsilon": 0.2,
         "by_age": by_age,
@@ -34,7 +36,13 @@ def _record(seed: int, host: str, donor: str, start: str, food: float, **overrid
     }
 
 
-def _stage(home_gains: list[float], away_gains: list[float] | None = None, noise=lambda: 0.0) -> list[dict]:
+def _stage(
+    home_gains: list[float],
+    away_gains: list[float] | None = None,
+    *,
+    luck: Callable[[], float] = lambda: 0.0,
+    repeats: int = 1,
+) -> list[dict]:
     """Return every newborn of each seed, with the given gain from a full dose."""
     away_gains = away_gains or [0.0] * len(home_gains)
     records = []
@@ -44,9 +52,24 @@ def _stage(home_gains: list[float], away_gains: list[float] | None = None, noise
                 for role in (MOST_TRAINED, LEAST_TRAINED):
                     for start in NEWBORN_STARTS:
                         gain = (home if host == donor else away) if start == "dose_1" else 0.0
-                        food = COLD_FOOD + gain + noise()
-                        records.append(_record(seed, host, donor, start, food, donor_role=role))
+                        for repeat in range(repeats):
+                            food = COLD_FOOD + gain + luck()
+                            records.append(
+                                _record(seed, host, donor, start, food, donor_role=role, repeat=repeat)
+                            )
     return records
+
+
+def _comparison(seed_means: list[float], wobble: float = 0.0, repeats: int = 2) -> analysis.Comparison:
+    """Return a comparison whose repeats sit ``wobble`` above and below each seed's mean."""
+    signs = [1 if repeat % 2 else -1 for repeat in range(repeats)]
+    return analysis.compare(
+        "test",
+        {
+            seed: {repeat: mean + sign * wobble for repeat, sign in enumerate(signs)}
+            for seed, mean in enumerate(seed_means)
+        },
+    )
 
 
 def test_primary_tests_match_a_paired_t_test_by_hand():
@@ -75,7 +98,61 @@ def test_each_seed_averages_both_worlds():
 
     seeds = analysis.group_by_seed(records)
 
-    assert analysis.start_gain(seeds, analysis.total_at("food_gathered", 50), "dose_1", "dose_0") == {1: 2.0, 2: 2.0}
+    gains = analysis.start_gains(seeds, analysis.total_at("food_gathered", 50), "dose_1", "dose_0")
+    assert gains == {1: {0: 2.0}, 2: {0: 2.0}}
+
+
+def test_repeats_make_a_seed_steadier_but_do_not_count_as_seeds():
+    rng = random.Random(4)
+    records = _stage([1.0, 2.0, 4.0], luck=lambda: rng.gauss(0, 1), repeats=5)
+
+    first = analysis.analyze(records)["primary"][0]
+
+    assert (first["seeds"], first["repeats"]) == (3, 5)
+    # By hand: average a seed's ten home newborns per start, then test three numbers.
+    by_seed = []
+    for seed in (1, 2, 3):
+        food = {
+            start: [
+                row["by_age"]["50"]["food_gathered"]
+                for row in records
+                if row["host_seed"] == seed
+                and row["host_world"] == row["donor_world"]
+                and row["donor_role"] == MOST_TRAINED
+                and row["start"] == start
+            ]
+            for start in ("dose_0", "dose_1")
+        }
+        assert len(food["dose_1"]) == 10
+        by_seed.append(sum(food["dose_1"]) / 10 - sum(food["dose_0"]) / 10)
+    assert list(first["by_seed"].values()) == pytest.approx(by_seed)
+    assert first["pvalue"] == pytest.approx(ttest_1samp(by_seed, 0).pvalue)
+
+
+def test_only_repeats_that_both_starts_have_are_compared():
+    records = [
+        row
+        for row in _stage([1.0, 2.0, 3.0], repeats=4)
+        if row["repeat"] == 0 or row["start"] in ("cold", "dose_0", "dose_1")
+    ]
+    for row in records:
+        if row["start"] == "dose_0" and row["repeat"] > 0:
+            row["by_age"]["50"]["food_gathered"] -= 100
+
+    result = analysis.analyze(records)
+
+    assert result["primary"][0]["repeats"] == 4
+    starts = {test["name"]: test for test in result["secondary"]["Food by age 50, each start vs dose_0, at home"]}
+    assert (starts["scrambled"]["repeats"], starts["scrambled"]["mean"]) == (1, 0.0)
+    assert starts["scrambled"]["missing_seeds"] == []
+
+
+def test_a_seed_with_fewer_repeats_than_the_others_is_left_out():
+    records = [row for row in _stage([1.0, 2.0, 3.0], repeats=3) if (row["host_seed"], row["repeat"]) != (3, 2)]
+
+    first = analysis.analyze(records)["primary"][0]
+
+    assert (first["seeds"], first["repeats"], first["missing_seeds"]) == (2, 3, [3])
 
 
 def test_a_seed_with_a_missing_run_is_left_out_and_listed():
@@ -104,6 +181,20 @@ def test_seeds_left_out_of_a_secondary_comparison_are_listed_too():
     assert "- scrambled: seeds 2" in report
     assert "- Full dose vs a scrambled one: seeds 2" in report
     assert "Left out" not in analysis.format_report(analysis.analyze(_stage([1.0, 2.0, 3.0])))
+
+
+def test_comparisons_that_were_never_run_are_named_once():
+    records = [
+        row
+        for row in _stage([1.0, 2.0, 3.0])
+        if row["start"] in ("cold", "dose_0", "dose_1") and row["donor_role"] == MOST_TRAINED
+    ]
+
+    report = analysis.format_report(analysis.analyze(records))
+
+    assert "No complete seed for: dose_0.25, dose_0.5, dose_0.75, dose_1_memories, scrambled." in report
+    assert "nan" not in report
+    assert "Left out" not in report
 
 
 def test_a_primary_test_that_cannot_run_still_counts_in_the_correction():
@@ -150,7 +241,7 @@ def test_the_longest_run_of_a_newborn_is_kept_and_rates_are_not_mixed():
     records = _stage([1.0, 2.0])
     short = {**records[0], "steps": 50, "by_age": {"50": {"food_gathered": -1.0}}}
     seeds = analysis.group_by_seed([short, *records, short])
-    key = (short["host_world"], short["donor_world"], short["donor_role"], short["start"])
+    key = (short["host_world"], short["donor_world"], short["donor_role"], short["start"], 0)
     assert seeds[1][key] is records[0]
 
     explorers = [{**row, "newborn_epsilon": 1.0} for row in records]
@@ -197,25 +288,88 @@ def test_smallest_detectable_is_found_about_four_times_in_five():
     assert found / 2000 == pytest.approx(analysis.POWER, abs=0.04)
 
 
+def test_luck_is_told_apart_from_differences_between_seeds():
+    # Repeats at mean +/- 3 vary by 18, and half of that is left in each seed's average.
+    comparison = _comparison([0.0, 10.0, 20.0], wobble=3.0)
+
+    assert comparison.luck_variance == pytest.approx(18.0)
+    assert comparison.seed_variance == pytest.approx(100.0 - 9.0)
+    assert comparison.sd_with(6) == pytest.approx(math.sqrt(91.0 + 3.0))
+    # Seeds closer together than luck alone would put them: no difference to speak of.
+    assert _comparison([0.0, 1.0, 2.0], wobble=3.0).seed_variance == 0.0
+
+
+def test_repeats_needed_is_the_smallest_number_that_is_enough():
+    comparison = _comparison([0.0, 0.1, -0.1, 0.0], wobble=2.0)
+
+    needed = analysis.repeats_needed(comparison, difference=0.75)
+
+    assert 1 < needed <= analysis.MAX_REPEATS
+    assert analysis.smallest_detectable(comparison.sd_with(needed), 24) <= 0.75
+    assert analysis.smallest_detectable(comparison.sd_with(needed - 1), 24) > 0.75
+    assert analysis.repeats_needed(_comparison([0.0, 0.1], wobble=20.0), difference=0.75) is None
+    # One repeat says nothing about luck.
+    assert analysis.repeats_needed(_comparison([0.0, 0.1], repeats=1), difference=0.75) is None
+
+
+def _pilot(gains: list[float], wobble: float = 0.0, repeats: int = 2) -> tuple[str, str]:
+    """Judge a pilot whose gains swing by ``wobble`` between repeats. 1 food is what matters."""
+    records = _stage(gains, repeats=repeats)
+    for row in records:
+        if row["start"] == "dose_1":
+            row["by_age"]["50"]["food_gathered"] += wobble if row["repeat"] % 2 else -wobble
+    return analysis.pilot_report(records)
+
+
 @pytest.mark.parametrize(
-    ("gains", "verdict"),
+    ("gains", "wobble", "verdict"),
     [
-        ([0.1, -0.1, 0.2, -0.2], "too_small"),
-        ([5.0, -4.0, 6.0, -5.0], "too_noisy"),
-        # Noisy, but a difference this large shows anyway, in either direction.
-        ([5.0, 9.0, 4.0, 8.0], "passes"),
-        ([-5.0, -9.0, -4.0, -8.0], "passes"),
-        # Not clear yet, but steady enough for 24 seeds.
-        ([1.6, -0.4, 1.2, 0.0], "passes"),
-        ([2.0], "too_few"),
+        ([0.1, -0.1, 0.2, -0.2], 0.0, "too_small"),
+        # The seeds themselves disagree, and repeats cannot fix that.
+        ([5.0, -4.0, 6.0, -5.0], 0.0, "too_noisy"),
+        # The seeds agree well enough, but there is more luck than 20 repeats can average out.
+        ([1.5, -1.0, 1.0, -0.5], 30.0, "too_noisy"),
+        # Luck that repeats can average out.
+        ([1.5, -1.0, 1.0, -0.5], 2.0, "passes"),
+        # Seeds disagree, but the difference is clear anyway, in either direction.
+        ([5.0, 9.0, 4.0, 8.0], 0.0, "passes"),
+        ([-5.0, -9.0, -4.0, -8.0], 0.0, "passes"),
+        ([2.0], 0.0, "too_few"),
     ],
 )
-def test_pilot_verdicts(gains, verdict):
-    assert analysis.pilot_report(_stage(gains))[0] == verdict
+def test_pilot_verdicts(gains, wobble, verdict):
+    assert _pilot(gains, wobble)[0] == verdict
+
+
+def test_a_pilot_needs_a_second_repeat():
+    verdict, report = _pilot([1.5, -1.0, 1.0, -0.5], repeats=1)
+
+    assert verdict == "too_few"
+    assert "two repeats" in report
+
+
+def test_pilot_reports_how_many_repeats_each_primary_test_needs():
+    report = _pilot([1.5, -1.0, 1.0, -0.5], wobble=2.0)[1]
+
+    assert "over 4 seeds with 2 repeats" in report
+    assert "first primary test: about" in report
+    assert "second primary test: " in report
+
+
+def test_pilot_seldom_fails_when_enough_repeats_would_do():
+    """Six seeds guess badly at how much seeds differ, so the rule must allow for it."""
+    rng = random.Random(2)
+    failed = 0
+    for _ in range(400):
+        gains = {seed: {repeat: rng.gauss(0, 3.8) for repeat in range(10)} for seed in range(6)}
+        # This much luck needs about 12 repeats.
+        failed += analysis.pilot_verdict(analysis.compare("test", gains), 0.75) == "too_noisy"
+
+    assert failed / 400 < 0.08
 
 
 def test_a_pilot_without_cold_newborns_cannot_be_judged():
-    records = [row for row in _stage([5.0, 6.0, 7.0]) if row["start"] != "cold"]
+    records = [row for row in _stage([5.0, 6.0, 7.0], repeats=2) if row["start"] != "cold"]
 
     assert analysis.pilot_report(records)[0] == "too_few"
 
@@ -224,7 +378,7 @@ def test_primary_tests_rarely_find_an_effect_that_is_not_there():
     rng = random.Random(1)
     false_alarms = 0
     for _ in range(300):
-        result = analysis.analyze(_stage([0.0] * 8, noise=lambda: rng.gauss(0, 3)))
+        result = analysis.analyze(_stage([0.0] * 8, luck=lambda: rng.gauss(0, 3)))
         false_alarms += any(test["pvalue_holm"] < analysis.ALPHA for test in result["primary"])
 
     assert false_alarms / 300 < 0.09
