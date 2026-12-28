@@ -2,7 +2,7 @@
 
 The intrinsic-evolution runner scripts (`run_intrinsic_evolution_experiment`,
 `run_stable_profile_seed_sweep`, and the `run_inheritance_mode_ab` orchestrator)
-all expose the same warm-start and newborn-exploration flags and forward them identically to
+all expose the same warm-start, newborn-exploration and fixed-gene flags and forward them identically to
 :class:`farm.runners.intrinsic_evolution_experiment.IntrinsicEvolutionPolicy`.
 Centralising the argparse definitions and the args→kwargs extraction here keeps
 the flag names, defaults, and help text in one place so a new knob is added once.
@@ -16,6 +16,7 @@ from __future__ import annotations
 import argparse
 from typing import Any, Dict
 
+from farm.core.hyperparameter_chromosome import default_hyperparameter_registry
 from farm.core.policy_inheritance import (
     P2_PLASTICITY_DAMPING,
     P3_REPLAY_BUFFER_LIMIT,
@@ -25,7 +26,7 @@ from farm.core.policy_inheritance import (
 
 
 def add_warmstart_tuning_arguments(parser: argparse.ArgumentParser) -> None:
-    """Register the P2–P4 warm-start and newborn-exploration flags on ``parser``."""
+    """Register the warm-start, newborn-exploration and fixed-gene flags on ``parser``."""
     parser.add_argument(
         "--warmstart-plasticity-damping",
         type=float,
@@ -59,6 +60,17 @@ def add_warmstart_tuning_arguments(parser: argparse.ArgumentParser) -> None:
             "inheritance mode. Unset keeps each mode's own starting value."
         ),
     )
+    parser.add_argument(
+        "--fixed-genes",
+        nargs="+",
+        default=[],
+        choices=sorted(default_hyperparameter_registry()),
+        metavar="GENE",
+        help=(
+            "Genes held at their configured value for the whole run: founders are not "
+            "varied in them and offspring inherit them unmutated."
+        ),
+    )
 
 
 def warmstart_tuning_kwargs(args: argparse.Namespace) -> Dict[str, Any]:
@@ -86,4 +98,5 @@ def warmstart_tuning_kwargs(args: argparse.Namespace) -> Dict[str, Any]:
             )
         ),
         "newborn_epsilon": None if newborn_epsilon is None else float(newborn_epsilon),
+        "fixed_genes": tuple(getattr(args, "fixed_genes", ())),
     }

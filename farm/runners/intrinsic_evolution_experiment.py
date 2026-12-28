@@ -19,7 +19,7 @@ import random
 import signal
 from dataclasses import asdict, dataclass, field
 from types import FrameType
-from typing import Any, Dict, List, Literal, Optional, Union
+from typing import Any, Dict, List, Literal, Optional, Tuple, Union
 
 from farm.config import SimulationConfig
 from farm.core.agent.config.component_configs import ReproductionPressureConfig
@@ -30,6 +30,7 @@ from farm.core.hyperparameter_chromosome import (
     HyperparameterChromosome,
     MutationMode,
     compute_gene_statistics,
+    validate_gene_names,
 )
 from farm.core.inheritance_telemetry import InheritanceTelemetry
 from farm.core.initial_diversity import (
@@ -458,6 +459,10 @@ class IntrinsicEvolutionPolicy:
             :func:`mutate_chromosome`.
         boundary_mode / interior_bias_fraction: Boundary handling for mutated
             values; matches semantics in :class:`BoundaryMode`.
+        fixed_genes: Genes that reproduction never mutates, so children inherit
+            them unchanged. Founders get theirs from the initial-diversity
+            config, which has its own ``fixed_genes``. Set both to hold a gene
+            at one value for a whole run.
         crossover_enabled: When ``True``, reproduction picks a co-parent and
             runs :func:`crossover_chromosomes` before mutation.
         crossover_mode / blend_alpha / num_crossover_points: Crossover
@@ -524,6 +529,7 @@ class IntrinsicEvolutionPolicy:
     mutation_mode: MutationMode = MutationMode.GAUSSIAN
     boundary_mode: BoundaryMode = BoundaryMode.CLAMP
     interior_bias_fraction: float = 1e-3
+    fixed_genes: Tuple[str, ...] = ()
     crossover_enabled: bool = False
     crossover_mode: CrossoverMode = CrossoverMode.UNIFORM
     blend_alpha: float = 0.5
@@ -560,6 +566,7 @@ class IntrinsicEvolutionPolicy:
         object.__setattr__(self, "mutation_mode", MutationMode(self.mutation_mode))
         object.__setattr__(self, "boundary_mode", BoundaryMode(self.boundary_mode))
         object.__setattr__(self, "crossover_mode", CrossoverMode(self.crossover_mode))
+        object.__setattr__(self, "fixed_genes", validate_gene_names("fixed_genes", self.fixed_genes))
         if self.coparent_strategy not in ("nearest_alive_same_type", "random_alive_same_type"):
             raise ValueError(
                 "coparent_strategy must be 'nearest_alive_same_type' or 'random_alive_same_type'."
@@ -832,6 +839,7 @@ class IntrinsicEvolutionExperiment:
                 boundary_mode=policy.boundary_mode,
                 interior_bias_fraction=policy.interior_bias_fraction,
                 seed=seed,
+                fixed_genes=policy.fixed_genes,
             )
 
         latest_step = resume_start_step

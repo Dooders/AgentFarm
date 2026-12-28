@@ -375,6 +375,7 @@ def _build_run(profile: str, seed: int, args: argparse.Namespace, run_dir: Path)
         mutation_mode=MutationMode.GAUSSIAN,
         boundary_mode=BoundaryMode.REFLECT,
         seed=seed,
+        fixed_genes=tuple(getattr(args, "fixed_genes", ())),
     )
 
     policy = IntrinsicEvolutionPolicy(

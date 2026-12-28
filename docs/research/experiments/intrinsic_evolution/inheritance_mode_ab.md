@@ -30,6 +30,8 @@ Issue: [#849](https://github.com/Dooders/AgentFarm/issues/849)
 - Speciation: GMM, `max_k=4`
 - `newborn_epsilon=0.2` for the re-run in
   [#1271](https://github.com/Dooders/AgentFarm/issues/1271)
+- `batch_size` gene at its configured value of 32 for the same re-run
+  (`--fixed-genes batch_size`)
 
 ## Newborn exploration
 
@@ -62,13 +64,39 @@ protocol's settings. They are not measured from runs, and they ignore selection:
 - Going lower gains little, because each child's `epsilon_min` gene (about 0.10 on
   average) takes over after the first decision.
 - `p2` keeps close to its usual behavior. Its newborns already start near 0.06.
-- Early exploration teaches newborns almost nothing before the readouts. Training
-  waits for a full batch, and `batch_size` is mutated too, so only about 13% of
-  children can have trained by age 50.
+- It does cost some learning. With `batch_size` held at 32, children train from
+  about age 32, and their first batch holds about 4 random actions instead of 8 or 9.
+  The cost is the same in every arm.
 
 `analyze_early_life_fitness.py` reports the share of newborn decisions the
 network made in each arm over the first 10, 25, 50 and 100 steps of life. Check
 that table before reading a fitness gap as an effect of inheritance.
+
+## Fixed genes
+
+`--fixed-genes GENE [GENE ...]` holds genes at their configured value for the whole
+run. Founders are not varied in them and children inherit them unmutated. The list
+is saved in each run's metadata under `policy.fixed_genes`.
+
+The re-run holds `batch_size` at 32. A DQN cannot train until its replay holds one
+batch, so a mutated `batch_size` also sets the age at which a child starts learning.
+Share of children that can have trained by each age, calculated from the mutation
+code with this protocol's settings and ignoring selection:
+
+| `batch_size` | Age 10 | Age 25 | Age 50 | Age 100 |
+| --- | ---: | ---: | ---: | ---: |
+| mutated | 1% | 6% | 14% | 29% |
+| held at 32 | 0% | 0% | 100% | 100% |
+
+So ages 10 and 25 now show what a child was born with, and age 50 also includes its
+first training.
+
+**Open before running:** `learning_rate` is still mutated. Mutation noise scales with
+a gene's full range, so children get a median learning rate of about 0.17 (default
+0.001), and 91% are above 0.03. Adam's first update moves each weight by about the
+learning rate, so training at these rates is likely to overwrite inherited behavior
+at about age 32. Decide whether to hold `learning_rate` as well before starting the
+re-run.
 
 ## Ecology regime and divergence from the gate
 
@@ -125,6 +153,7 @@ after the fix lands.
 PYTHONHASHSEED=0 python scripts/run_inheritance_mode_ab.py \
   --output-dir experiments/inheritance_ab \
   --newborn-epsilon 0.2 \
+  --fixed-genes batch_size \
   --disk-database \
   --resume
 ```
@@ -137,6 +166,7 @@ PYTHONHASHSEED=0 python scripts/run_inheritance_mode_ab.py \
   --population 8 \
   --low-churn \
   --newborn-epsilon 0.2 \
+  --fixed-genes batch_size \
   --disk-database \
   --resume
 ```
