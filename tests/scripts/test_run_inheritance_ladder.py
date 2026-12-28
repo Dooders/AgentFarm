@@ -13,6 +13,7 @@ from farm.runners.inheritance_ladder import (
     METADATA_FILENAME,
     NEWBORN_STARTS,
     ColonySettings,
+    append_record,
     read_records,
 )
 from scripts import run_inheritance_ladder as script
@@ -180,3 +181,60 @@ def test_every_start_is_offered():
 
     assert choices.starts == list(NEWBORN_STARTS)
     assert COLONY_FILENAME.endswith(".json")
+
+
+def _newborn_file(tmp_path: Path, gains: list[float]) -> Path:
+    """Write a complete pilot in which a full dose adds each seed's gain."""
+    folder = tmp_path / "newborns"
+    for seed, gain in enumerate(gains, start=1):
+        for host in ("patchy", "spread"):
+            for donor in ("patchy", "spread"):
+                for start in ("cold", "dose_0", "dose_1"):
+                    food = 10.0 + (gain if start == "dose_1" else 0.0)
+                    append_record(
+                        folder / f"seed_{seed}.jsonl",
+                        {
+                            "host_world": host,
+                            "host_seed": seed,
+                            "donor_world": donor,
+                            "donor_seed": seed,
+                            "donor_role": "most_trained",
+                            "start": start,
+                            "steps": 100,
+                            "newborn_epsilon": 0.2,
+                            "by_age": {"50": {"food_gathered": food, "reward": food / 10}},
+                        },
+                    )
+    return folder
+
+
+@pytest.mark.parametrize(
+    ("gains", "code", "words"),
+    [
+        ([2.0, 3.0, 2.5, 3.5, 2.0, 3.0], 0, "Passes"),
+        ([0.1, -0.1, 0.2, -0.2, 0.1, -0.1], 1, "already rules out"),
+        ([6.0, -5.0, 4.0, -6.0, 5.0, -3.0], 1, "It would need about"),
+    ],
+)
+def test_pilot_check_reports_whether_stage_1_is_worth_running(tmp_path, capsys, gains, code, words):
+    folder = _newborn_file(tmp_path, gains)
+
+    assert script.main(["pilot-check", "--newborns", str(folder)]) == code
+    assert words in capsys.readouterr().out
+
+
+def test_analyze_prints_the_tests_and_saves_them(tmp_path, capsys):
+    folder = _newborn_file(tmp_path, [2.0, 3.0, 2.5, 3.5])
+    saved = tmp_path / "results" / "stage_1.json"
+
+    assert script.main(["analyze", "--newborns", str(folder), "--output", str(saved)]) == 0
+
+    assert "Primary tests" in capsys.readouterr().out
+    result = json.loads(saved.read_text(encoding="utf-8"), parse_constant=pytest.fail)
+    assert result["primary"][0]["mean"] == pytest.approx(2.75)
+    assert result["primary"][0]["by_seed"] == {"1": 2.0, "2": 3.0, "3": 2.5, "4": 3.5}
+
+
+def test_analyze_without_records_fails(tmp_path, capsys):
+    assert script.main(["analyze", "--newborns", str(tmp_path)]) == 1
+    assert "No newborn records" in capsys.readouterr().err

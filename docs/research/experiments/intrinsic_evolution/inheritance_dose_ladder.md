@@ -38,8 +38,10 @@ current network is what it has learned, and a child gets a share of it:
 | `dose_1_memories` | Dose 1, the optimizer state and 64 past experiences | The same as `p3` |
 | `scrambled` | A change as large as the parent's, shuffled within each weight tensor | Whether any harm is only disruption |
 
-The first donors all start from random networks, so `cold` and `dose_0` should match in
-Stage 1. A gap means a bug.
+The first donors all start from random networks, so `cold` and `dose_0` should be close in
+Stage 1. A gap means a bug, or that parents who live long enough to be chosen were born
+with better networks than most. It does not affect the primary tests, which compare
+`dose_1` with `dose_0`.
 
 In code this is `inheritance_mode="dose"` with `warmstart_dose` and
 `warmstart_scramble` on `IntrinsicEvolutionPolicy`. It is off by default.
@@ -61,6 +63,14 @@ skill hardly mattered. These values are a starting point, and the pilot may chan
 - 24 independent founders with 10 food each, and a population cap of 48.
 - Every gene at its default, with no mutation. `selection_pressure="none"`.
 - Newborn exploration at 0.2 for every start.
+- The default learning settings. Since
+  [#1356](https://github.com/Dooders/AgentFarm/pull/1356) these include a light pull
+  towards the default action weights, so even a cold newborn forages sensibly. What a
+  newborn gains by inheriting comes on top of that, and may be smaller than it would have
+  been before.
+- The settings themselves. Each colony saves its full config, and newborns are tested with
+  it even if the defaults have changed since. A newborn cannot have a parent from a colony
+  that grew with other settings.
 - Control colonies (`--control-arm random`) seed each agent's action RNG from
   the run seed and `agent_id`, so founders and newborns keep independent
   streams. Checkpoints save that RNG state, so a resumed random-arm colony
@@ -68,21 +78,40 @@ skill hardly mattered. These values are a starting point, and the pilot may chan
 
 ## Stages
 
-1. **Pilot.** Six seeds that are not used again. It checks that:
-   - learning colonies gather more food than `random` and `no_learning` ones
-     (`--control-arm`),
+1. **Pilot.** Seeds 1 to 6, which are not used again. It checks that:
+   - Stage 1 could find an effect of a full dose (`pilot-check`, below),
    - both worlds keep a colony alive,
-   - newborns do worse with a parent from the other world,
+   - newborns gain less from a parent from the other world (the second primary test, from
+     `analyze`),
    - food by age 50 ranks newborns by offspring at age 300, with an average rank
      correlation of at least 0.3 (`food-check`).
-2. **Stage 1, matched newborns.** 24 seeds. Restore one moment once per start and follow
-   the same newborn. Parents are the most and the least trained agents alive. Each is
-   tested at home and in the other world: 1,536 runs of 100 steps, with `dose_0` and
-   `dose_1` run on to 300.
+2. **Stage 1, matched newborns.** 24 seeds, 11 to 34. Restore one moment once per start
+   and follow the same newborn. Parents are the most and the least trained agents alive.
+   Each is tested at home and in the other world: 1,536 runs of 100 steps, with `dose_0`
+   and `dose_1` run on to 300.
 3. **Stage 2, living colonies.** Each birth draws its start at random. Needs code that
    does not exist yet.
 4. **Stage 3, evolved dose.** The dose becomes a gene. Needs code that does not exist
    yet.
+
+### The pilot check
+
+`pilot-check` compares a full dose with none for the same newborn in the same colony, at
+home with the most trained parent. It uses the first primary test below, on the pilot
+seeds. It fails in two cases:
+
+- **Too small.** The whole 95% interval is inside ±10% of a cold newborn's food. The pilot
+  has already ruled out an effect that matters.
+- **Too noisy.** The interval includes zero, and 24 seeds would usually miss a 10% effect.
+  The output says about how many seeds would be enough. Six seeds measure noise roughly,
+  so treat that number as a guide.
+
+This replaces a check that learning colonies gather more food than `random` and
+`no_learning` ones. A colony's food total cannot show skill here. Each world grows a fixed
+amount of food, and a full colony eats most of it however well it forages. In 20 paired
+development runs, trained and untrained colonies gathered the same food per decision: the
+difference was 0.0000 on a base of 0.158, with a 95% interval of ±0.0032. Control colonies
+(`--control-arm`) still work, but no check depends on them.
 
 ## Measures
 
@@ -98,37 +127,65 @@ with Holm correction across the two.
 **Smallest effect that matters:** 10% of what a cold newborn gathers by age 50. "No
 effect" is claimed only when the whole 95% interval is inside ±10%.
 
-**Secondary:** offspring by age 300, food from age 51 to 300, survival, training updates.
+**Secondary:** reward by age 50, offspring by age 300, food from age 51 to 300, survival,
+training updates. These are reported without correction.
+
+Reward is what newborns train on, and it includes a penalty of 10 for dying. It can be
+compared between starts here because the reward genes are held fixed. It is recorded beside
+food because training raised it in the development runs above, where food per decision did
+not move.
+
+`analyze` runs the primary tests and reports every secondary measure. A seed that is
+missing a run a comparison needs is left out of that comparison, and the report lists it. A
+seed with no newborns at all, because a colony died out in both worlds, is not in the
+report, so check the list of seeds at the top.
 
 ## Run
 
+Use one commit from the first colony to the last newborn, and write it down.
+
 ```bash
-ROOT=experiments/inheritance_dose_ladder
+ROOT=experiments/inheritance_dose_ladder/pilot
+SEEDS="1 2 3 4 5 6"
 
 PYTHONHASHSEED=0 python scripts/run_inheritance_ladder.py colonies \
-  --output-dir $ROOT/colonies --seeds 1 2 3
+  --output-dir $ROOT/colonies --seeds $SEEDS
 
 python scripts/run_inheritance_ladder.py food-check --colonies $ROOT/colonies
 
 PYTHONHASHSEED=0 python scripts/run_inheritance_ladder.py newborns \
-  --colonies $ROOT/colonies --output-dir $ROOT/newborns --seeds 1 2 3
+  --colonies $ROOT/colonies --output-dir $ROOT/newborns --seeds $SEEDS
+
+python scripts/run_inheritance_ladder.py pilot-check --newborns $ROOT/newborns
+
+python scripts/run_inheritance_ladder.py analyze \
+  --newborns $ROOT/newborns --output $ROOT/results.json
 ```
+
+Stage 1 is the same with its own directory and seeds, without the two checks.
 
 Add `--dry-run` to list the runs first. `newborns` skips runs it has already recorded, and
 seeds can run side by side.
 
 Each colony directory holds:
 
+- `ladder_config.json`, every simulation setting it grew with,
 - its checkpoint, which has every living agent's networks, birth network and replay, so
   allow for a large file,
 - `births.jsonl`, one row per birth with the parent's age and training updates,
 - the simulation database.
 
-Each line in `newborns/seed_N.jsonl` is one newborn, with its food, survival, offspring
-and training updates at ages 10, 25, 50, 100 and 300.
+Each line in `newborns/seed_N.jsonl` is one newborn, with its food, reward, survival,
+offspring and training updates at ages 10, 25, 50, 100 and 300.
 
 ## Limits
 
+- 24 seeds may be too few. One newborn gathers only about 7 or 8 food in 50 steps, a few
+  pieces at a time, so luck counts for a lot. If gathers arrive independently, 24 seeds
+  would usually find only a difference of about a third, not 10%. That is an estimate, not
+  a measurement. The pilot check measures it. If it fails as too noisy, testing each
+  newborn several times with different random numbers costs less than growing more
+  colonies, but needs code that does not exist yet.
 - Moving picks a random direction, so agents can learn when to move but not where. There
   may be little skill to pass on. The pilot is there to find out.
 - Stage 1 adds one child to a settled colony. It does not show what happens when every

@@ -63,6 +63,7 @@ LADDER_WORLDS: dict[str, dict[str, float]] = {
 FOUNDER_FOOD = 10
 
 COLONY_FILENAME = "ladder_colony.json"
+CONFIG_FILENAME = "ladder_config.json"
 METADATA_FILENAME = "intrinsic_evolution_metadata.json"
 DEFAULT_AGES: tuple[int, ...] = (10, 25, 50, 100, 300)
 
@@ -73,7 +74,11 @@ DONOR_ROLES: tuple[str, ...] = (MOST_TRAINED, LEAST_TRAINED)
 
 @dataclass(frozen=True)
 class ColonySettings:
-    """Everything needed to rebuild a colony's config when its checkpoint is restored."""
+    """How to grow one colony.
+
+    The full simulation config this resolves to is saved beside it, so a restored
+    colony keeps the settings it grew with even if the defaults change later.
+    """
 
     world: str
     seed: int
@@ -158,6 +163,37 @@ NEWBORN_STARTS: dict[str, NewbornStart] = {
 }
 
 
+def write_colony_config(config: SimulationConfig, colony_dir: str | Path) -> None:
+    """Save every simulation setting a colony grows with."""
+    (Path(colony_dir) / CONFIG_FILENAME).write_text(json.dumps(config.to_dict(), indent=2), encoding="utf-8")
+
+
+def read_colony_config(colony_dir: str | Path) -> SimulationConfig:
+    """Return the simulation config a colony grew with, not today's defaults."""
+    path = Path(colony_dir) / CONFIG_FILENAME
+    if not path.is_file():
+        raise ValueError(f"{colony_dir} has no {CONFIG_FILENAME}, so its settings are unknown. Grow it again.")
+    return SimulationConfig.from_dict(json.loads(path.read_text(encoding="utf-8")))
+
+
+def _check_same_settings(host_dir: str | Path, donor_dir: str | Path) -> None:
+    """Raise if two colonies differ in anything but their world and seed."""
+    # Exploration at birth and colony length are run settings, so the simulation
+    # config does not hold them. Both shape what a parent has learned.
+    host_values, donor_values = (
+        {**read_colony_config(folder).to_dict(), **asdict(ColonySettings.read(folder))}
+        for folder in (host_dir, donor_dir)
+    )
+    expected = {"world", "seed", *(f"resources.{name}" for world in LADDER_WORLDS.values() for name in world)}
+    differing = sorted(
+        name
+        for name in host_values.keys() | donor_values.keys()
+        if name not in expected and host_values.get(name) != donor_values.get(name)
+    )
+    if differing:
+        raise ValueError(f"The two colonies grew with different settings: {', '.join(differing)}.")
+
+
 def run_donor_colony(settings: ColonySettings, output_dir: str | Path) -> IntrinsicEvolutionResult:
     """Grow one colony in which every birth starts cold, and keep its last checkpoint.
 
@@ -168,9 +204,11 @@ def run_donor_colony(settings: ColonySettings, output_dir: str | Path) -> Intrin
     if (output_dir / COLONY_FILENAME).exists():
         raise FileExistsError(f"{output_dir} already holds a colony. Use a new directory.")
     output_dir.mkdir(parents=True, exist_ok=True)
+    config = settings.build_config()
+    write_colony_config(config, output_dir)
     settings.write(output_dir)
     return IntrinsicEvolutionExperiment(
-        settings.build_config(),
+        config,
         IntrinsicEvolutionExperimentConfig(
             num_steps=settings.num_steps,
             snapshot_interval=settings.num_steps,
@@ -248,6 +286,8 @@ def _snapshot(newborn: Any) -> dict[str, Any]:
     """Return the newborn's totals so far. A dead newborn keeps what it had."""
     return {
         "food_gathered": float(newborn.food_gathered),
+        # The reward it trains on. Genes are fixed here, so every newborn is scored alike.
+        "reward": float(newborn.total_reward),
         "alive": bool(newborn.alive),
         "offspring": int(newborn.get_component("reproduction").offspring_created),
         "training_updates": training_updates(newborn),
@@ -294,6 +334,9 @@ def run_newborn(
     host, payload = _load_colony(host_dir)
     at_home = Path(host_dir).resolve() == Path(donor_dir).resolve()
     donor_colony, donor_payload = (host, payload) if at_home else _load_colony(donor_dir)
+    config = read_colony_config(host_dir)
+    if not at_home:
+        _check_same_settings(host_dir, donor_dir)
     donor_record = select_donors(donor_payload)[donor_role]
     del donor_payload
 
@@ -301,7 +344,6 @@ def run_newborn(
     set_key = f"{host.world}:{host.seed}:{donor_colony.world}:{donor_colony.seed}:{donor_role}"
     set_seed = zlib.crc32(set_key.encode("utf-8"))
 
-    config = host.build_config()
     colony_policy = host.build_policy()
     if newborn_epsilon is not None:
         colony_policy = replace(colony_policy, newborn_epsilon=newborn_epsilon)
