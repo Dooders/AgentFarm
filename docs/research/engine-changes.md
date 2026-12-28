@@ -11,6 +11,11 @@ they are listed because a follow-up changed behaviour.
 
 Dates are merge dates on `dev`.
 
+Pull requests into `dev` that carry `allow-fingerprint-change`, or that change
+guarded simulation, learning, checkpoint, or config files, must add a row to
+the table below. Pure refactors can opt out with the `no-engine-change-note`
+label. See [Continuous integration](../guides/continuous-integration.md).
+
 ## How to use this log
 
 1. Note the `dev` commit (or merge) each run used.

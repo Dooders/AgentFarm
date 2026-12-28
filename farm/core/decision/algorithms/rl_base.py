@@ -18,8 +18,8 @@ from .base import ActionAlgorithm
 from .observation_pack import (
     UnpackingExperience,
     copy_observation,
-    observations_bit_equal,
     pack_observation,
+    packed_observations_bit_equal,
     stored_observation,
     unpack_observation,
     unpack_observation_batch,
@@ -344,7 +344,7 @@ class PrioritizedReplayBuffer(ExperienceReplayBuffer):
                 f"observation shape {shape} does not match replay buffer shape {self._obs_shape}"
             )
 
-    def _maybe_alias_previous_next_state(self, index: int, state: np.ndarray) -> None:
+    def _maybe_alias_previous_next_state(self, index: int, packed_state: Any) -> None:
         """Share ``state`` as the previous transition's ``next_state`` when consecutive."""
         n = len(self.buffer)
         if n < 2 or self.max_size < 2:
@@ -358,8 +358,8 @@ class PrioritizedReplayBuffer(ExperienceReplayBuffer):
         previous_experience = self.buffer[previous]
         if previous_experience["done"]:
             return
-        previous_next = unpack_observation(stored_observation(previous_experience, "next_state"))
-        if not observations_bit_equal(previous_next, state):
+        previous_next = stored_observation(previous_experience, "next_state")
+        if not packed_observations_bit_equal(previous_next, packed_state):
             return
         self._next_aliased[previous] = True
         previous_experience["next_state"] = stored_observation(self.buffer[index], "state")
@@ -433,7 +433,7 @@ class PrioritizedReplayBuffer(ExperienceReplayBuffer):
         else:
             self.buffer.append(experience)
 
-        self._maybe_alias_previous_next_state(index, unpack_observation(packed_state))
+        self._maybe_alias_previous_next_state(index, packed_state)
         self.priorities[index] = priority
         self.position = (index + 1) % self.max_size
 
@@ -495,7 +495,8 @@ class PrioritizedReplayBuffer(ExperienceReplayBuffer):
         for idx in indices:
             entry = self.buffer[int(idx)]
             for key in extra_keys:
-                cast(list, batch[key]).append(entry[key])
+                if key in entry:
+                    cast(list, batch[key]).append(entry[key])
 
         # Convert lists to arrays (mirrors SimpleReplayBuffer behaviour)
         for key in extra_keys:
@@ -673,8 +674,9 @@ class PrioritizedReplayBuffer(ExperienceReplayBuffer):
         experiences = []
         for idx in indices:
             exp = self.buffer[idx]
+            raw_entry = exp.data if isinstance(exp, UnpackingExperience) else exp
             exp_copy = {}
-            for key, value in exp.items():
+            for key, value in raw_entry.items():
                 if key in ("state", "next_state"):
                     exp_copy[key] = unpack_observation(stored_observation(exp, key))
                 elif isinstance(value, (np.ndarray, torch.Tensor)):

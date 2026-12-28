@@ -25,6 +25,13 @@ _POS_ONE_BITS = np.uint32(0x3F800000)
 _UINT16_INDEX_LIMIT = 65_535
 _OBS_KEYS = frozenset({"state", "next_state"})
 _WORKSPACE = threading.local()
+# Conservative CPython/NumPy object overhead used only for the layout decision.
+_PACKED_OBJECT_OVERHEAD = 96
+_ARRAY_OBJECT_OVERHEAD = 128
+_EMPTY_ONES_MASK = np.empty(0, dtype=np.uint8)
+_EMPTY_UINT16_INDICES = np.empty(0, dtype=np.uint16)
+_EMPTY_UINT32_INDICES = np.empty(0, dtype=np.uint32)
+_EMPTY_SPARSE_VALUES = np.empty(0, dtype=np.float32)
 
 
 class _PackWorkspace:
@@ -151,6 +158,46 @@ def observations_bit_equal(left: np.ndarray, right: np.ndarray) -> bool:
     return bool(np.array_equal(left_bits, right_bits))
 
 
+def packed_observations_bit_equal(left: PackedObservation, right: PackedObservation) -> bool:
+    """Return whether two packed snapshots decode to identical float32 bits."""
+    if left is right:
+        return True
+    if left.shape != right.shape:
+        return False
+    if left.dense is not None and right.dense is not None:
+        return observations_bit_equal(left.dense, right.dense)
+    if left.dense is None and right.dense is None:
+        if not np.array_equal(left.ones_mask, right.ones_mask):
+            return False
+        if not np.array_equal(left.sparse_indices, right.sparse_indices):
+            return False
+        return observations_bit_equal(left.sparse_values, right.sparse_values)
+    return observations_bit_equal(unpack_observation(left), unpack_observation(right))
+
+
+def _retained_dense_bytes(payload_bytes: int) -> int:
+    """Estimate retained memory for a dense fallback snapshot."""
+    return int(payload_bytes) + _PACKED_OBJECT_OVERHEAD + _ARRAY_OBJECT_OVERHEAD
+
+
+def _retained_packed_bytes(payload_bytes: int) -> int:
+    """Estimate retained memory for a compact packed snapshot."""
+    return int(payload_bytes) + _PACKED_OBJECT_OVERHEAD + (3 * _ARRAY_OBJECT_OVERHEAD)
+
+
+def _dense_fallback(source: np.ndarray, shape: tuple[int, ...], index_dtype: np.dtype) -> PackedObservation:
+    """Store an owned dense snapshot without allocating unused packed arrays."""
+    empty_indices = _EMPTY_UINT16_INDICES if index_dtype == np.uint16 else _EMPTY_UINT32_INDICES
+    return PackedObservation(
+        shape=shape,
+        dtype=np.dtype(np.float32),
+        ones_mask=_EMPTY_ONES_MASK,
+        sparse_indices=empty_indices,
+        sparse_values=_EMPTY_SPARSE_VALUES,
+        dense=copy_observation(source),
+    )
+
+
 def pack_observation(value: np.ndarray | torch.Tensor | Any | PackedObservation) -> PackedObservation:
     """Pack an observation into an owned compact representation."""
     if isinstance(value, PackedObservation):
@@ -167,22 +214,15 @@ def pack_observation(value: np.ndarray | torch.Tensor | Any | PackedObservation)
     np.logical_or(workspace.is_one, workspace.is_pos_zero, out=workspace.sparse_mask)
     np.logical_not(workspace.sparse_mask, out=workspace.sparse_mask)
 
+    index_dtype = np.dtype(np.uint16 if count <= _UINT16_INDEX_LIMIT else np.uint32)
+    sparse_count = int(np.count_nonzero(workspace.sparse_mask))
+    packed_payload = ((count + 7) // 8) + (sparse_count * int(index_dtype.itemsize)) + (sparse_count * 4)
+    if _retained_packed_bytes(packed_payload) >= _retained_dense_bytes(int(source.nbytes)):
+        return _dense_fallback(source, shape, index_dtype)
+
     ones_mask = np.packbits(workspace.is_one)
-    index_dtype = np.uint16 if count <= _UINT16_INDEX_LIMIT else np.uint32
     sparse_indices = np.flatnonzero(workspace.sparse_mask).astype(index_dtype, copy=True)
     sparse_values = np.array(flat[workspace.sparse_mask], dtype=np.float32, copy=True)
-
-    packed_bytes = int(ones_mask.nbytes + sparse_indices.nbytes + sparse_values.nbytes)
-    if packed_bytes >= int(source.nbytes):
-        return PackedObservation(
-            shape=shape,
-            dtype=np.dtype(np.float32),
-            ones_mask=np.empty(0, dtype=np.uint8),
-            sparse_indices=np.empty(0, dtype=index_dtype),
-            sparse_values=np.empty(0, dtype=np.float32),
-            dense=copy_observation(source),
-        )
-
     return PackedObservation(
         shape=shape,
         dtype=np.dtype(np.float32),
@@ -229,7 +269,9 @@ def unpack_observation_batch(packed_observations: Iterable[PackedObservation]) -
     first = packed_list[0]
     batch = np.empty((len(packed_list), *first.shape), dtype=np.float32)
     for index, packed in enumerate(packed_list):
-        unpack_observation_into(packed, batch[index])
+        # ``batch[index]`` is a NumPy scalar when ``shape == ()``. Slice first so
+        # zero-dimensional observations stay writable array views.
+        unpack_observation_into(packed, batch[index : index + 1].reshape(packed.shape))
     return batch
 
 
