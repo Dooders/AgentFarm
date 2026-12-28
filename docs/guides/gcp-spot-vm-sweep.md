@@ -233,7 +233,7 @@ gcloud compute disks list
 
 ### Inheritance ladder: one command, CPU only
 
-[`scripts/ladder_cpu_run.sh`](https://github.com/Dooders/AgentFarm/blob/dev/scripts/ladder_cpu_run.sh)
+[`scripts/ladder_cpu_run.sh`](../../scripts/ladder_cpu_run.sh)
 does steps 1 to 7 for the
 [inheritance dose ladder](../research/experiments/intrinsic_evolution/inheritance_dose_ladder.md).
 It needs no SSH and no other file from the repository, so it can run from Cloud Shell:
