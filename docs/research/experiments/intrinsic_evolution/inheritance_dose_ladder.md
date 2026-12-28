@@ -61,6 +61,10 @@ skill hardly mattered. These values are a starting point, and the pilot may chan
 - 24 independent founders with 10 food each, and a population cap of 48.
 - Every gene at its default, with no mutation. `selection_pressure="none"`.
 - Newborn exploration at 0.2 for every start.
+- Control colonies (`--control-arm random`) seed each agent's action RNG from
+  the run seed and `agent_id`, so founders and newborns keep independent
+  streams. Checkpoints save that RNG state, so a resumed random-arm colony
+  matches an uninterrupted run.
 
 ## Stages
 
