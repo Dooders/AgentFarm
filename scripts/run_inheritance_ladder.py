@@ -53,12 +53,12 @@ from farm.runners.inheritance_ladder import (  # noqa: E402
     NEWBORN_STARTS,
     ColonySettings,
     append_record,
+    colony_status,
     read_records,
     record_key,
     run_donor_colony,
     run_newborn,
 )
-from farm.runners.intrinsic_evolution_checkpoint import read_checkpoint_meta  # noqa: E402
 from scripts.analyze_early_life_fitness import _find_db, food_offspring_pairs  # noqa: E402
 
 FOOD_CHECK_THRESHOLD = 0.3
@@ -69,19 +69,22 @@ def colony_dir(root: str | Path, world: str, seed: int) -> Path:
 
 
 def run_colonies(args: argparse.Namespace) -> int:
+    unfinished = 0
     for world in args.worlds:
         for seed in args.seeds:
             target = colony_dir(args.output_dir, world, seed)
             if args.dry_run:
                 print(f"colony {target}")
                 continue
-            if (target / COLONY_FILENAME).exists():
-                if read_checkpoint_meta(str(target)) is not None:
-                    print(f"done already: {target}")
-                    continue
+            status = colony_status(target)
+            if status in ("ready", "died_out"):
+                print(f"done already ({status}): {target}")
+                continue
+            if status == "unfinished":
                 if not args.restart_unfinished:
                     print(f"unfinished: {target} (pass --restart-unfinished to delete and rerun it)", file=sys.stderr)
-                    return 1
+                    unfinished += 1
+                    continue
                 shutil.rmtree(target)
             settings = ColonySettings(
                 world=world,
@@ -95,7 +98,7 @@ def run_colonies(args: argparse.Namespace) -> int:
             )
             result = run_donor_colony(settings, target)
             print(f"{target}: {result.final_population} agents after {result.num_steps_completed} steps")
-    return 0
+    return 1 if unfinished else 0
 
 
 def plan_newborns(args: argparse.Namespace) -> list[dict[str, Any]]:
@@ -127,9 +130,14 @@ def run_newborns(args: argparse.Namespace) -> int:
             print(" ".join(f"{name}={value}" for name, value in item.items()))
         print(f"{len(plan)} newborn runs")
         return 0
+    skipped: dict[Path, str] = {}
     for item in plan:
         host = colony_dir(args.colonies, item["host_world"], item["host_seed"])
         donor = colony_dir(args.colonies, item["donor_world"], item["donor_seed"])
+        unusable = {path: status for path in (host, donor) if (status := colony_status(path)) != "ready"}
+        if unusable:
+            skipped.update(unusable)
+            continue
         epsilon = args.newborn_epsilon
         if epsilon is None:
             epsilon = ColonySettings.read(host).newborn_epsilon
@@ -141,7 +149,10 @@ def run_newborns(args: argparse.Namespace) -> int:
         )
         append_record(output, record)
         print(f"{output.name}: {item['donor_world']} parent in {item['host_world']}, {item['start']}", flush=True)
-    return 0
+    for path, status in sorted(skipped.items()):
+        print(f"skipped every newborn that needs {path}: {status}", file=sys.stderr)
+    # A colony that died out is a result. One that is missing or unfinished is not.
+    return 0 if set(skipped.values()) <= {"died_out"} else 1
 
 
 def food_check(args: argparse.Namespace) -> int:
@@ -188,7 +199,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="Replace every agent's policy with a control. Use a separate --output-dir.",
     )
     colonies.add_argument(
-        "--restart-unfinished", action="store_true", help="Delete and rerun colonies that have no final checkpoint."
+        "--restart-unfinished", action="store_true", help="Delete and rerun colonies that were stopped before they ended."
     )
     colonies.set_defaults(run=run_colonies)
 

@@ -63,6 +63,7 @@ LADDER_WORLDS: dict[str, dict[str, float]] = {
 FOUNDER_FOOD = 10
 
 COLONY_FILENAME = "ladder_colony.json"
+METADATA_FILENAME = "intrinsic_evolution_metadata.json"
 DEFAULT_AGES: tuple[int, ...] = (10, 25, 50, 100, 300)
 
 MOST_TRAINED = "most_trained"
@@ -207,10 +208,28 @@ def select_donors(payload: dict[str, Any]) -> dict[str, dict[str, Any]]:
     return {MOST_TRAINED: ranked[0], LEAST_TRAINED: least}
 
 
+def colony_status(colony_dir: str | Path) -> str:
+    """Return ``"missing"``, ``"unfinished"``, ``"died_out"`` or ``"ready"``.
+
+    A run writes its metadata only when it ends by itself. One that was stopped
+    can leave a checkpoint from partway through, so a checkpoint alone does not
+    mean the colony is finished. ``"died_out"`` means it ended with fewer than the
+    two agents that donor selection needs.
+    """
+    colony_dir = Path(colony_dir)
+    if not (colony_dir / COLONY_FILENAME).is_file():
+        return "missing"
+    if not (colony_dir / METADATA_FILENAME).is_file():
+        return "unfinished"
+    metadata = json.loads((colony_dir / METADATA_FILENAME).read_text(encoding="utf-8"))
+    return "ready" if metadata["final_population"] >= 2 else "died_out"
+
+
 def _load_colony(colony_dir: str | Path) -> tuple[ColonySettings, dict[str, Any]]:
-    payload = load_checkpoint_payload(str(colony_dir))
+    status = colony_status(colony_dir)
+    payload = load_checkpoint_payload(str(colony_dir)) if status == "ready" else None
     if payload is None:
-        raise FileNotFoundError(f"No checkpoint in {colony_dir}. Did the colony die out, or not finish?")
+        raise ValueError(f"No finished colony to restore in {colony_dir} (status: {status}).")
     return ColonySettings.read(colony_dir), payload
 
 

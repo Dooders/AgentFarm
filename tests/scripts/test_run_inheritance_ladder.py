@@ -8,14 +8,23 @@ from pathlib import Path
 
 import pytest
 
-from farm.runners.inheritance_ladder import COLONY_FILENAME, NEWBORN_STARTS, ColonySettings, read_records
+from farm.runners.inheritance_ladder import (
+    COLONY_FILENAME,
+    METADATA_FILENAME,
+    NEWBORN_STARTS,
+    ColonySettings,
+    read_records,
+)
 from scripts import run_inheritance_ladder as script
 
 
-def _colony(root: Path, world: str = "patchy", seed: int = 1) -> Path:
+def _colony(root: Path, world: str = "patchy", seed: int = 1, *, survivors: int | None = 30) -> Path:
+    """Write a colony's files. ``survivors=None`` leaves it unfinished."""
     target = script.colony_dir(root, world, seed)
     target.mkdir(parents=True)
     ColonySettings(world=world, seed=seed).write(target)
+    if survivors is not None:
+        (target / METADATA_FILENAME).write_text(json.dumps({"final_population": survivors}), encoding="utf-8")
     return target
 
 
@@ -76,8 +85,20 @@ def test_finished_newborns_are_skipped_on_a_second_run(tmp_path, monkeypatch):
     assert calls == ["cold", "dose_1", "cold"]
 
 
+def test_newborns_skip_colonies_that_cannot_be_used(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(script, "run_newborn", pytest.fail)
+    _colony(tmp_path / "colonies", survivors=0)
+    base = ["--worlds", "patchy", "--starts", "cold"]
+
+    # Dying out is a result, so the command still succeeds.
+    assert script.main(_newborn_args(tmp_path, *base, "--seeds", "1")) == 0
+    assert "died_out" in capsys.readouterr().err
+    assert script.main(_newborn_args(tmp_path, *base, "--seeds", "1", "2")) == 1
+    assert "missing" in capsys.readouterr().err
+
+
 def test_unfinished_colony_is_kept_unless_asked_to_restart(tmp_path, monkeypatch, capsys):
-    target = _colony(tmp_path)
+    target = _colony(tmp_path, survivors=None)
     (target / "partial.db").write_text("x", encoding="utf-8")
     started = []
 
@@ -86,20 +107,23 @@ def test_unfinished_colony_is_kept_unless_asked_to_restart(tmp_path, monkeypatch
         num_steps_completed = 10
 
     monkeypatch.setattr(script, "run_donor_colony", lambda settings, path: started.append(path) or _Result())
-    base = ["colonies", "--output-dir", str(tmp_path), "--worlds", "patchy", "--seeds", "1"]
+    base = ["colonies", "--output-dir", str(tmp_path), "--worlds", "patchy", "--seeds", "1", "2"]
 
+    # The unfinished colony is left alone, and the other seed still runs.
     assert script.main(base) == 1
     assert "--restart-unfinished" in capsys.readouterr().err
-    assert (target / "partial.db").exists() and not started
+    assert (target / "partial.db").exists()
+    assert started == [script.colony_dir(tmp_path, "patchy", 2)]
 
+    started.clear()
     assert script.main([*base, "--restart-unfinished"]) == 0
-    assert started == [target]
+    assert started[0] == target
     assert not (target / "partial.db").exists()
 
 
-def test_finished_colony_is_left_alone(tmp_path, monkeypatch, capsys):
-    _colony(tmp_path)
-    monkeypatch.setattr(script, "read_checkpoint_meta", lambda _path: object())
+@pytest.mark.parametrize("survivors", [0, 30])
+def test_finished_colony_is_left_alone(tmp_path, monkeypatch, capsys, survivors):
+    _colony(tmp_path, survivors=survivors)
     monkeypatch.setattr(script, "run_donor_colony", pytest.fail)
 
     assert script.main(["colonies", "--output-dir", str(tmp_path), "--worlds", "patchy", "--seeds", "1"]) == 0

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from types import SimpleNamespace
+from unittest.mock import patch
 
 import gymnasium
 import numpy as np
@@ -24,6 +25,7 @@ from farm.runners.intrinsic_evolution_experiment import IntrinsicEvolutionPolicy
 
 STATE_DIM = 8
 N_ACTIONS = 4
+BATCH_SIZE = 16
 
 requires_tianshou = pytest.mark.skipif(not TIANSHOU_AVAILABLE, reason="Tianshou required for live DQN modules")
 
@@ -35,7 +37,7 @@ def _agent(agent_id: str, seed: int) -> SimpleNamespace:
         agent=SimpleNamespace(agent_id=agent_id),
         action_space=gymnasium.spaces.Discrete(N_ACTIONS),
         observation_space=gymnasium.spaces.Box(low=-1, high=1, shape=(STATE_DIM,)),
-        config=DecisionConfig(algorithm_type="dqn"),
+        config=DecisionConfig(algorithm_type="dqn", rl_batch_size=BATCH_SIZE),
     )
     return SimpleNamespace(agent_id=agent_id, behavior=SimpleNamespace(decision_module=module))
 
@@ -59,10 +61,13 @@ def _move_weights(agent, seed: int) -> None:
 def _train(agent, steps: int = 48) -> None:
     algorithm = _algorithm(agent)
     rng = np.random.default_rng(0)
-    for _ in range(steps):
-        state, next_state = rng.normal(size=(2, STATE_DIM)).astype(np.float32)
-        algorithm.store_experience(state, int(rng.integers(N_ACTIONS)), float(rng.normal()), next_state, False)
-        algorithm.train({})
+    # The learner logs a failed update and carries on. Here a failure is an error.
+    with patch("farm.core.decision.algorithms.tianshou.logger") as learner_log:
+        for _ in range(steps):
+            state, next_state = rng.normal(size=(2, STATE_DIM)).astype(np.float32)
+            algorithm.store_experience(state, int(rng.integers(N_ACTIONS)), float(rng.normal()), next_state, False)
+            algorithm.train({})
+    assert not learner_log.warning.called, learner_log.warning.call_args_list[0]
 
 
 def _adam_tensors(agent) -> list[torch.Tensor]:

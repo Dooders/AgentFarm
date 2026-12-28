@@ -18,6 +18,7 @@ from farm.runners.inheritance_ladder import (
     NEWBORN_STARTS,
     ColonySettings,
     append_record,
+    colony_status,
     donor_training_updates,
     read_records,
     record_key,
@@ -156,8 +157,23 @@ def test_newborn_run_rejects_unknown_roles_starts_and_lengths(tmp_path):
         run_newborn(tmp_path, tmp_path, MOST_TRAINED, "warm")
     with pytest.raises(ValueError, match="steps"):
         run_newborn(tmp_path, tmp_path, MOST_TRAINED, "cold", steps=0)
-    with pytest.raises(FileNotFoundError, match="No checkpoint"):
+    with pytest.raises(ValueError, match="status: missing"):
         run_newborn(tmp_path, tmp_path, MOST_TRAINED, "cold")
+
+
+def test_colony_status_tells_stopped_extinct_and_ready_apart(tmp_path):
+    metadata = tmp_path / ladder.METADATA_FILENAME
+    assert colony_status(tmp_path) == "missing"
+
+    _settings("patchy").write(tmp_path)
+    # A run that was stopped can leave a checkpoint behind.
+    (tmp_path / "intrinsic_evolution_checkpoint.json").write_text("{}", encoding="utf-8")
+    assert colony_status(tmp_path) == "unfinished"
+
+    metadata.write_text(json.dumps({"final_population": 1}), encoding="utf-8")
+    assert colony_status(tmp_path) == "died_out"
+    metadata.write_text(json.dumps({"final_population": 2}), encoding="utf-8")
+    assert colony_status(tmp_path) == "ready"
 
 
 def test_records_round_trip_and_skip_a_line_cut_short(tmp_path):
@@ -201,6 +217,7 @@ def test_colony_keeps_a_final_checkpoint_with_birth_networks(colonies, tmp_path)
 
     assert payload is not None
     assert payload["logical_step"] == COLONY_STEPS
+    assert colony_status(colonies["patchy"]) == "ready"
     assert max(donor_training_updates(agent) for agent in payload["agents"]) > 0
     for agent in payload["agents"]:
         birth = agent["birth_policy_state"]
@@ -240,6 +257,35 @@ def test_colony_logs_every_birth_as_a_cold_start(colonies):
         assert row["parent_age"] >= 0
         assert row["parent_training_updates"] >= 0
         assert row["child_generation"] >= 1
+
+
+@requires_tianshou
+@pytest.mark.ml
+def test_colony_stopped_partway_is_not_used(monkeypatch, tmp_path):
+    from farm.runners import intrinsic_evolution_experiment as experiment_module
+
+    run_simulation = experiment_module.run_simulation
+
+    def _stop_partway(*args, **kwargs):
+        on_step_end = kwargs["on_step_end"]
+
+        def _on_step_end(environment, step):
+            on_step_end(environment, step)
+            if step == 3:
+                raise KeyboardInterrupt
+
+        return run_simulation(*args, **{**kwargs, "on_step_end": _on_step_end})
+
+    monkeypatch.setattr(experiment_module, "run_simulation", _stop_partway)
+    # Checkpoint every step, as a stop signal would at the step it arrives.
+    monkeypatch.setattr(IntrinsicEvolutionExperimentConfig, "resolved_checkpoint_interval", lambda _self: 1)
+    with pytest.raises(KeyboardInterrupt):
+        run_donor_colony(_settings("spread"), tmp_path / "stopped")
+
+    assert load_checkpoint_payload(str(tmp_path / "stopped"))["logical_step"] == 4
+    assert colony_status(tmp_path / "stopped") == "unfinished"
+    with pytest.raises(ValueError, match="status: unfinished"):
+        run_newborn(tmp_path / "stopped", tmp_path / "stopped", MOST_TRAINED, "cold")
 
 
 @requires_tianshou
