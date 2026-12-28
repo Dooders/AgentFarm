@@ -451,6 +451,22 @@ config = ObservationConfig(
 )
 ```
 
+### Opt-in channels
+
+By default an agent cannot see its own food. Two more channels can be listed by name to change that. Neither is in the default set or the global registry.
+
+| Channel | Value | Range |
+|---|---|---|
+| `SELF_RESOURCES` | `level / (level + 10)` for the agent's own food level | 0 with no food, 0.5 at 10, approaches 1 |
+| `SELF_STARVATION` | starvation counter divided by `starvation_threshold` | 0 while the agent has food, 1 at the step it starves |
+
+Each value fills its whole `(2R+1, 2R+1)` plane, so the network does not have to find it in one cell.
+
+```yaml
+observation:
+  channels: ["SELF_HP", "ALLIES_HP", "ENEMIES_HP", "RESOURCES", "VISIBILITY", "KNOWN_EMPTY", "SELF_RESOURCES", "SELF_STARVATION"]
+```
+
 ### Compact indices
 
 The resolved list becomes a compact `ChannelRegistry` view. Channel `i` in that list is tensor index `i`, so observation tensors have shape `(C, 2R+1, 2R+1)` with indices `0..C-1`. The order of a custom list is the tensor channel order; it does not have to follow global registry order.
@@ -461,7 +477,7 @@ The resolved list becomes a compact `ChannelRegistry` view. Channel `i` in that 
 
 - a non-empty list when channels are provided
 - unique names
-- names that are currently registered
+- names that are currently registered, or opt-in channels
 
 An empty list, a duplicate name, or an unknown name raises `ValueError`. Agents whose perception layout does not match the run's resolved list are rejected when they are added.
 

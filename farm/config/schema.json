@@ -540,7 +540,7 @@
             "null"
           ],
           "default": null,
-          "description": "Observation channels enabled for a run. None uses every registered channel in registry order. Resolved at environment creation and fixed for the whole run.",
+          "description": "Observation channels enabled for a run. None uses the six default active channels (SELF_HP, ALLIES_HP, ENEMIES_HP, RESOURCES, VISIBILITY, KNOWN_EMPTY). SELF_RESOURCES and SELF_STARVATION are available by name but off by default. Resolved at environment creation and fixed for the whole run.",
           "items": {
             "type": "string"
           }

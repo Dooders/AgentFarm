@@ -695,6 +695,17 @@ DEFAULT_OBSERVATION_CHANNELS: Tuple[str, ...] = (
 )
 DEFAULT_NUM_OBSERVATION_CHANNELS = len(DEFAULT_OBSERVATION_CHANNELS)
 
+# Channels a run can enable by name in ``observation.channels`` that are kept
+# out of the global registry. Registering them there would move NUM_CHANNELS
+# and give direct AgentObservation callers planes they never asked for.
+# Filled by ``_register_opt_in_channels``.
+_OPT_IN_CHANNEL_HANDLERS: dict[str, ChannelHandler] = {}
+
+
+def opt_in_channel_names() -> list[str]:
+    """Return channels that only exist in runs that list them in ``observation.channels``."""
+    return list(_OPT_IN_CHANNEL_HANDLERS)
+
 # GOAL and LANDMARKS have handlers, but the live environment has no producer
 # unless a world source is configured on the run.
 _CHANNEL_WORLD_SOURCE_ATTRS: Dict[str, Tuple[str, ...]] = {
@@ -872,8 +883,8 @@ def resolve_observation_channels(channels: Optional[Sequence[str]] = None) -> Li
 
     ``None`` means the six default active channels
     (``DEFAULT_OBSERVATION_CHANNELS``). A provided list must be non-empty,
-    unique, and contain only registered names. The returned order is the
-    compact index order ``0..C-1``. The global registry remains at 13 channels.
+    unique, and contain only registered or opt-in names. The returned order is
+    the compact index order ``0..C-1``. The global registry remains at 13 channels.
     """
     registered = registered_channel_names()
     if channels is None:
@@ -884,7 +895,7 @@ def resolve_observation_channels(channels: Optional[Sequence[str]] = None) -> Li
         raise ValueError("observation.channels must be a non-empty list of registered channel names")
 
     seen = set()
-    registered_set = set(registered)
+    registered_set = {*registered, *_OPT_IN_CHANNEL_HANDLERS}
     for name in resolved:
         if name in seen:
             raise ValueError(f"observation.channels contains duplicate channel '{name}'")
@@ -897,9 +908,12 @@ def resolve_observation_channels(channels: Optional[Sequence[str]] = None) -> Li
 def build_channel_registry(channel_names: Sequence[str]) -> ChannelRegistry:
     """Build a compact registry view with indices ``0..C-1`` for ``channel_names``."""
     source = get_channel_registry()
+    registered = set(registered_channel_names(source))
     view = ChannelRegistry()
     for index, name in enumerate(channel_names):
-        view.register(source.get_handler(name), index)
+        # A custom channel registered under an opt-in name takes precedence.
+        opt_in = None if name in registered else _OPT_IN_CHANNEL_HANDLERS.get(name)
+        view.register(opt_in if opt_in is not None else source.get_handler(name), index)
     return view
 
 
@@ -949,6 +963,89 @@ class SelfHPHandler(ChannelHandler):
 
         # Use sparse storage utility method for consistent handling
         self._safe_store_sparse_point(observation, channel_idx, R, R, float(self_hp01))
+
+
+# Food level at which SELF_RESOURCES reads 0.5.
+SELF_RESOURCES_HALF_LEVEL = 10.0
+
+
+class SelfResourceHandler(ChannelHandler):
+    """
+    Base for opt-in channels that show an agent one number about its own food.
+
+    The value fills the whole plane. A single center cell, as SELF_HP uses, is
+    one input among thousands after the network flattens the window.
+
+    Data source: the resource component of ``agent_object`` from kwargs. Without
+    one the plane stays zero.
+    Channel behavior: INSTANT (overwritten each tick)
+    """
+
+    def __init__(self, name: str):
+        """Initialize the handler as an INSTANT channel called ``name``."""
+        super().__init__(name, ChannelBehavior.INSTANT)
+
+    def value(self, resource: Any) -> float:
+        """Return the channel value in [0, 1] for a resource component."""
+        raise NotImplementedError
+
+    def process(
+        self,
+        observation: torch.Tensor,
+        channel_idx: int,
+        config: ObservationConfig,
+        agent_world_pos: tuple[int, int],
+        **kwargs,
+    ) -> None:
+        """Fill the plane with this agent's value."""
+        get_component = getattr(kwargs.get("agent_object"), "get_component", None)
+        resource = get_component("resource") if callable(get_component) else None
+        if resource is None:
+            return
+        plane = torch.full(
+            config.get_local_observation_size(),
+            min(1.0, max(0.0, self.value(resource))),
+            dtype=config.torch_dtype,
+            device=config.device,
+        )
+        self._store_layer_plane(observation, channel_idx, plane)
+
+
+class SelfResourcesHandler(SelfResourceHandler):
+    """
+    Handler for the agent's own food level.
+
+    The value is ``level / (level + SELF_RESOURCES_HALF_LEVEL)``: 0 with no food,
+    0.5 at the half level, and never saturated, so small changes near empty stay
+    visible without choosing a maximum.
+    """
+
+    def __init__(self):
+        """Initialize the SELF_RESOURCES handler."""
+        super().__init__("SELF_RESOURCES")
+
+    def value(self, resource: Any) -> float:
+        """Return the food level squashed into [0, 1)."""
+        level = max(0.0, float(resource.level))
+        return level / (level + SELF_RESOURCES_HALF_LEVEL)
+
+
+class SelfStarvationHandler(SelfResourceHandler):
+    """
+    Handler for how close the agent is to starving.
+
+    The value is the share of ``starvation_threshold`` already used up: 0 while
+    the agent has food, 1 at the step it dies.
+    """
+
+    def __init__(self):
+        """Initialize the SELF_STARVATION handler."""
+        super().__init__("SELF_STARVATION")
+
+    def value(self, resource: Any) -> float:
+        """Return the starvation counter as a share of its limit."""
+        threshold = float(resource.config.starvation_threshold)
+        return float(resource.starvation_counter) / threshold if threshold > 0 else 0.0
 
 
 class AlliesHPHandler(ChannelHandler):
@@ -1608,8 +1705,15 @@ def _register_core_channels():
     register_channel(LandmarkHandler(), 12)
 
 
+def _register_opt_in_channels():
+    """Make the opt-in channels available to ``observation.channels``."""
+    for handler in (SelfResourcesHandler(), SelfStarvationHandler()):
+        _OPT_IN_CHANNEL_HANDLERS[handler.name] = handler
+
+
 # Register core channels on import
 _register_core_channels()
+_register_opt_in_channels()
 
 
 # Backward compatibility enum

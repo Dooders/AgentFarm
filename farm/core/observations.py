@@ -390,8 +390,9 @@ class ObservationConfig(BaseModel):
         description=(
             "Observation channels enabled for a run. None uses the six default "
             "active channels (SELF_HP, ALLIES_HP, ENEMIES_HP, RESOURCES, "
-            "VISIBILITY, KNOWN_EMPTY). Resolved at environment creation and "
-            "fixed for the whole run."
+            "VISIBILITY, KNOWN_EMPTY). SELF_RESOURCES and SELF_STARVATION are "
+            "available by name but off by default. Resolved at environment "
+            "creation and fixed for the whole run."
         ),
     )
     goal_world_pos: Optional[Tuple[int, int]] = Field(
