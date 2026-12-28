@@ -25,6 +25,7 @@ All workflows live under [`.github/workflows/`](../../.github/workflows/). Runne
 | Workflow | File | Triggers | Purpose |
 |----------|------|----------|---------|
 | `tests` | `tests.yml` | push / PR to `main`, `dev` | Python/OS matrix, packaging smoke, API smoke, editor Jest, Ruff + lock check, mypy, docs links, cross-commit simulation fingerprint |
+| `engine-changes-check` | `engine-changes-check.yml` | PR to `dev` (`opened`, `synchronize`, `reopened`, `labeled`, `unlabeled`, `edited`) | Require a new row in `docs/research/engine-changes.md` when a PR changes comparability |
 | `Deterministic Simulation Check` | `deterministic-simulation.yml` | push / PR to `main`, `dev`; manual | Component, cross-process, and CLI determinism checks |
 | `Evolution Regression` | `evolution-regression.yml` | push / PR to `main`, `dev` (path-scoped); weekly Mon 08:00 UTC; manual | Threshold-based regression checks for the evolution optimizer |
 | `Reproduce consensus experiment` | `reproduce-consensus.yml` | push / PR touching `farm/experiments/consensus/**`, `farm/provenance/**`, `run_experiment.py` | Run, notarize, re-run, and byte-compare the consensus experiment |
@@ -64,6 +65,21 @@ Runs on Python 3.11 with `PYTHONHASHSEED=0` and a 20-minute job timeout:
 4. Upload `fingerprint-head.json` and `fingerprint-base.json`.
 
 A pull request that intentionally changes simulation results can carry the `allow-fingerprint-change` label. The job reads the pull request's current labels from the API, so adding the label and re-running the failed `fingerprint` job is enough; a re-run does not reuse a stale event payload. After that labeled change merges, the push comparison on `dev` or `main` still uploads reports but does not fail the gate.
+
+### `engine-changes-check`
+
+Runs on pull requests targeting `dev` only (not `dev` → `main` release PRs). Uses stdlib Python and `git diff`; no package install. The job reads the pull request's current labels and body from the API.
+
+The check fails unless [docs/research/engine-changes.md](../research/engine-changes.md) gains a new `| ... |` table row when either of these is true:
+
+1. **Hard requirement:** the PR has the `allow-fingerprint-change` label. There is no opt-out; a fingerprint-changing PR always affects result comparability.
+2. **Guarded paths:** the PR changes production files under `farm/core/` or `farm/config/`, or a checkpoint runner matching `farm/runners/*checkpoint*`. Markdown under those trees, plus `farm/core/visualization.py` and `farm/core/analysis.py`, are excluded so GUI and analysis-only edits stay quiet. Tests, docs, scripts, charts, and benchmarks are not guarded.
+
+A guarded-path PR can opt out without adding a row by applying the `no-engine-change-note` label, or by putting `<!-- no-engine-change-note -->` in the PR body. Use that for pure refactors and same-results cleanups. Adding or removing either label re-runs the workflow.
+
+Editing existing prose in the log does not satisfy the check; the table must gain a data row. The failure output names the triggering files or label, shows the table format, and repeats the opt-out instructions.
+
+This job is not currently aggregated into the required `python` gate.
 
 ### `Deterministic Simulation Check` steps
 
@@ -106,6 +122,7 @@ Branch protection is enforced by the repository ruleset **Protect main and dev**
 Because `python` is a gate job, the required pytest legs, `lint`, `docs-links`, `package`, and `fingerprint` all block merges without a ruleset change. The following still do **not** block and should be added to the ruleset's required checks by a repository admin:
 
 - `deterministic-test` (from `Deterministic Simulation Check`)
+- `engine-changes-check` (from `engine-changes-check`; PRs into `dev` only)
 - `pip-audit (3.11)` and `pip-audit (3.12)` (from `security`, path-filtered so they only appear on dependency changes)
 
 ```bash
@@ -175,7 +192,7 @@ Local equivalents are listed in [AGENTS.md](../../AGENTS.md) and [Development se
 
 Ordered by impact.
 
-1. **Ruleset still lists only `python` and `js-ui`.** `deterministic-test` and `pip-audit` can fail without blocking. Requires admin access; see [Merge gating](#merge-gating).
+1. **Ruleset still lists only `python` and `js-ui`.** `deterministic-test`, `engine-changes-check`, and `pip-audit` can fail without blocking. Requires admin access; see [Merge gating](#merge-gating).
 2. **Type checking is informational.** The mypy baseline is roughly 400 errors across `farm/core`, `farm/api`, `farm/config`. Burn it down module by module, then drop `continue-on-error` from `typecheck`.
 3. **`ruff format --check` is not enforced.** Roughly 70% of files would be reformatted; adopt in one formatting commit, then add the check to `lint`.
 4. **Informational matrix legs have no history.** 3.13, Windows and macOS legs may fail silently behind `continue-on-error`; review them periodically and promote a leg to required once it is reliably green.

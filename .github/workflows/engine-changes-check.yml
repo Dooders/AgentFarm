@@ -1,0 +1,49 @@
+name: engine-changes-check
+
+# Keep docs/research/engine-changes.md in sync with PRs into dev.
+# Release PRs (dev -> main) are out of scope: this workflow only targets dev.
+on:
+  pull_request:
+    branches: [dev]
+    types: [opened, synchronize, reopened, labeled, unlabeled, edited]
+
+permissions:
+  contents: read
+  pull-requests: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  engine-changes-check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.11"
+      - name: Fetch pull request base
+        run: |
+          git fetch --no-tags origin "${{ github.base_ref }}"
+          base_sha="${{ github.event.pull_request.base.sha }}"
+          if ! git cat-file -e "${base_sha}^{commit}"; then
+            git fetch --no-tags origin "$base_sha"
+          fi
+      - name: Check engine-changes log
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          # Read labels and body from the API so a re-run after labeling does
+          # not reuse a stale event payload (same approach as the fingerprint job).
+          gh api "repos/${GITHUB_REPOSITORY}/pulls/${PR_NUMBER}" --jq '.body // ""' > "$RUNNER_TEMP/pr-body.md"
+          gh api "repos/${GITHUB_REPOSITORY}/issues/${PR_NUMBER}/labels" --jq '.[].name' > "$RUNNER_TEMP/pr-labels.txt"
+          python scripts/ci/check_engine_changes_log.py \
+            --base "$BASE_SHA" \
+            --pr-body-file "$RUNNER_TEMP/pr-body.md" \
+            --labels-file "$RUNNER_TEMP/pr-labels.txt"
