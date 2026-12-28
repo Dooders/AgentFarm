@@ -10,8 +10,9 @@ Issue #1327 adds an optional ``learning_pooled`` arm that trains the same
 DQN with 4x4 spatial average pooling enabled.
 
 Issue #1345 asks why learning loses to weights_only. Rewards are split by greedy
-and exploratory decisions, successful gathers are counted next to gather
-choices, learning is paired against every control, and an optional
+and exploratory decisions and, for every arm, by decisions and off-turn deaths.
+Successful gathers are counted next to gather choices, learning is paired
+against every control, and an optional
 ``learning_prior`` arm adds the chromosome prior to the greedy score.
 
     PYTHONHASHSEED=0 python -m scripts.evaluate_dqn_learning --seeds 42,7 --steps 40
@@ -78,6 +79,10 @@ SUMMARY_KEYS = (
     "move_rate",
     "gather_rate",
     "mean_alive_resources",
+    "mean_decision_reward",
+    "off_turn_deaths",
+    "reward_from_decisions",
+    "reward_from_off_turn_deaths",
     "greedy_decision_rate",
     "mean_reward_greedy",
     "mean_reward_exploratory",
@@ -167,8 +172,10 @@ class ArmRecorder:
     entropies: list[float] = field(default_factory=list)
     rewards: list[float] = field(default_factory=list)
     reward_steps: list[int] = field(default_factory=list)
-    # One entry per reward: True greedy, False exploratory, None when the arm
-    # does not choose by epsilon-greedy or no decision led to the reward.
+    # One entry per reward. ``reward_from_decision`` is False for an off-turn
+    # death. ``reward_greedy`` is True greedy, False exploratory, None when the
+    # arm does not choose by epsilon-greedy or no decision led to the reward.
+    reward_from_decision: list[bool] = field(default_factory=list)
     reward_greedy: list[bool | None] = field(default_factory=list)
     pending_greedy: dict[str, bool | None] = field(default_factory=dict)
     gathers_executed: int = 0
@@ -216,6 +223,7 @@ class ArmRecorder:
         self.reward_steps.append(int(self.current_step))
         # Popping means an off-turn death, which stores a reward without a new
         # decision, is not credited to the agent's previous choice.
+        self.reward_from_decision.append(str(agent_id) in self.pending_greedy)
         self.reward_greedy.append(self.pending_greedy.pop(str(agent_id), None))
 
     def record_gather(self, action_result: Any) -> None:
@@ -380,6 +388,23 @@ def split_reward_by_choice(
     }
 
 
+def split_reward_by_source(rewards: Sequence[float], from_decision: Sequence[bool]) -> dict[str, float | int | None]:
+    """Split ``mean_step_reward`` into what decisions and off-turn deaths each add.
+
+    ``reward_from_decisions + reward_from_off_turn_deaths`` equals the mean over
+    all rewards. ``mean_decision_reward`` averages over decisions only.
+    """
+    decided = [reward for reward, flag in zip(rewards, from_decision) if flag]
+    died = [reward for reward, flag in zip(rewards, from_decision) if not flag]
+    total = len(decided) + len(died)
+    return {
+        "mean_decision_reward": _mean(decided) if decided else None,
+        "off_turn_deaths": len(died),
+        "reward_from_decisions": float(sum(decided) / total) if total else None,
+        "reward_from_off_turn_deaths": float(sum(died) / total) if total else None,
+    }
+
+
 def _action_counts(indices: Sequence[int], names: Sequence[str]) -> dict[str, int]:
     counts = {name: 0 for name in names}
     for index in indices:
@@ -413,8 +438,10 @@ def collect_run_metrics(
     last_start = max(1, int(completed_steps) - LAST_WINDOW_STEPS + 1)
     last_window = [index for index, step in enumerate(recorder.reward_steps) if int(step) >= last_start]
     last_rewards = [recorder.rewards[index] for index in last_window]
-    # Pad so recorders filled without greedy flags still line up with rewards.
-    greedy_flags = recorder.reward_greedy + [None] * (len(recorder.rewards) - len(recorder.reward_greedy))
+    # Pad so recorders filled without flags still line up with rewards.
+    unflagged = len(recorder.rewards) - len(recorder.reward_greedy)
+    greedy_flags = recorder.reward_greedy + [None] * unflagged
+    from_decision = recorder.reward_from_decision + [True] * unflagged
     move_count = int(action_counts.get("move", 0))
     gather_count = int(action_counts.get("gather", 0))
     return {
@@ -452,6 +479,7 @@ def collect_run_metrics(
         "gather_rate": float(gather_count / n_decisions) if n_decisions else 0.0,
         "gather_per_move": float(gather_count / move_count) if move_count else 0.0,
         "mean_alive_resources": _mean([float(getattr(a, "resource_level", 0.0) or 0.0) for a in alive]),
+        **split_reward_by_source(recorder.rewards, from_decision),
         **split_reward_by_choice(recorder.rewards, greedy_flags),
         **split_reward_by_choice(last_rewards, [greedy_flags[index] for index in last_window], "_last_100"),
         "gather_success_count": int(recorder.gather_successes),
@@ -696,9 +724,10 @@ def _cell(metric: dict[str, float], width: int, digits: int) -> str:
 
 
 def _format_diagnostics(report: dict[str, Any], arms: Sequence[str]) -> list[str]:
-    """Lines for the #1345 split: greedy vs exploratory reward, gather success, and controls."""
+    """Lines for the #1345 splits: reward source, greedy vs exploratory, gather success, and controls."""
     header = (
-        f"{'arm':<16} {'greedy':>8} {'r_greedy':>9} {'r_expl':>9} "
+        f"{'arm':<16} {'r_decide':>9} {'deaths':>7} {'+decide':>8} {'+death':>8} "
+        f"{'greedy':>8} {'r_greedy':>9} {'r_expl':>9} "
         f"{'gr_100':>8} {'r_gr_100':>9} {'r_ex_100':>9} {'gath_ok':>8} {'food':>8}"
     )
     lines = ["", header]
@@ -707,7 +736,9 @@ def _format_diagnostics(report: dict[str, Any], arms: Sequence[str]) -> list[str
         if not row:
             continue
         lines.append(
-            f"{arm:<16} {_cell(row['greedy_decision_rate'], 8, 3)} {_cell(row['mean_reward_greedy'], 9, 4)} "
+            f"{arm:<16} {_cell(row['mean_decision_reward'], 9, 4)} {_cell(row['off_turn_deaths'], 7, 1)} "
+            f"{_cell(row['reward_from_decisions'], 8, 4)} {_cell(row['reward_from_off_turn_deaths'], 8, 4)} "
+            f"{_cell(row['greedy_decision_rate'], 8, 3)} {_cell(row['mean_reward_greedy'], 9, 4)} "
             f"{_cell(row['mean_reward_exploratory'], 9, 4)} {_cell(row['greedy_decision_rate_last_100'], 8, 3)} "
             f"{_cell(row['mean_reward_greedy_last_100'], 9, 4)} "
             f"{_cell(row['mean_reward_exploratory_last_100'], 9, 4)} "

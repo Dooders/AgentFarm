@@ -40,6 +40,7 @@ from scripts.evaluate_dqn_learning import (
     sample_control_action,
     shannon_entropy,
     split_reward_by_choice,
+    split_reward_by_source,
 )
 
 
@@ -419,13 +420,25 @@ def test_rewards_are_credited_to_the_decision_that_earned_them():
     # A second reward with no new decision is an off-turn death.
     recorder.record_reward(-1.0, "a")
     assert recorder.reward_greedy == [False, True, None]
+    assert recorder.reward_from_decision == [True, True, False]
 
 
-def test_control_arms_have_no_greedy_flag():
+def test_control_arms_split_deaths_but_have_no_greedy_flag():
     recorder = ArmRecorder(arm="weights_only")
     _decide(recorder, "a", True)
     recorder.record_reward(0.2, "a")
-    assert recorder.reward_greedy == [None]
+    recorder.record_reward(-10.0, "a")
+    assert recorder.reward_greedy == [None, None]
+    assert recorder.reward_from_decision == [True, False]
+
+
+def test_split_reward_by_source_adds_up_to_the_mean():
+    rewards = [0.2, 0.4, -10.0]
+    split = split_reward_by_source(rewards, [True, True, False])
+    assert split["mean_decision_reward"] == pytest.approx(0.3)
+    assert split["off_turn_deaths"] == 1
+    assert split["reward_from_decisions"] + split["reward_from_off_turn_deaths"] == pytest.approx(np.mean(rewards))
+    assert split_reward_by_source([], [])["mean_decision_reward"] is None
 
 
 def test_gather_success_counts_takes_not_choices():
@@ -491,3 +504,7 @@ def test_prior_arm_sets_prior_strength_without_leaking():
         assert 0.0 <= metrics["greedy_decision_rate"] <= 1.0
         assert metrics["food_gathered"] >= 0.0
         assert metrics["gather_success_count"] <= metrics["gather_count"]
+        assert metrics["off_turn_deaths"] == metrics["replay_stores"] - metrics["n_decisions"]
+        assert metrics["reward_from_decisions"] + metrics["reward_from_off_turn_deaths"] == pytest.approx(
+            metrics["mean_step_reward"]
+        )
