@@ -106,13 +106,16 @@ def test_genes_vary_when_none_are_fixed():
     assert len(_values(_children(founders), "batch_size")) > 1
 
 
-def test_fixed_batch_size_reaches_the_live_replay_batch():
+def test_fixed_genes_reach_the_live_learner_settings():
+    fixed_genes = ("batch_size", "learning_rate", "memory_size")
     founders = _founders()
-    _seed(founders, fixed_genes=("batch_size", "memory_size"))
-    children = _children(founders, fixed_genes=("batch_size", "memory_size"))
+    _seed(founders, fixed_genes=fixed_genes)
+    children = _children(founders, fixed_genes=fixed_genes)
 
-    batches = {apply_chromosome_to_learning_config(DecisionConfig(), child).rl_batch_size for child in children}
-    assert batches == {DecisionConfig().batch_size}
+    default = DecisionConfig()
+    settings = [apply_chromosome_to_learning_config(default, child) for child in children]
+    assert {config.rl_batch_size for config in settings} == {default.batch_size}
+    assert {config.learning_rate for config in settings} == {default.learning_rate}
 
 
 @pytest.mark.parametrize("config_class", [InitialDiversityConfig, IntrinsicEvolutionPolicy])
