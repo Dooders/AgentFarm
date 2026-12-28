@@ -68,7 +68,7 @@ A pull request that intentionally changes simulation results can carry the `allo
 
 ### `engine-changes-check`
 
-Runs on pull requests targeting `dev` only (not `dev` → `main` release PRs). Uses stdlib Python and `git diff`; no package install. The job reads the pull request's current labels and body from the API.
+Runs on pull requests targeting `dev` only (not `dev` → `main` release PRs). Uses stdlib Python and `git diff`; no package install. The job checks out the pull request head, compares it with the current `dev` tip through their merge-base, and reads the pull request's current labels and body from the API. Rename sources are included, so moving a guarded file out of `farm/core/` still counts.
 
 The check fails unless [docs/research/engine-changes.md](../research/engine-changes.md) gains a new `| ... |` table row when either of these is true:
 

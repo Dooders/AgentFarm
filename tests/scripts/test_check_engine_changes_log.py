@@ -16,6 +16,7 @@ from scripts.ci.check_engine_changes_log import (
     count_table_data_rows,
     evaluate,
     is_guarded_path,
+    list_changed_files,
     main,
 )
 
@@ -265,3 +266,57 @@ def test_cli_reads_labels_file(tmp_path: Path) -> None:
         ]
     )
     assert exit_code == 0
+
+
+def test_list_changed_files_includes_rename_source(tmp_path: Path) -> None:
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    _init_repo(repo)
+    _git(repo, "checkout", "-b", "feature")
+    (repo / "farm").mkdir(exist_ok=True)
+    _git(repo, "mv", _CORE_FILE, "farm/environment.py")
+    _git(repo, "commit", "-m", "rename core file out of farm/core")
+
+    changed = list_changed_files(repo, "dev", "HEAD")
+    assert _CORE_FILE in changed
+    assert "farm/environment.py" in changed
+
+
+def test_cli_fails_when_guarded_file_is_renamed_away(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    _init_repo(repo)
+    _git(repo, "checkout", "-b", "feature")
+    _git(repo, "mv", _CORE_FILE, "farm/environment.py")
+    _git(repo, "commit", "-m", "rename core file out of farm/core")
+
+    exit_code = main(["--repo", str(repo), "--base", "dev", "--head", "HEAD"])
+    captured = capsys.readouterr()
+    assert exit_code == 1
+    assert _CORE_FILE in captured.err
+
+
+def test_cli_ignores_base_commits_after_branch_point(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    _init_repo(repo)
+    _git(repo, "checkout", "-b", "feature")
+    (repo / "README.md").write_text("docs only\n", encoding="utf-8")
+    _git(repo, "add", "README.md")
+    _git(repo, "commit", "-m", "docs only")
+
+    _git(repo, "checkout", "dev")
+    (repo / _CORE_FILE).write_text("BASE = 2\n", encoding="utf-8")
+    (repo / ENGINE_CHANGES_LOG).write_text(_log_with_new_row(), encoding="utf-8")
+    _git(repo, "add", _CORE_FILE, ENGINE_CHANGES_LOG)
+    _git(repo, "commit", "-m", "later dev engine change")
+
+    _git(repo, "checkout", "feature")
+    exit_code = main(["--repo", str(repo), "--base", "dev", "--head", "HEAD"])
+    captured = capsys.readouterr()
+    assert exit_code == 0
+    assert "passed" in captured.out

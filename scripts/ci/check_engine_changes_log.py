@@ -282,9 +282,36 @@ def _run_git(repo: Path, *args: str, check: bool = True) -> subprocess.Completed
     )
 
 
+def resolve_merge_base(repo: Path, base: str, head: str) -> str:
+    result = _run_git(repo, "merge-base", base, head)
+    merge_base = result.stdout.strip()
+    if not merge_base:
+        raise subprocess.CalledProcessError(1, ["git", "merge-base", base, head], "", "empty merge-base")
+    return merge_base
+
+
 def list_changed_files(repo: Path, base: str, head: str) -> list[str]:
-    result = _run_git(repo, "diff", "--name-only", f"{base}...{head}")
-    return [line for line in result.stdout.splitlines() if line.strip()]
+    """Return paths changed between merge-base and head, including rename sources."""
+    merge_base = resolve_merge_base(repo, base, head)
+    result = _run_git(repo, "diff", "--name-status", "-M", merge_base, head)
+    paths: list[str] = []
+    for line in result.stdout.splitlines():
+        if not line.strip():
+            continue
+        parts = line.split("\t")
+        status = parts[0]
+        if status.startswith(("R", "C")) and len(parts) >= 3:
+            paths.extend(parts[1:3])
+        elif len(parts) >= 2:
+            paths.append(parts[1])
+    # Preserve order while dropping duplicates from rename pairs that stay guarded.
+    seen: set[str] = set()
+    unique: list[str] = []
+    for path in paths:
+        if path not in seen:
+            seen.add(path)
+            unique.append(path)
+    return unique
 
 
 def read_file_at_ref(repo: Path, ref: str, path: str) -> str:
@@ -315,8 +342,12 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     args = parse_args(argv)
     repo = args.repo.resolve()
     try:
+        merge_base = resolve_merge_base(repo, args.base, args.head)
         changed = list_changed_files(repo, args.base, args.head)
-        base_log = read_file_at_ref(repo, args.base, ENGINE_CHANGES_LOG)
+        # Compare the log against the merge-base so a later base-branch row
+        # cannot satisfy this PR, and a PR that is behind base is not penalized
+        # for rows that landed on the base after the branch point.
+        base_log = read_file_at_ref(repo, merge_base, ENGINE_CHANGES_LOG)
         head_log = read_file_at_ref(repo, args.head, ENGINE_CHANGES_LOG)
     except subprocess.CalledProcessError as exc:
         sys.stderr.write(exc.stderr or str(exc))
