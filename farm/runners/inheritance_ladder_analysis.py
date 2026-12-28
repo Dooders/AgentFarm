@@ -27,7 +27,7 @@ PRIMARY_AGE = 50
 LONG_AGE = 300
 # The smallest effect that matters, as a share of what a cold newborn gathers.
 MEANINGFUL_SHARE = 0.10
-STAGE_1_SEEDS = 24
+STAGE_1_SEEDS = 30
 # The most repeats Stage 1 may use. Past this, more seeds are the better buy.
 MAX_REPEATS = 20
 ALPHA = 0.05

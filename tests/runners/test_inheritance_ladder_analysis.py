@@ -299,14 +299,22 @@ def test_luck_is_told_apart_from_differences_between_seeds():
     assert _comparison([0.0, 1.0, 2.0], wobble=3.0).seed_variance == 0.0
 
 
+def test_stage_1_defaults_to_thirty_seeds():
+    assert analysis.STAGE_1_SEEDS == 30
+    assert analysis.MAX_REPEATS == 20
+
+
 def test_repeats_needed_is_the_smallest_number_that_is_enough():
     comparison = _comparison([0.0, 0.1, -0.1, 0.0], wobble=2.0)
 
     needed = analysis.repeats_needed(comparison, difference=0.75)
 
     assert 1 < needed <= analysis.MAX_REPEATS
-    assert analysis.smallest_detectable(comparison.sd_with(needed), 24) <= 0.75
-    assert analysis.smallest_detectable(comparison.sd_with(needed - 1), 24) > 0.75
+    assert analysis.smallest_detectable(comparison.sd_with(needed), analysis.STAGE_1_SEEDS) <= 0.75
+    assert analysis.smallest_detectable(comparison.sd_with(needed - 1), analysis.STAGE_1_SEEDS) > 0.75
+    assert needed == analysis.repeats_needed(comparison, difference=0.75, seeds=30)
+    # More seeds need fewer repeats for the same luck.
+    assert needed < analysis.repeats_needed(comparison, difference=0.75, seeds=24)
     assert analysis.repeats_needed(_comparison([0.0, 0.1], wobble=20.0), difference=0.75) is None
     # One repeat says nothing about luck.
     assert analysis.repeats_needed(_comparison([0.0, 0.1], repeats=1), difference=0.75) is None
@@ -348,10 +356,21 @@ def test_a_pilot_needs_a_second_repeat():
     assert "two repeats" in report
 
 
+def test_pilot_verdict_uses_thirty_seeds_by_default():
+    # These seeds disagree enough that 24 seeds would still miss a 10% effect,
+    # but 30 seeds would not. The default has to follow the Stage 1 plan.
+    comparison = _comparison([-4.0, -4.0, -4.0, 1.0], wobble=0.0)
+
+    assert analysis.pilot_verdict(comparison, meaningful=1.0, stage_1_seeds=24) == "too_noisy"
+    assert analysis.pilot_verdict(comparison, meaningful=1.0, stage_1_seeds=30) == "passes"
+    assert analysis.pilot_verdict(comparison, meaningful=1.0) == "passes"
+
+
 def test_pilot_reports_how_many_repeats_each_primary_test_needs():
     report = _pilot([1.5, -1.0, 1.0, -0.5], wobble=2.0)[1]
 
     assert "over 4 seeds with 2 repeats" in report
+    assert "with 30 seeds" in report
     assert "first primary test: about" in report
     assert "second primary test: " in report
 
