@@ -55,6 +55,7 @@ from farm.core.hyperparameter_chromosome import (
     mutate_chromosome,
     observation_num_channels_from_sources,
     observation_radius_from_sources,
+    validate_gene_names,
 )
 from farm.utils.logging import get_logger
 
@@ -105,6 +106,8 @@ class InitialDiversityConfig:
         seed: Optional override for the seeding RNG; when ``None`` the
             simulation seed is used so the same simulation seed yields the
             same initial population.
+        fixed_genes: Genes that seeding leaves at the configured value in every
+            agent.
     """
 
     mode: SeedingMode = SeedingMode.NONE
@@ -116,6 +119,7 @@ class InitialDiversityConfig:
     max_retries_per_agent: int = 32
     min_distance: float = 0.05
     seed: Optional[int] = None
+    fixed_genes: Tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
         if not 0.0 <= self.mutation_rate <= 1.0:
@@ -132,6 +136,7 @@ class InitialDiversityConfig:
         object.__setattr__(self, "mode", SeedingMode(self.mode))
         object.__setattr__(self, "mutation_mode", MutationMode(self.mutation_mode))
         object.__setattr__(self, "boundary_mode", BoundaryMode(self.boundary_mode))
+        object.__setattr__(self, "fixed_genes", validate_gene_names("fixed_genes", self.fixed_genes))
 
     def to_dict(self) -> dict:
         """Render config as a JSON-friendly dict, coercing enums to their values."""
@@ -140,6 +145,11 @@ class InitialDiversityConfig:
             value = raw.get(key)
             if hasattr(value, "value"):
                 raw[key] = value.value
+        # Left out when unused, so configs that never set it keep their version hash.
+        if self.fixed_genes:
+            raw["fixed_genes"] = list(self.fixed_genes)
+        else:
+            del raw["fixed_genes"]
         return raw
 
 
@@ -499,6 +509,7 @@ class ChromosomeDiversitySource:
                 mutation_mode=cfg.mutation_mode,
                 boundary_mode=cfg.boundary_mode,
                 interior_bias_fraction=cfg.interior_bias_fraction,
+                per_gene_rate_multipliers=dict.fromkeys(cfg.fixed_genes, 0.0),
                 rng=rng,
             )
             last_candidate = candidate

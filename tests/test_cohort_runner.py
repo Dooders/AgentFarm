@@ -455,13 +455,15 @@ class TestCohortRunnerRun(unittest.TestCase):
         self.assertEqual(action, "legal")
         self.assertFalse(decision_module.train_if_ready())
 
-        second_decision_module = SimpleNamespace(train_if_ready=lambda: True)
+        algorithm = SimpleNamespace(training_enabled=True)
+        second_decision_module = SimpleNamespace(train_if_ready=lambda: True, algorithm=algorithm)
         second_agent = SimpleNamespace(
             behavior=SimpleNamespace(decision_module=second_decision_module)
         )
         environment.alive_agent_objects = [second_agent]
         _apply_control_arm(environment, "no_learning", seed=17)
         self.assertFalse(second_decision_module.train_if_ready())
+        self.assertFalse(algorithm.training_enabled)
 
     def test_control_arms_share_seeds_and_persist_paired_confidence_intervals(self):
         seeds = [10, 11, 12]

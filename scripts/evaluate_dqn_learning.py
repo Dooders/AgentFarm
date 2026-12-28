@@ -6,17 +6,24 @@ only during a harness run. Probes are frozen early observations scored at
 early/late checkpoints. #1239 seeds: 42, 7, 13, 21, 99. Primary endpoint:
 mean step reward; secondary: alive count.
 
+Issue #1327 adds an optional ``learning_pooled`` arm that trains the same
+DQN with 4x4 spatial average pooling enabled.
+
     PYTHONHASHSEED=0 python -m scripts.evaluate_dqn_learning --seeds 42,7 --steps 40
+    PYTHONHASHSEED=0 python -m scripts.evaluate_dqn_learning --include-pooled --steps 500
 """
 
 from __future__ import annotations
 
 import argparse
+import copy
+import gc
 import json
 import math
 import os
 import sys
 import tempfile
+import time
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, field
@@ -24,17 +31,22 @@ from pathlib import Path
 from typing import Any
 
 import numpy as np
+import psutil
 
 from farm.config import SimulationConfig
 from farm.core.action import registry_action_names
 from farm.core.decision.algorithms.tianshou import TianshouWrapper
 from farm.core.decision.decision import DecisionModule
 from farm.core.simulation import run_simulation
-from farm.stats import bootstrap_ci
+from farm.stats import bootstrap_ci, paired_ttest
 
 ARMS: tuple[str, ...] = ("learning", "weights_only", "no_learning", "random")
+POOLED_ARM = "learning_pooled"
+KNOWN_ARMS: tuple[str, ...] = ARMS + (POOLED_ARM,)
 PREREGISTERED_SEEDS: tuple[int, ...] = (42, 7, 13, 21, 99)
+EXTRA_SEEDS: tuple[int, ...] = (101, 103, 107, 109, 113)
 SCHEMA_VERSION = 1
+LAST_WINDOW_STEPS = 100
 SUMMARY_KEYS = (
     "greedy_agreement",
     "softmax_entropy",
@@ -45,6 +57,15 @@ SUMMARY_KEYS = (
     "trained_agent_fraction",
     "alive_count",
     "mean_step_reward",
+    "mean_step_reward_last_100",
+    "peak_rss_mb",
+    "step_time_ms",
+    "ms_per_agent_step",
+    "move_count",
+    "gather_count",
+    "move_rate",
+    "gather_rate",
+    "mean_alive_resources",
 )
 
 
@@ -88,6 +109,24 @@ def action_share(indices: Sequence[int], n_actions: int, names: Sequence[str]) -
     return {names[i]: float(counts[i] / total) for i in range(min(n_actions, len(names)))}
 
 
+def current_rss_mb() -> float:
+    """Return current resident set size in MiB."""
+    try:
+        return float(psutil.Process(os.getpid()).memory_info().rss) / (1024.0 * 1024.0)
+    except (psutil.Error, OSError):
+        # Fall back to /proc when psutil cannot read the current process.
+        pass
+    try:
+        with open("/proc/self/status", encoding="utf-8") as handle:
+            for line in handle:
+                if line.startswith("VmRSS:"):
+                    return float(line.split()[1]) / 1024.0
+    except OSError:
+        # /proc is unavailable on macOS and Windows; callers treat 0 as missing.
+        pass
+    return 0.0
+
+
 def _q_values(module: DecisionModule, state: Any) -> np.ndarray:
     state_np = module._normalize_state_for_algorithm(state)
     getter = getattr(module.algorithm, "_policy_q_values", None)
@@ -107,22 +146,29 @@ class ArmRecorder:
     agreements: list[int] = field(default_factory=list)
     entropies: list[float] = field(default_factory=list)
     rewards: list[float] = field(default_factory=list)
+    reward_steps: list[int] = field(default_factory=list)
+    executed_actions: list[int] = field(default_factory=list)
     probes: list[np.ndarray] = field(default_factory=list)
     stores: int = 0
     learn_steps: int = 0
     trained_agents: set = field(default_factory=set)
     seen_agents: set = field(default_factory=set)
     n_actions: int = 8
-    current_step: int = 0
+    current_step: int = 1
     capture_until: int = 0
     probe_early: dict[str, Any] = field(default_factory=dict)
     probe_late: dict[str, Any] = field(default_factory=dict)
+    peak_rss_mb: float = 0.0
+
+    def sample_rss(self) -> None:
+        self.peak_rss_mb = max(self.peak_rss_mb, current_rss_mb())
 
     def record_decision(
         self, module: DecisionModule, state: Any, enabled: list[int] | None, executed_full: int
     ) -> None:
         self.n_actions = int(module.num_actions)
         self.seen_agents.add(str(module.agent_id))
+        self.executed_actions.append(int(executed_full))
         q_values = _q_values(module, state)
         greedy = masked_argmax(q_values, module._create_action_mask(enabled))
         self.agreements.append(int(greedy == int(executed_full)))
@@ -200,6 +246,7 @@ def _patched_store(self, state, action, reward, next_state, done, **kwargs):
             _RECORDER.rewards.append(float(reward))
         except (TypeError, ValueError):
             _RECORDER.rewards.append(0.0)
+        _RECORDER.reward_steps.append(int(_RECORDER.current_step))
     return _ORIG_STORE(self, state, action, reward, next_state, done, **kwargs)
 
 
@@ -225,9 +272,21 @@ def _patched_dm_init(self, agent, action_space, observation_space, *args, **kwar
 @contextmanager
 def installed_arm(arm: str, recorder: ArmRecorder) -> Iterator[ArmRecorder]:
     global _RECORDER
-    if arm not in ARMS:
-        raise ValueError(f"unknown arm {arm!r}; expected one of {ARMS}")
+    if arm not in KNOWN_ARMS:
+        raise ValueError(f"unknown arm {arm!r}; expected one of {KNOWN_ARMS}")
     previous = _RECORDER
+    # Put back what was installed on entry, not the module's ``_ORIG_*`` names:
+    # tests replace those, and the replacement would stay on the class for good.
+    replaced = [
+        (owner, name, getattr(owner, name))
+        for owner, name in (
+            (DecisionModule, "decide_action"),
+            (DecisionModule, "train_if_ready"),
+            (DecisionModule, "__init__"),
+            (TianshouWrapper, "store_experience"),
+            (TianshouWrapper, "train_on_batch"),
+        )
+    ]
     _RECORDER = recorder
     DecisionModule.decide_action = _patched_decide  # type: ignore[assignment]
     DecisionModule.train_if_ready = _patched_train_if_ready  # type: ignore[assignment]
@@ -237,11 +296,8 @@ def installed_arm(arm: str, recorder: ArmRecorder) -> Iterator[ArmRecorder]:
     try:
         yield recorder
     finally:
-        DecisionModule.decide_action = _ORIG_DECIDE  # type: ignore[assignment]
-        DecisionModule.train_if_ready = _ORIG_TRAIN  # type: ignore[assignment]
-        DecisionModule.__init__ = _ORIG_INIT  # type: ignore[assignment]
-        TianshouWrapper.store_experience = _ORIG_STORE  # type: ignore[assignment]
-        TianshouWrapper.train_on_batch = _ORIG_TRAIN_BATCH  # type: ignore[assignment]
+        for owner, name, original in replaced:
+            setattr(owner, name, original)
         _RECORDER = previous
 
 
@@ -249,13 +305,44 @@ def _mean(values: Sequence[float]) -> float:
     return float(np.mean(values)) if values else 0.0
 
 
-def collect_run_metrics(env: Any, recorder: ArmRecorder, steps: int) -> dict[str, Any]:
+def _action_counts(indices: Sequence[int], names: Sequence[str]) -> dict[str, int]:
+    counts = {name: 0 for name in names}
+    for index in indices:
+        if 0 <= int(index) < len(names):
+            counts[names[int(index)]] += 1
+    return counts
+
+
+def collect_run_metrics(
+    env: Any,
+    recorder: ArmRecorder,
+    steps: int,
+    *,
+    wall_seconds: float = 0.0,
+) -> dict[str, Any]:
     agents = list(getattr(env, "agent_objects", []) or [])
     alive = list(getattr(env, "alive_agent_objects", []) or [])
     seen = recorder.seen_agents or {str(getattr(a, "agent_id", "")) for a in agents}
     late = recorder.probe_late or recorder.score_probes(env)
     early = recorder.probe_early
     n_actions = recorder.n_actions
+    names = registry_action_names()
+    action_counts = _action_counts(recorder.executed_actions, names)
+    n_decisions = len(recorder.executed_actions) or len(recorder.agreements)
+    completed_steps = max(recorder.reward_steps) if recorder.reward_steps else 0
+    env_time = getattr(env, "time", 0)
+    if completed_steps <= 0 and isinstance(env_time, (int, float)) and not isinstance(env_time, bool):
+        completed_steps = int(env_time)
+    if completed_steps <= 0:
+        completed_steps = int(steps)
+    last_start = max(1, int(completed_steps) - LAST_WINDOW_STEPS + 1)
+    last_rewards = [
+        reward
+        for reward, step in zip(recorder.rewards, recorder.reward_steps)
+        if int(step) >= last_start
+    ]
+    move_count = int(action_counts.get("move", 0))
+    gather_count = int(action_counts.get("gather", 0))
     return {
         "greedy_agreement": _mean(recorder.agreements),
         "softmax_entropy": _mean(recorder.entropies),
@@ -275,35 +362,62 @@ def collect_run_metrics(env: Any, recorder: ArmRecorder, steps: int) -> dict[str
         "alive_count": len(alive),
         "agent_count": len(agents),
         "mean_step_reward": _mean(recorder.rewards),
+        "mean_step_reward_last_100": _mean(last_rewards),
+        "completed_steps": int(completed_steps),
+        "last_window_start_step": int(last_start),
         "mean_agent_total_reward": _mean([float(getattr(a, "total_reward", 0.0) or 0.0) for a in agents]),
+        "peak_rss_mb": float(recorder.peak_rss_mb),
+        "wall_seconds": float(wall_seconds),
+        "step_time_ms": float(wall_seconds * 1000.0 / completed_steps) if completed_steps else 0.0,
+        "ms_per_agent_step": float(wall_seconds * 1000.0 / n_decisions) if n_decisions else 0.0,
+        "action_counts": action_counts,
+        "action_rates": action_share(recorder.executed_actions, n_actions, names),
+        "move_count": move_count,
+        "gather_count": gather_count,
+        "move_rate": float(move_count / n_decisions) if n_decisions else 0.0,
+        "gather_rate": float(gather_count / n_decisions) if n_decisions else 0.0,
+        "gather_per_move": float(gather_count / move_count) if move_count else 0.0,
+        "mean_alive_resources": _mean([float(getattr(a, "resource_level", 0.0) or 0.0) for a in alive]),
         "steps": int(steps),
     }
+
+
+def _config_for_arm(arm: str, environment: str) -> SimulationConfig:
+    config = copy.deepcopy(SimulationConfig.from_centralized_config(environment=environment))
+    config.learning.dqn_spatial_avg_pool = arm == POOLED_ARM
+    return config
 
 
 def run_arm(arm: str, seed: int, steps: int, environment: str, output_dir: str, max_probes: int = 32) -> dict[str, Any]:
     recorder = ArmRecorder(arm=arm, max_probes=max_probes)
     late_step = max(0, steps - 1)
     early_step = min(19, max(0, late_step // 2 if steps < 40 else 19))
-    recorder.capture_until = early_step
+    recorder.capture_until = early_step + 1
+    gc.collect()
+    recorder.sample_rss()
 
     def on_step_end(env: Any, step: int) -> None:
         if step == early_step:
             recorder.probe_early = recorder.score_probes(env)
         if step == late_step:
             recorder.probe_late = recorder.score_probes(env)
-        recorder.current_step = int(step) + 1
+        recorder.sample_rss()
+        recorder.current_step = int(step) + 2
 
+    started = time.perf_counter()
     with installed_arm(arm, recorder):
         env = run_simulation(
             num_steps=steps,
-            config=SimulationConfig.from_centralized_config(environment=environment),
+            config=_config_for_arm(arm, environment),
             path=output_dir,
             save_config=False,
             seed=seed,
             disable_console_logging=True,
             on_step_end=on_step_end,
         )
-    metrics = collect_run_metrics(env, recorder, steps)
+    wall_seconds = time.perf_counter() - started
+    recorder.sample_rss()
+    metrics = collect_run_metrics(env, recorder, steps, wall_seconds=wall_seconds)
     env.cleanup()
     return {"seed": int(seed), "arm": arm, "metrics": metrics}
 
@@ -316,19 +430,154 @@ def _summarize_metric(values: Sequence[float | None]) -> dict[str, float]:
     return {"mean": float(ci.point_estimate), "ci_low": float(ci.ci_low), "ci_high": float(ci.ci_high), "n": int(ci.n)}
 
 
-def aggregate_runs(runs: Sequence[dict[str, Any]]) -> dict[str, Any]:
+def aggregate_runs(runs: Sequence[dict[str, Any]], arms: Sequence[str] | None = None) -> dict[str, Any]:
     summary: dict[str, Any] = {}
-    for arm in ARMS:
+    for arm in arms or KNOWN_ARMS:
         rows = [run["metrics"] for run in runs if run["arm"] == arm]
         if not rows:
             continue
-        summary[arm] = {key: _summarize_metric([row[key] for row in rows]) for key in SUMMARY_KEYS}
+        summary[arm] = {key: _summarize_metric([row.get(key) for row in rows]) for key in SUMMARY_KEYS}
         summary[arm]["uniform_entropy"] = float(rows[0]["uniform_entropy"])
     return summary
 
 
-def build_report(runs: Sequence[dict[str, Any]], *, seeds: Sequence[int], steps: int, environment: str, arms: Sequence[str]) -> dict[str, Any]:
+def _paired_metric(
+    runs: Sequence[dict[str, Any]],
+    left_arm: str,
+    right_arm: str,
+    metric: str,
+) -> dict[str, Any]:
+    by_seed: dict[int, dict[str, float]] = {}
+    for run in runs:
+        by_seed.setdefault(int(run["seed"]), {})[str(run["arm"])] = float(run["metrics"][metric])
+    seeds = [seed for seed, arms in by_seed.items() if left_arm in arms and right_arm in arms]
+    left = [by_seed[seed][left_arm] for seed in seeds]
+    right = [by_seed[seed][right_arm] for seed in seeds]
+    diffs = [a - b for a, b in zip(left, right)]
+    result = paired_ttest(left, right, confidence_level=0.95)
     return {
+        "metric": metric,
+        "left_arm": left_arm,
+        "right_arm": right_arm,
+        "seeds": seeds,
+        "left": left,
+        "right": right,
+        "paired_differences": diffs,
+        "mean_difference": float(result.mean_diff),
+        "ci_low": float(result.ci_low),
+        "ci_high": float(result.ci_high),
+        "n": int(result.n_a),
+        "method": "paired Student-t interval on per-seed differences (farm.stats.paired_ttest, 95%)",
+    }
+
+
+def apply_pooling_decision_rule(analysis: dict[str, Any]) -> dict[str, Any]:
+    """Apply the pre-registered #1327 decision rule to paired reward intervals."""
+    learning_gain = analysis["learning_gain"]
+    pooled_delta = analysis.get("pooled_minus_current")
+    gain_mean = float(learning_gain["mean_difference"])
+    gain_n = learning_gain.get("n")
+    if (gain_n is not None and int(gain_n) < 1) or not math.isfinite(gain_mean):
+        return {
+            "verdict": "incomplete",
+            "reason": "Learning versus no-learning is missing, so the pooling comparison cannot be scored.",
+            "learning_gain": gain_mean,
+            "threshold": None,
+        }
+    if gain_mean <= 0.0:
+        return {
+            "verdict": "stop",
+            "reason": "Learning does not beat no-learning on mean paired reward; the pooling comparison cannot say anything yet.",
+            "learning_gain": gain_mean,
+            "threshold": None,
+        }
+    if pooled_delta is None:
+        return {
+            "verdict": "incomplete",
+            "reason": "Pooled arm is missing, so the pooling comparison cannot be scored.",
+            "learning_gain": gain_mean,
+            "threshold": -0.5 * gain_mean,
+        }
+    threshold = -0.5 * gain_mean
+    ci_low = float(pooled_delta["ci_low"])
+    ci_high = float(pooled_delta["ci_high"])
+    pooled_n = pooled_delta.get("n")
+    if (pooled_n is not None and int(pooled_n) < 2) or not math.isfinite(ci_low) or not math.isfinite(ci_high):
+        return {
+            "verdict": "underpowered",
+            "reason": (
+                "The (pooled - current) interval is unavailable with fewer than two paired seeds; "
+                "add seeds instead of picking the better mean."
+            ),
+            "learning_gain": gain_mean,
+            "threshold": threshold,
+            "pooled_ci_low": ci_low,
+            "pooled_ci_high": ci_high,
+            "pooled_mean": float(pooled_delta["mean_difference"]),
+        }
+    if ci_low > threshold:
+        verdict = "adopt_pooling"
+        reason = (
+            "Lower end of the (pooled - current) interval stays above "
+            f"-0.5 * learning_gain ({threshold:.6f})."
+        )
+    elif ci_high < threshold:
+        verdict = "keep_current"
+        reason = (
+            "Upper end of the (pooled - current) interval stays below "
+            f"-0.5 * learning_gain ({threshold:.6f})."
+        )
+    else:
+        verdict = "underpowered"
+        reason = (
+            "The (pooled - current) interval straddles "
+            f"-0.5 * learning_gain ({threshold:.6f}); add seeds instead of picking the better mean."
+        )
+    return {
+        "verdict": verdict,
+        "reason": reason,
+        "learning_gain": gain_mean,
+        "threshold": threshold,
+        "pooled_ci_low": ci_low,
+        "pooled_ci_high": ci_high,
+        "pooled_mean": float(pooled_delta["mean_difference"]),
+    }
+
+
+def analyze_learning_report(report: dict[str, Any], metric: str = "mean_step_reward") -> dict[str, Any]:
+    runs = report.get("runs") or []
+    analysis: dict[str, Any] = {
+        "metric": metric,
+        "learning_gain": _paired_metric(runs, "learning", "no_learning", metric),
+    }
+    arms = {run["arm"] for run in runs}
+    if POOLED_ARM in arms and "learning" in arms:
+        analysis["pooled_minus_current"] = _paired_metric(runs, POOLED_ARM, "learning", metric)
+        analysis["decision"] = apply_pooling_decision_rule(analysis)
+    if POOLED_ARM in arms and "learning" in arms:
+        analysis["pooled_minus_current_last_100"] = _paired_metric(
+            runs, POOLED_ARM, "learning", "mean_step_reward_last_100"
+        )
+    if "learning" in arms and "no_learning" in arms:
+        analysis["learning_gain_last_100"] = _paired_metric(
+            runs, "learning", "no_learning", "mean_step_reward_last_100"
+        )
+    return analysis
+
+
+def json_safe(value: Any) -> Any:
+    """Replace non-finite floats with ``None`` so reports stay valid JSON."""
+    if isinstance(value, float) and not math.isfinite(value):
+        return None
+    if isinstance(value, dict):
+        return {key: json_safe(item) for key, item in value.items()}
+    if isinstance(value, list):
+        return [json_safe(item) for item in value]
+    return value
+
+
+def build_report(runs: Sequence[dict[str, Any]], *, seeds: Sequence[int], steps: int, environment: str, arms: Sequence[str]) -> dict[str, Any]:
+    report = {
         "schema_version": SCHEMA_VERSION,
         "task": environment,
         "environment": environment,
@@ -337,21 +586,26 @@ def build_report(runs: Sequence[dict[str, Any]], *, seeds: Sequence[int], steps:
         "arms": list(arms),
         "preregistered": {
             "issue": 1239,
+            "pooling_issue": 1327,
             "primary_endpoint": "mean_step_reward",
             "secondary_endpoint": "alive_count",
             "seeds": list(PREREGISTERED_SEEDS),
             "probe_set": "frozen early live observations, scored at early and late checkpoints",
             "weights_only": "sample chromosome/Chromosome-B prior; Q ignored at action time",
+            "learning_pooled": "same as learning, with learning.dqn_spatial_avg_pool=true",
         },
         "runs": list(runs),
-        "summary": aggregate_runs(runs),
+        "summary": aggregate_runs(runs, arms=arms),
     }
+    report["analysis"] = analyze_learning_report(report)
+    return report
 
 
 def format_summary_table(report: dict[str, Any]) -> str:
     header = (
-        f"{'arm':<14} {'agree':>7} {'entropy':>8} {'H_unif':>7} {'def_e':>6} {'def_l':>6} "
-        f"{'stores':>7} {'learn':>6} {'trained':>8} {'alive':>6} {'reward':>8}"
+        f"{'arm':<16} {'agree':>7} {'entropy':>8} {'H_unif':>7} {'def_e':>6} {'def_l':>6} "
+        f"{'stores':>7} {'learn':>6} {'trained':>8} {'alive':>6} {'reward':>8} {'last100':>8} "
+        f"{'rss_mb':>7} {'ms/step':>8} {'move':>7} {'gather':>7}"
     )
     lines = [
         "DQN learning evaluation harness",
@@ -364,12 +618,20 @@ def format_summary_table(report: dict[str, Any]) -> str:
         if not row:
             continue
         lines.append(
-            f"{arm:<14} {row['greedy_agreement']['mean']:7.3f} {row['softmax_entropy']['mean']:8.3f} "
+            f"{arm:<16} {row['greedy_agreement']['mean']:7.3f} {row['softmax_entropy']['mean']:8.3f} "
             f"{row['uniform_entropy']:7.3f} {row['probe_greedy_defend_share_early']['mean']:6.3f} "
             f"{row['probe_greedy_defend_share_late']['mean']:6.3f} {row['replay_stores']['mean']:7.1f} "
             f"{row['learn_steps']['mean']:6.1f} {row['trained_agent_fraction']['mean']:8.3f} "
-            f"{row['alive_count']['mean']:6.1f} {row['mean_step_reward']['mean']:8.4f}"
+            f"{row['alive_count']['mean']:6.1f} {row['mean_step_reward']['mean']:8.4f} "
+            f"{row['mean_step_reward_last_100']['mean']:8.4f} {row['peak_rss_mb']['mean']:7.1f} "
+            f"{row['step_time_ms']['mean']:8.2f} {row['move_count']['mean']:7.1f} "
+            f"{row['gather_count']['mean']:7.1f}"
         )
+    analysis = report.get("analysis") or {}
+    decision = analysis.get("decision")
+    if decision:
+        lines.append("")
+        lines.append(f"decision={decision['verdict']}: {decision['reason']}")
     return "\n".join(lines)
 
 
@@ -382,7 +644,7 @@ def parse_seeds(raw: str) -> list[int]:
 
 def parse_arms(raw: str) -> list[str]:
     arms = [part.strip() for part in raw.split(",") if part.strip()]
-    unknown = [arm for arm in arms if arm not in ARMS]
+    unknown = [arm for arm in arms if arm not in KNOWN_ARMS]
     if unknown:
         raise ValueError(f"unknown arms: {unknown}")
     return arms or list(ARMS)
@@ -412,6 +674,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--steps", type=int, default=200)
     parser.add_argument("--environment", default="development")
     parser.add_argument("--arms", default=",".join(ARMS))
+    parser.add_argument("--include-pooled", action="store_true", help="Append the #1327 learning_pooled arm")
     parser.add_argument("--max-probes", type=int, default=32)
     parser.add_argument("--output", default="simulations/learning_eval.json")
     return parser
@@ -419,16 +682,19 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main(argv: Sequence[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
+    arms = parse_arms(args.arms)
+    if args.include_pooled and POOLED_ARM not in arms:
+        arms.append(POOLED_ARM)
     report = run_harness(
         seeds=parse_seeds(args.seeds),
         steps=int(args.steps),
         environment=args.environment,
-        arms=parse_arms(args.arms),
+        arms=arms,
         max_probes=int(args.max_probes),
     )
     output = Path(args.output)
     output.parent.mkdir(parents=True, exist_ok=True)
-    output.write_text(json.dumps(report, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    output.write_text(json.dumps(json_safe(report), indent=2, sort_keys=True, allow_nan=False) + "\n", encoding="utf-8")
     print(format_summary_table(report))
     print(f"wrote {output}")
     return 0

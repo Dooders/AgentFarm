@@ -268,6 +268,7 @@ def _build_run(args: argparse.Namespace) -> IntrinsicEvolutionExperiment:
         max_retries_per_agent=args.initial_diversity_max_retries,
         min_distance=args.initial_diversity_min_distance,
         seed=args.seed,
+        fixed_genes=tuple(args.fixed_genes),
     )
 
     policy = IntrinsicEvolutionPolicy(

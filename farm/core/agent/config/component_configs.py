@@ -22,6 +22,7 @@ _DQN_DEFAULT_FIELDS = (
     ("memory_size", "memory_size"),
     ("memory_size", "rl_buffer_size"),
     ("dqn_hidden_size", "dqn_hidden_size"),
+    ("dqn_spatial_avg_pool", "dqn_spatial_avg_pool"),
 )
 
 
@@ -495,6 +496,7 @@ class AgentComponentConfig:
                 ("batch_size", "rl_batch_size"),
                 ("training_frequency", "rl_train_freq"),
                 ("dqn_hidden_size", "dqn_hidden_size"),
+                ("dqn_spatial_avg_pool", "dqn_spatial_avg_pool"),
                 ("tau", "tau"),
             )
             for learning_field, decision_field in learning_to_decision_fields:

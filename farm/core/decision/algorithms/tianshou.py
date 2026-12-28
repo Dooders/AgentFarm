@@ -38,7 +38,7 @@ class TianshouWrapper(RLAlgorithm):
     _EXCLUDED_PARAMS = frozenset([
         "lr", "device", "gamma", "tau", "alpha", "auto_alpha", "target_entropy",
         "n_step", "estimation_step", "target_update_freq", "eps_test", "eps_train", "eps_train_final",
-        "eps_decay", "dqn_hidden_size",
+        "eps_decay", "dqn_hidden_size", "dqn_spatial_avg_pool",
         "repeat_per_collect", "max_batchsize",
     ])
     _OPTIMIZER_ATTRS = (
@@ -800,15 +800,26 @@ class TianshouWrapper(RLAlgorithm):
                 # 512/256/128 stack is now derived from this base width so the
                 # ``dqn_hidden_size`` knob is honored end-to-end).
                 base_hidden = max(8, int(self.algorithm_config.get("dqn_hidden_size", 24)))
+                spatial_avg_pool = bool(self.algorithm_config.get("dqn_spatial_avg_pool", False))
 
                 # Create Q-network that handles 1D, 2D, and 3D observations
                 class AdaptiveQNet(nn.Module):
-                    def __init__(self, observation_shape, num_actions, device, hidden_size: int):
+                    def __init__(
+                        self,
+                        observation_shape,
+                        num_actions,
+                        device,
+                        hidden_size: int,
+                        spatial_avg_pool: bool = False,
+                    ):
                         super().__init__()
                         self.observation_shape = observation_shape
                         # Only treat as spatial if we have 3D observations (C, H, W)
                         # 2D observations are flattened feature vectors, not spatial
                         self.is_spatial = len(observation_shape) == 3
+                        # Keep the pooling module off the default graph so layer
+                        # shapes, state-dict keys, and RNG draws stay identical.
+                        self.spatial_avg_pool = bool(spatial_avg_pool) and self.is_spatial
                         h1 = max(8, hidden_size * 4)
                         h2 = max(8, hidden_size * 2)
                         h3 = max(8, hidden_size)
@@ -823,11 +834,15 @@ class TianshouWrapper(RLAlgorithm):
                                 nn.Conv2d(64, 64, kernel_size=3, stride=1, padding=1),
                                 nn.ReLU(),
                             )
+                            if self.spatial_avg_pool:
+                                self.spatial_pool = nn.AdaptiveAvgPool2d((4, 4))
 
-                            # Calculate flattened size after CNN
+                            # Calculate flattened size after CNN (and optional pool)
                             with torch.no_grad():
                                 dummy_input = torch.zeros(1, *observation_shape)
                                 conv_output = self.conv_layers(dummy_input)
+                                if self.spatial_avg_pool:
+                                    conv_output = self.spatial_pool(conv_output)
                                 self.flattened_size = conv_output.numel()
 
                             # Q-value output layers for spatial observations
@@ -883,6 +898,8 @@ class TianshouWrapper(RLAlgorithm):
 
                         if self.is_spatial:
                             x = self.conv_layers(obs)
+                            if self.spatial_avg_pool:
+                                x = self.spatial_pool(x)
                             q_values = self.q_layers(x)
                         else:
                             q_values = self.q_layers(obs)
@@ -896,6 +913,7 @@ class TianshouWrapper(RLAlgorithm):
                     self.num_actions,
                     self.algorithm_config["device"],
                     hidden_size=base_hidden,
+                    spatial_avg_pool=spatial_avg_pool,
                 )
 
                 # Move to device

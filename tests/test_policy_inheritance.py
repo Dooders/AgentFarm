@@ -476,7 +476,9 @@ def test_p3_applies_weights_optimizer_and_replay():
     payload = load.call_args.args[0]
     assert payload["policy_state_dict"] is parent_state["policy_state_dict"]
     assert payload["step_count"] == 50
-    assert payload["optimizer_state"] is parent_state["optimizer_state"]
+    # Copied, so parent and child never update one set of Adam moments.
+    assert payload["optimizer_state"] == parent_state["optimizer_state"]
+    assert payload["optimizer_state"] is not parent_state["optimizer_state"]
     assert payload["replay_buffer_state"] is parent_state["replay_buffer_state"]
 
 

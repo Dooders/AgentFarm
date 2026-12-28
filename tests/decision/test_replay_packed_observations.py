@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import Any
+
 import numpy as np
 import pytest
 import torch
@@ -47,6 +49,26 @@ def _round_trip(observation: np.ndarray) -> np.ndarray:
     restored = unpack_observation(packed)
     _assert_bit_equal(restored, np.ascontiguousarray(observation, dtype=np.float32))
     return restored
+
+
+def _optional_field_value(batch_value: Any, row: int) -> Any:
+    value = batch_value[row]
+    if isinstance(value, np.generic):
+        return value.item()
+    return value
+
+
+def _assert_optional_field_aligned(buffer: PrioritizedReplayBuffer, batch: dict, key: str) -> None:
+    assert key in batch
+    assert len(batch[key]) == len(batch["action"]) == len(batch["indices"])
+    for row, index in enumerate(batch["indices"]):
+        entry = buffer.buffer[int(index)]
+        expected = entry[key] if key in entry else None
+        actual = _optional_field_value(batch[key], row)
+        if expected is None:
+            assert actual is None
+        else:
+            assert actual == expected
 
 
 class TestPackedObservationRoundTrip:
@@ -254,6 +276,20 @@ class TestPackedReplayBuffer:
             _assert_bit_equal(snapshot["state"], state)
             _assert_bit_equal(snapshot["next_state"], next_state)
 
+    def test_mutating_unpacked_state_does_not_mutate_stored_transition(self):
+        buffer = PrioritizedReplayBuffer(max_size=4)
+        state = _realistic_six_channel(41)
+        next_state = _realistic_six_channel(42)
+        snapshot = state.copy()
+        next_snapshot = next_state.copy()
+        buffer.append(state, 0, 1.0, next_state, False)
+
+        buffer.buffer[0]["state"][...] = 7.0
+        buffer.buffer[0]["next_state"][...] = 8.0
+
+        _assert_bit_equal(buffer.buffer[0]["state"], snapshot)
+        _assert_bit_equal(buffer.buffer[0]["next_state"], next_snapshot)
+
     def test_sample_allows_optional_fields_missing_from_later_entries(self):
         buffer = PrioritizedReplayBuffer(max_size=4, replay_strategy="uniform")
         buffer.append(
@@ -266,5 +302,18 @@ class TestPackedReplayBuffer:
         )
         buffer.append(_realistic_six_channel(33), 1, 0.5, _realistic_six_channel(34), True)
         batch = buffer.sample(2)
-        assert "log_prob" in batch
-        assert len(batch["action"]) == 2
+        _assert_optional_field_aligned(buffer, batch, "log_prob")
+
+    def test_sample_keeps_optional_fields_that_appear_only_in_later_entries(self):
+        buffer = PrioritizedReplayBuffer(max_size=4, replay_strategy="uniform")
+        buffer.append(_realistic_six_channel(35), 0, 1.0, _realistic_six_channel(36), False)
+        buffer.append(
+            _realistic_six_channel(37),
+            1,
+            0.5,
+            _realistic_six_channel(38),
+            True,
+            log_prob=-0.25,
+        )
+        batch = buffer.sample(2)
+        _assert_optional_field_aligned(buffer, batch, "log_prob")

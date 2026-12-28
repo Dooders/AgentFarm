@@ -241,15 +241,31 @@ def _serialize_action_weights(agent: Any) -> Optional[Dict[str, float]]:
         return None
     try:
         weights = getter()
-    except Exception:
+    except Exception as exc:
+        logger.warning(
+            "checkpoint_action_weights_export_failed",
+            agent_id=getattr(agent, "agent_id", None),
+            error=str(exc),
+        )
         return None
     if not isinstance(weights, dict):
+        logger.warning(
+            "checkpoint_action_weights_export_invalid",
+            agent_id=getattr(agent, "agent_id", None),
+            value_type=type(weights).__name__,
+        )
         return None
     serialized: Dict[str, float] = {}
     for name, value in weights.items():
         try:
             serialized[str(name)] = float(value)
-        except (TypeError, ValueError):
+        except (TypeError, ValueError) as exc:
+            logger.warning(
+                "checkpoint_action_weights_export_failed",
+                agent_id=getattr(agent, "agent_id", None),
+                action=str(name),
+                error=str(exc),
+            )
             return None
     return serialized
 
@@ -328,6 +344,9 @@ def _serialize_agent(agent: Any) -> Dict[str, Any]:
         "observation_memory": _serialize_observation_memory(agent),
         "action_weights": _serialize_action_weights(agent),
         "starvation_counter": _serialize_starvation_counter(agent),
+        "food_gathered": _as_float(getattr(agent, "food_gathered", 0.0)),
+        # ``None`` unless the run's policy tracks birth networks.
+        "birth_policy_state": getattr(agent, "birth_policy_state", None),
     }
 
 
@@ -423,7 +442,12 @@ def _serialize_temporal_grids(environment: Any) -> Optional[Dict[str, Any]]:
     for name in names():
         try:
             payload[str(name)] = getter(name).copy()
-        except Exception:
+        except Exception as exc:
+            logger.warning(
+                "checkpoint_temporal_grid_export_failed",
+                channel=str(name),
+                error=str(exc),
+            )
             continue
     return payload
 
@@ -601,7 +625,13 @@ def _restore_action_weights(agent: Any, weights: Optional[Dict[str, Any]]) -> No
         if action.name in weights:
             try:
                 action.weight = float(weights[action.name])
-            except (TypeError, ValueError):
+            except (TypeError, ValueError) as exc:
+                logger.warning(
+                    "checkpoint_restore_action_weight_skipped",
+                    agent_id=getattr(agent, "agent_id", None),
+                    action=action.name,
+                    error=str(exc),
+                )
                 continue
 
 
@@ -711,8 +741,92 @@ def _restore_temporal_grids(environment: Any, grids_state: Optional[Dict[str, An
         try:
             target = getter(name)
             target[...] = values
-        except Exception:
+        except Exception as exc:
+            logger.warning(
+                "checkpoint_restore_temporal_grid_skipped",
+                channel=str(name),
+                error=str(exc),
+            )
             continue
+
+
+def build_agent_from_record(
+    raw_agent: Dict[str, Any],
+    *,
+    factory: Any,
+    agent_config: Any,
+    environment: Any,
+) -> Any:
+    """Rebuild one checkpointed agent, with its networks, genes and vitals.
+
+    The agent is not added to ``environment``. :func:`restore_environment_from_checkpoint`
+    adds each one; other callers can use the result as a stand-in for an agent
+    from another run, for example as the parent of a newborn.
+    """
+    from farm.core.inheritance_telemetry import EARLY_LIFE_HORIZONS
+    from farm.core.initial_diversity import _apply_chromosome_to_agent
+
+    agent = factory.create_learning_agent(
+        agent_id=str(raw_agent["agent_id"]),
+        position=tuple(raw_agent["position"]),
+        initial_resources=float(raw_agent.get("resources", 0.0)),
+        config=copy.deepcopy(agent_config),
+        environment=environment,
+        agent_type=str(raw_agent.get("agent_type", "AgentCore")),
+    )
+    agent.generation = int(raw_agent.get("generation", 0) or 0)
+    # Checkpoints without a saved count cannot say how old an agent was, so
+    # treat it as past early life instead of counting it as a newborn again.
+    agent._decisions_made = int(raw_agent.get("decisions_made", EARLY_LIFE_HORIZONS[-1]))
+    # Restore genome_id / parent_ids before add_agent so the lineage
+    # recorded by Environment.add_agent connects to the preemption point.
+    genome_id_raw = raw_agent.get("genome_id")
+    parent_ids_raw = list(raw_agent.get("parent_ids") or [])
+    if genome_id_raw:
+        agent.state._state = agent.state._state.model_copy(
+            update={"genome_id": str(genome_id_raw), "parent_ids": parent_ids_raw}
+        )
+    agent.resource_level = float(raw_agent.get("resources", 0.0))
+    if raw_agent.get("health") is not None:
+        combat_comp = agent.get_component("combat")
+        if combat_comp is not None and hasattr(combat_comp, "health"):
+            combat_comp.health = float(raw_agent["health"])
+    _restore_agent_bookkeeping(agent, raw_agent)
+    _restore_starvation_counter(agent, raw_agent.get("starvation_counter"))
+
+    chromosome_data = raw_agent.get("chromosome")
+    if chromosome_data is not None:
+        chromosome = HyperparameterChromosome.from_dict(chromosome_data)
+        # Apply the chromosome to the live decision module (updates config,
+        # reinitializes the algorithm, and refreshes action weights) before
+        # loading saved model state so the architecture matches.
+        _apply_chromosome_to_agent(agent, chromosome)
+        # Applying a chromosome rebuilds genes from rounded config fields
+        # (batch_size, target_update_freq, ...). Keep the exact saved values
+        # so resumed gene statistics match the uninterrupted run.
+        agent.hyperparameter_chromosome = chromosome
+    _restore_action_weights(agent, raw_agent.get("action_weights"))
+
+    decision_module = getattr(getattr(agent, "behavior", None), "decision_module", None)
+    model_state = raw_agent.get("model_state")
+    if decision_module is not None and model_state is not None:
+        algorithm = getattr(decision_module, "algorithm", None)
+        loader = getattr(algorithm, "load_model_state", None) if algorithm is not None else None
+        if callable(loader):
+            try:
+                loader(model_state)
+                decision_module._is_trained = bool(raw_agent.get("decision_is_trained", True))
+            except Exception as exc:
+                logger.warning(
+                    "checkpoint_model_state_load_failed",
+                    agent_id=agent.agent_id,
+                    error=str(exc),
+                )
+
+    agent.food_gathered = _as_float(raw_agent.get("food_gathered", 0.0))
+    birth_policy_state = raw_agent.get("birth_policy_state")
+    agent.birth_policy_state = birth_policy_state if isinstance(birth_policy_state, dict) else None
+    return agent
 
 
 def restore_environment_from_checkpoint(
@@ -735,7 +849,7 @@ def restore_environment_from_checkpoint(
     from farm.core.environment import Environment
     from farm.core.resources import Resource
     from farm.core.simulation import create_services_from_environment
-    from farm.core.inheritance_telemetry import EARLY_LIFE_HORIZONS, InheritanceTelemetry
+    from farm.core.inheritance_telemetry import InheritanceTelemetry
     from farm.database.database import InMemorySimulationDatabase
 
     # Copy first so applying the checkpoint's channel list cannot rewrite a
@@ -880,64 +994,9 @@ def restore_environment_from_checkpoint(
     for raw_agent in payload.get("agents") or []:
         if not raw_agent.get("alive", True):
             continue
-        agent = factory.create_learning_agent(
-            agent_id=str(raw_agent["agent_id"]),
-            position=tuple(raw_agent["position"]),
-            initial_resources=float(raw_agent.get("resources", 0.0)),
-            config=copy.deepcopy(agent_config),
-            environment=environment,
-            agent_type=str(raw_agent.get("agent_type", "AgentCore")),
+        agent = build_agent_from_record(
+            raw_agent, factory=factory, agent_config=agent_config, environment=environment
         )
-        agent.generation = int(raw_agent.get("generation", 0) or 0)
-        # Checkpoints without a saved count cannot say how old an agent was, so
-        # treat it as past early life instead of counting it as a newborn again.
-        agent._decisions_made = int(raw_agent.get("decisions_made", EARLY_LIFE_HORIZONS[-1]))
-        # Restore genome_id / parent_ids before add_agent so the lineage
-        # recorded by Environment.add_agent connects to the preemption point.
-        genome_id_raw = raw_agent.get("genome_id")
-        parent_ids_raw = list(raw_agent.get("parent_ids") or [])
-        if genome_id_raw:
-            agent.state._state = agent.state._state.model_copy(
-                update={"genome_id": str(genome_id_raw), "parent_ids": parent_ids_raw}
-            )
-        agent.resource_level = float(raw_agent.get("resources", 0.0))
-        if raw_agent.get("health") is not None:
-            combat_comp = agent.get_component("combat")
-            if combat_comp is not None and hasattr(combat_comp, "health"):
-                combat_comp.health = float(raw_agent["health"])
-        _restore_agent_bookkeeping(agent, raw_agent)
-        _restore_starvation_counter(agent, raw_agent.get("starvation_counter"))
-
-        chromosome_data = raw_agent.get("chromosome")
-        if chromosome_data is not None:
-            chromosome = HyperparameterChromosome.from_dict(chromosome_data)
-            # Apply the chromosome to the live decision module (updates config,
-            # reinitializes the algorithm, and refreshes action weights) before
-            # loading saved model state so the architecture matches.
-            from farm.core.initial_diversity import _apply_chromosome_to_agent
-            _apply_chromosome_to_agent(agent, chromosome)
-            # Applying a chromosome rebuilds genes from rounded config fields
-            # (batch_size, target_update_freq, ...). Keep the exact saved values
-            # so resumed gene statistics match the uninterrupted run.
-            agent.hyperparameter_chromosome = chromosome
-        _restore_action_weights(agent, raw_agent.get("action_weights"))
-
-        decision_module = getattr(getattr(agent, "behavior", None), "decision_module", None)
-        model_state = raw_agent.get("model_state")
-        if decision_module is not None and model_state is not None:
-            algorithm = getattr(decision_module, "algorithm", None)
-            loader = getattr(algorithm, "load_model_state", None) if algorithm is not None else None
-            if callable(loader):
-                try:
-                    loader(model_state)
-                    decision_module._is_trained = bool(raw_agent.get("decision_is_trained", True))
-                except Exception as exc:
-                    logger.warning(
-                        "checkpoint_model_state_load_failed",
-                        agent_id=agent.agent_id,
-                        error=str(exc),
-                    )
-
         environment.add_agent(agent, flush_immediately=False, defer_spatial_update=True)
         _restore_observation_memory(agent, raw_agent.get("observation_memory"))
 

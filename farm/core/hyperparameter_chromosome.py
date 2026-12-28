@@ -1259,6 +1259,15 @@ def default_hyperparameter_registry() -> Dict[str, bool]:
     return hyperparameter_evolution_registry()
 
 
+def validate_gene_names(label: str, names: Iterable[str]) -> Tuple[str, ...]:
+    """Return ``names`` as a tuple, rejecting any that are not chromosome genes."""
+    resolved = tuple(names)
+    unknown = sorted(set(resolved) - set(default_hyperparameter_registry()))
+    if unknown:
+        raise ValueError(f"{label} contains unknown genes: {', '.join(unknown)}")
+    return resolved
+
+
 def chromosome_from_values(
     values: Optional[Dict[str, float]] = None,
     *,

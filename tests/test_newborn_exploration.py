@@ -39,13 +39,23 @@ def _decision_module(config: DecisionConfig) -> DecisionModule:
     )
 
 
-def _reproduce(mode: str, *, epsilon_start: float = 1.0, parent_resources: float = 100.0, **policy_kwargs):
+def _reproduce(
+    mode: str,
+    *,
+    epsilon_start: float = 1.0,
+    epsilon_min: float | None = None,
+    parent_resources: float = 100.0,
+    **policy_kwargs,
+):
     """Run one real birth and return the child's DQN and the run's telemetry.
 
     Parent and child own real networks. The parent has already decayed to
     ``PARENT_EPSILON``, as it would after some experience.
     """
-    decision = DecisionConfig(algorithm_type="dqn", epsilon_start=epsilon_start)
+    decision_kwargs: dict = {"algorithm_type": "dqn", "epsilon_start": epsilon_start}
+    if epsilon_min is not None:
+        decision_kwargs["epsilon_min"] = epsilon_min
+    decision = DecisionConfig(**decision_kwargs)
     parent = object.__new__(AgentCore)
     parent.agent_id = "parent"
     parent.agent_type = "system"
@@ -129,6 +139,20 @@ def test_newborn_epsilon_decays_from_the_configured_value():
     algorithm.select_action(np.zeros(STATE_DIM, dtype=np.float32))
 
     assert algorithm.epsilon == pytest.approx(0.2 * DecisionConfig().epsilon_decay)
+
+
+@requires_tianshou
+def test_newborn_epsilon_below_epsilon_min_floors_after_the_first_decision():
+    algorithm, _ = _reproduce("lamarckian", newborn_epsilon=0.0, epsilon_min=0.1)
+    state = np.zeros(STATE_DIM, dtype=np.float32)
+
+    assert algorithm.epsilon == pytest.approx(0.0)
+    algorithm.select_action(state)
+    assert algorithm.last_action_was_greedy is True
+    assert algorithm.epsilon == pytest.approx(0.1)
+
+    algorithm.select_action(state)
+    assert algorithm.epsilon == pytest.approx(0.1)
 
 
 @requires_tianshou

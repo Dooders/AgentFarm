@@ -37,6 +37,7 @@ def _expected(mode: str, **overrides) -> dict:
         "warmstart_blend_alpha": P4_BLEND_ALPHA,
         "warmstart_fitness_gate_min_resources": P4_FITNESS_GATE_MIN_RESOURCES,
         "newborn_epsilon": None,
+        "fixed_genes": (),
     }
     base.update(overrides)
     return base

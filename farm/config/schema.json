@@ -172,6 +172,10 @@
           "type": "integer",
           "default": 24
         },
+        "dqn_spatial_avg_pool": {
+          "type": "boolean",
+          "default": false
+        },
         "tau": {
           "type": "number",
           "default": 0.005
