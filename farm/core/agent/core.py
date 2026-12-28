@@ -1560,6 +1560,7 @@ class AgentCore:
             mutation_mode=policy.mutation_mode,
             boundary_mode=policy.boundary_mode,
             interior_bias_fraction=policy.interior_bias_fraction,
+            per_gene_rate_multipliers=dict.fromkeys(getattr(policy, "fixed_genes", ()), 0.0),
             rng=rng,
         )
         return child_chromosome.with_overrides(overrides) if overrides else child_chromosome
