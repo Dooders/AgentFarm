@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import random
+import shutil
 from pathlib import Path
 
 import pytest
@@ -20,11 +21,13 @@ from farm.runners.inheritance_ladder import (
     append_record,
     colony_status,
     donor_training_updates,
+    read_colony_config,
     read_records,
     record_key,
     run_donor_colony,
     run_newborn,
     select_donors,
+    write_colony_config,
 )
 from farm.runners.intrinsic_evolution_checkpoint import load_checkpoint_payload, restore_environment_from_checkpoint
 from farm.runners.intrinsic_evolution_experiment import (
@@ -67,7 +70,7 @@ def colonies(tmp_path_factory) -> dict[str, Path]:
     return {world: root / world for world in LADDER_WORLDS}
 
 
-def _birth_moment(monkeypatch, colony: Path, start: str) -> tuple[object, dict]:
+def _birth_moment(monkeypatch, colony: Path, start: str, *, repeat: int = 0) -> tuple[dict, dict]:
     """Return the newborn just before its first step, and the run's record."""
     seen = {}
 
@@ -76,9 +79,12 @@ def _birth_moment(monkeypatch, colony: Path, start: str) -> tuple[object, dict]:
         seen["newborn"] = list(environment.alive_agent_objects)[-1]
         seen["python_state"] = random.getstate()
         seen["torch_state"] = torch.get_rng_state()
+        seen["regrowth"] = [
+            environment.resource_manager._seeded_regen_mask(step, 0.5).tolist() for step in range(1000, 1010)
+        ]
 
     monkeypatch.setattr(ladder, "run_simulation", _stop_before_the_first_step)
-    record = run_newborn(colony, colony, MOST_TRAINED, start, steps=1, ages=(1,))
+    record = run_newborn(colony, colony, MOST_TRAINED, start, steps=1, ages=(1,), repeat=repeat)
     return seen, record
 
 
@@ -111,6 +117,46 @@ def test_settings_reach_the_config_and_survive_a_round_trip(tmp_path):
     assert policy.mutation_rate == 0.0
     assert policy.newborn_epsilon == 0.2
     assert policy.tracks_birth_policy is True
+
+
+def test_saved_config_keeps_every_setting(tmp_path):
+    config = _settings("spread").build_config()
+    config.learning.prior_strength = 0.7
+    config.learning.explore_by_action_weight = False
+    write_colony_config(config, tmp_path)
+
+    restored = read_colony_config(tmp_path)
+
+    assert restored.to_dict() == config.to_dict()
+    assert (restored.learning.prior_strength, restored.learning.explore_by_action_weight) == (0.7, False)
+
+
+def test_a_colony_without_saved_settings_is_refused(tmp_path):
+    with pytest.raises(ValueError, match="Grow it again"):
+        read_colony_config(tmp_path)
+
+
+def test_colonies_may_differ_only_in_world_and_seed(tmp_path):
+    def _saved(name: str, settings: ColonySettings, **learning) -> Path:
+        folder = tmp_path / name
+        folder.mkdir()
+        config = settings.build_config()
+        for field, value in learning.items():
+            setattr(config.learning, field, value)
+        settings.write(folder)
+        write_colony_config(config, folder)
+        return folder
+
+    host = _saved("host", _settings("patchy"))
+    ladder._check_same_settings(host, _saved("other_world", _settings("spread", seed=SEED + 1)))
+
+    with pytest.raises(ValueError, match="different settings: learning.prior_strength"):
+        ladder._check_same_settings(host, _saved("other_learning", _settings("spread"), prior_strength=0.0))
+    # These two are not in the simulation config, but change what a parent learned.
+    with pytest.raises(ValueError, match="different settings: newborn_epsilon"):
+        ladder._check_same_settings(host, _saved("other_exploration", _settings("spread", newborn_epsilon=1.0)))
+    with pytest.raises(ValueError, match="different settings: num_steps"):
+        ladder._check_same_settings(host, _saved("other_length", _settings("spread", num_steps=COLONY_STEPS + 1)))
 
 
 def test_settings_reject_unknown_worlds_and_impossible_sizes():
@@ -157,6 +203,8 @@ def test_newborn_run_rejects_unknown_roles_starts_and_lengths(tmp_path):
         run_newborn(tmp_path, tmp_path, MOST_TRAINED, "warm")
     with pytest.raises(ValueError, match="steps"):
         run_newborn(tmp_path, tmp_path, MOST_TRAINED, "cold", steps=0)
+    with pytest.raises(ValueError, match="repeat"):
+        run_newborn(tmp_path, tmp_path, MOST_TRAINED, "cold", repeat=-1)
     with pytest.raises(ValueError, match="status: missing"):
         run_newborn(tmp_path, tmp_path, MOST_TRAINED, "cold")
 
@@ -194,6 +242,7 @@ def test_records_round_trip_and_skip_a_line_cut_short(tmp_path):
         "donor_seed": 1,
         "donor_role": MOST_TRAINED,
         "start": "cold",
+        "repeat": 3,
         "steps": 100,
         "newborn_epsilon": 0.2,
     }
@@ -205,7 +254,7 @@ def test_records_round_trip_and_skip_a_line_cut_short(tmp_path):
     # The next record is not joined to the broken line.
     append_record(path, {**record, "start": "dose_1"})
     assert [row["start"] for row in read_records(path)] == ["cold", "dose_1"]
-    assert record_key(record) == ("patchy", 1, "spread", 1, MOST_TRAINED, "cold", 100, 0.2)
+    assert record_key(record) == ("patchy", 1, "spread", 1, MOST_TRAINED, "cold", 3, 100, 0.2)
     assert read_records(tmp_path / "missing.jsonl") == []
 
 
@@ -366,11 +415,73 @@ def test_every_start_begins_from_the_same_moment(monkeypatch, colonies):
     for seen, record in others:
         assert seen["python_state"] == first["python_state"]
         assert torch.equal(seen["torch_state"], first["torch_state"])
+        assert seen["regrowth"] == first["regrowth"]
         for name in ("newborn_id", "born_beside", "born_at_step", "newborn_epsilon", "donor_id"):
             assert record[name] == first_record[name]
         assert seen["newborn"].position == first["newborn"].position
     assert first_record["newborn_epsilon"] == pytest.approx(0.2)
     assert first_record["born_beside"] == first_record["donor_id"]
+
+
+@requires_tianshou
+@pytest.mark.ml
+def test_each_repeat_has_its_own_luck_and_the_same_inheritance(monkeypatch, colonies):
+    colony = colonies["patchy"]
+    first, first_record = _birth_moment(monkeypatch, colony, "dose_1")
+    second, second_record = _birth_moment(monkeypatch, colony, "dose_1", repeat=1)
+    matched, _ = _birth_moment(monkeypatch, colony, "dose_0", repeat=1)
+
+    assert (first_record["repeat"], second_record["repeat"]) == (0, 1)
+    assert second["python_state"] != first["python_state"]
+    assert not torch.equal(second["torch_state"], first["torch_state"])
+    assert second["regrowth"] != first["regrowth"]
+    # The same newborn in the same place, with the same inherited network.
+    assert second_record["donor_id"] == first_record["donor_id"]
+    assert second["newborn"].position == first["newborn"].position
+    for key, value in _online_weights(first["newborn"]).items():
+        assert torch.equal(_online_weights(second["newborn"])[key], value)
+    # Within a repeat, starts are still matched.
+    assert matched["python_state"] == second["python_state"]
+    assert matched["regrowth"] == second["regrowth"]
+
+    cold = [_online_weights(_birth_moment(monkeypatch, colony, "cold", repeat=r)[0]["newborn"]) for r in (0, 1)]
+    assert any(not torch.equal(cold[0][key], cold[1][key]) for key in cold[0])
+
+
+@requires_tianshou
+@pytest.mark.ml
+def test_newborns_use_the_settings_their_colony_grew_with(monkeypatch, colonies, tmp_path):
+    """A colony grown before a default changed must not pick up the new default."""
+    colony = tmp_path / "older_colony"
+    shutil.copytree(colonies["patchy"], colony)
+    config = read_colony_config(colony)
+    assert config.learning.prior_strength != 0.0
+    assert config.learning.explore_by_action_weight is True
+    config.learning.prior_strength = 0.0
+    config.learning.explore_by_action_weight = False
+    write_colony_config(config, colony)
+
+    newborn = _birth_moment(monkeypatch, colony, "dose_1")[0]["newborn"]
+
+    decision = newborn.behavior.decision_module.config
+    assert decision.prior_strength == 0.0
+    assert decision.explore_by_action_weight is False
+    # A parent from a colony with other settings would mix the two.
+    with pytest.raises(ValueError, match="different settings"):
+        run_newborn(colonies["spread"], colony, MOST_TRAINED, "dose_1", steps=1)
+
+
+@requires_tianshou
+@pytest.mark.ml
+def test_reward_counts_from_birth(monkeypatch, colonies):
+    seen, record = _birth_moment(monkeypatch, colonies["patchy"], "dose_1")
+    assert record["by_age"]["1"]["reward"] == 0.0
+    assert seen["newborn"].total_reward == 0.0
+    monkeypatch.undo()
+
+    lived = run_newborn(colonies["patchy"], colonies["patchy"], MOST_TRAINED, "dose_1", steps=3, ages=(1, 3))
+
+    assert lived["by_age"]["3"]["reward"] != 0.0
 
 
 @requires_tianshou
