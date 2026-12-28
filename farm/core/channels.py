@@ -1043,7 +1043,11 @@ class SelfStarvationHandler(SelfResourceHandler):
         super().__init__("SELF_STARVATION")
 
     def value(self, resource: Any) -> float:
-        """Return the starvation counter as a share of its limit."""
+        """Return the starvation counter as a share of its limit, or 0 with food in hand."""
+        # The counter only resets at the agent's next step, so right after a meal
+        # it is still set. Reading it then would show a fed agent as starving.
+        if resource.level > 0:
+            return 0.0
         threshold = float(resource.config.starvation_threshold)
         return float(resource.starvation_counter) / threshold if threshold > 0 else 0.0
 

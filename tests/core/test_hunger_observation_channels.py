@@ -104,7 +104,15 @@ def test_hunger_channels_resolve_by_name_and_keep_list_order():
 @pytest.mark.unit
 @pytest.mark.parametrize(
     "level, counter, food, starvation",
-    [(0.0, 0, 0.0, 0.0), (10.0, 0, 0.5, 0.0), (30.0, 0, 0.75, 0.0), (0.0, 4, 0.0, 0.4), (0.0, 12, 0.0, 1.0)],
+    [
+        (0.0, 0, 0.0, 0.0),
+        (10.0, 0, 0.5, 0.0),
+        (30.0, 0, 0.75, 0.0),
+        (0.0, 4, 0.0, 0.4),
+        (0.0, 12, 0.0, 1.0),
+        # Just ate: the counter has not reset yet, but the agent is not starving.
+        (10.0, 6, 0.5, 0.0),
+    ],
 )
 @pytest.mark.parametrize("storage_mode", ["hybrid", "dense"])
 def test_each_value_fills_its_plane(level, counter, food, starvation, storage_mode):
