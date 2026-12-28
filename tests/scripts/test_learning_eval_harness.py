@@ -10,6 +10,7 @@ from unittest.mock import Mock
 import numpy as np
 import pytest
 
+from farm.core.agent.core import AgentCore
 from farm.core.decision.algorithms.tianshou import TianshouWrapper
 from farm.core.decision.decision import DecisionModule
 from scripts import evaluate_dqn_learning as harness
@@ -17,6 +18,8 @@ from scripts.evaluate_dqn_learning import (
     ARMS,
     POOLED_ARM,
     PREREGISTERED_SEEDS,
+    PRIOR_ARM,
+    PRIOR_ARM_STRENGTH,
     ArmRecorder,
     action_share,
     aggregate_runs,
@@ -26,8 +29,8 @@ from scripts.evaluate_dqn_learning import (
     collect_run_metrics,
     current_rss_mb,
     format_summary_table,
-    json_safe,
     installed_arm,
+    json_safe,
     main,
     masked_argmax,
     normalize_masked,
@@ -36,6 +39,7 @@ from scripts.evaluate_dqn_learning import (
     run_harness,
     sample_control_action,
     shannon_entropy,
+    split_reward_by_choice,
 )
 
 
@@ -377,3 +381,113 @@ def test_json_safe_replaces_nan_and_report_dump_is_strict():
     loaded = json.loads(dumped)
     assert loaded["analysis"]["learning_gain"]["ci_low"] is None
     assert current_rss_mb() > 0.0
+
+
+def test_split_reward_by_choice_separates_greedy_from_exploratory():
+    split = split_reward_by_choice([1.0, 3.0, 10.0, 99.0], [True, True, False, None])
+    assert split["greedy_decision_rate"] == pytest.approx(2 / 3)
+    assert split["mean_reward_greedy"] == pytest.approx(2.0)
+    assert split["mean_reward_exploratory"] == pytest.approx(10.0)
+
+
+def test_split_reward_by_choice_is_missing_not_zero_without_flags():
+    assert split_reward_by_choice([1.0], [None], "_last_100") == {
+        "greedy_decision_rate_last_100": None,
+        "mean_reward_greedy_last_100": None,
+        "mean_reward_exploratory_last_100": None,
+    }
+
+
+def _decide(recorder: ArmRecorder, agent_id: str, greedy: bool | None) -> None:
+    module = Mock()
+    module.agent_id = agent_id
+    module.num_actions = 2
+    module.algorithm.last_action_was_greedy = greedy
+    module.algorithm._policy_q_values.return_value = np.array([0.0, 1.0])
+    module._create_action_mask.return_value = np.ones(2, dtype=bool)
+    module._normalize_state_for_algorithm.return_value = np.zeros((1, 2), dtype=np.float32)
+    module._policy_probs.return_value = np.array([0.5, 0.5])
+    recorder.record_decision(module, None, None, 1)
+
+
+def test_rewards_are_credited_to_the_decision_that_earned_them():
+    recorder = ArmRecorder(arm="learning")
+    _decide(recorder, "a", True)
+    _decide(recorder, "b", False)
+    recorder.record_reward(0.2, "b")
+    recorder.record_reward(0.1, "a")
+    # A second reward with no new decision is an off-turn death.
+    recorder.record_reward(-1.0, "a")
+    assert recorder.reward_greedy == [False, True, None]
+
+
+def test_control_arms_have_no_greedy_flag():
+    recorder = ArmRecorder(arm="weights_only")
+    _decide(recorder, "a", True)
+    recorder.record_reward(0.2, "a")
+    assert recorder.reward_greedy == [None]
+
+
+def test_gather_success_counts_takes_not_choices():
+    recorder = ArmRecorder(arm="learning")
+    recorder.record_gather({"success": True, "details": {"amount_gathered": 3}})
+    recorder.record_gather({"success": False, "details": {}})
+    recorder.record_gather(None)
+    env = Mock()
+    env.agent_objects = []
+    env.alive_agent_objects = []
+    metrics = collect_run_metrics(env, recorder, steps=1)
+    assert metrics["gather_success_count"] == 1
+    assert metrics["gather_success_rate"] == pytest.approx(1 / 3)
+    assert metrics["food_gathered"] == pytest.approx(3.0)
+    assert collect_run_metrics(env, ArmRecorder(arm="learning"), steps=1)["gather_success_rate"] is None
+
+
+def test_installed_arm_restores_gather_hook():
+    original = AgentCore._record_food_gathered
+    with installed_arm("learning", ArmRecorder(arm="learning")):
+        assert AgentCore._record_food_gathered is not original
+    assert AgentCore._record_food_gathered is original
+
+
+def test_report_pairs_learning_with_every_control():
+    rewards = {"learning": 0.05, "weights_only": 0.09, "no_learning": 0.02, "random": 0.05, PRIOR_ARM: 0.08}
+    runs = [
+        {"seed": seed, "arm": arm, "metrics": _metric_row(mean_step_reward=value + seed / 1000)}
+        for seed in (1, 2, 3)
+        for arm, value in rewards.items()
+    ]
+    report = build_report(runs, seeds=[1, 2, 3], steps=8, environment="testing", arms=[*ARMS, PRIOR_ARM])
+    pairs = {
+        (pair["left_arm"], pair["right_arm"]): pair["mean_difference"]
+        for pair in report["analysis"]["versus_controls"]
+        if pair["metric"] == "mean_step_reward"
+    }
+    assert pairs[("learning", "weights_only")] == pytest.approx(-0.04)
+    assert pairs[(PRIOR_ARM, "weights_only")] == pytest.approx(-0.01)
+    assert len(pairs) == 6
+    assert "learning - weights_only mean_step_reward: -0.0400" in format_summary_table(report)
+
+
+@pytest.mark.ml
+def test_prior_arm_sets_prior_strength_without_leaking():
+    seen: dict[str, set[float]] = {}
+    original = harness._ORIG_DECIDE
+
+    def _spy(self, *args, **kwargs):
+        seen.setdefault(harness._RECORDER.arm, set()).add(self.config.prior_strength)
+        return original(self, *args, **kwargs)
+
+    harness._ORIG_DECIDE = _spy
+    try:
+        report = run_harness(
+            seeds=[42], steps=4, environment="testing", arms=[PRIOR_ARM, "learning"], max_probes=4
+        )
+    finally:
+        harness._ORIG_DECIDE = original
+    assert seen == {PRIOR_ARM: {PRIOR_ARM_STRENGTH}, "learning": {0.0}}
+    for run in report["runs"]:
+        metrics = run["metrics"]
+        assert 0.0 <= metrics["greedy_decision_rate"] <= 1.0
+        assert metrics["food_gathered"] >= 0.0
+        assert metrics["gather_success_count"] <= metrics["gather_count"]

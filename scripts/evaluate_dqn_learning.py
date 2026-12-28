@@ -9,8 +9,14 @@ mean step reward; secondary: alive count.
 Issue #1327 adds an optional ``learning_pooled`` arm that trains the same
 DQN with 4x4 spatial average pooling enabled.
 
+Issue #1345 asks why learning loses to weights_only. Rewards are split by greedy
+and exploratory decisions, successful gathers are counted next to gather
+choices, learning is paired against every control, and an optional
+``learning_prior`` arm adds the chromosome prior to the greedy score.
+
     PYTHONHASHSEED=0 python -m scripts.evaluate_dqn_learning --seeds 42,7 --steps 40
     PYTHONHASHSEED=0 python -m scripts.evaluate_dqn_learning --include-pooled --steps 500
+    PYTHONHASHSEED=0 python -m scripts.evaluate_dqn_learning --include-prior --steps 500
 """
 
 from __future__ import annotations
@@ -35,6 +41,7 @@ import psutil
 
 from farm.config import SimulationConfig
 from farm.core.action import registry_action_names
+from farm.core.agent.core import AgentCore
 from farm.core.decision.algorithms.tianshou import TianshouWrapper
 from farm.core.decision.decision import DecisionModule
 from farm.core.simulation import run_simulation
@@ -42,7 +49,12 @@ from farm.stats import bootstrap_ci, paired_ttest
 
 ARMS: tuple[str, ...] = ("learning", "weights_only", "no_learning", "random")
 POOLED_ARM = "learning_pooled"
-KNOWN_ARMS: tuple[str, ...] = ARMS + (POOLED_ARM,)
+PRIOR_ARM = "learning_prior"
+# Fixed before any #1345 run. At 1 the greedy action is argmax(softmax(Q) * weight),
+# the product the live policy sampled from before #1261.
+PRIOR_ARM_STRENGTH = 1.0
+KNOWN_ARMS: tuple[str, ...] = ARMS + (POOLED_ARM, PRIOR_ARM)
+CONTROL_ARMS: tuple[str, ...] = ("weights_only", "no_learning", "random")
 PREREGISTERED_SEEDS: tuple[int, ...] = (42, 7, 13, 21, 99)
 EXTRA_SEEDS: tuple[int, ...] = (101, 103, 107, 109, 113)
 SCHEMA_VERSION = 1
@@ -66,6 +78,14 @@ SUMMARY_KEYS = (
     "move_rate",
     "gather_rate",
     "mean_alive_resources",
+    "greedy_decision_rate",
+    "mean_reward_greedy",
+    "mean_reward_exploratory",
+    "greedy_decision_rate_last_100",
+    "mean_reward_greedy_last_100",
+    "mean_reward_exploratory_last_100",
+    "gather_success_rate",
+    "food_gathered",
 )
 
 
@@ -147,6 +167,13 @@ class ArmRecorder:
     entropies: list[float] = field(default_factory=list)
     rewards: list[float] = field(default_factory=list)
     reward_steps: list[int] = field(default_factory=list)
+    # One entry per reward: True greedy, False exploratory, None when the arm
+    # does not choose by epsilon-greedy or no decision led to the reward.
+    reward_greedy: list[bool | None] = field(default_factory=list)
+    pending_greedy: dict[str, bool | None] = field(default_factory=dict)
+    gathers_executed: int = 0
+    gather_successes: int = 0
+    food_gathered: float = 0.0
     executed_actions: list[int] = field(default_factory=list)
     probes: list[np.ndarray] = field(default_factory=list)
     stores: int = 0
@@ -168,6 +195,7 @@ class ArmRecorder:
     ) -> None:
         self.n_actions = int(module.num_actions)
         self.seen_agents.add(str(module.agent_id))
+        self.pending_greedy[str(module.agent_id)] = self._decision_was_greedy(module)
         self.executed_actions.append(int(executed_full))
         q_values = _q_values(module, state)
         greedy = masked_argmax(q_values, module._create_action_mask(enabled))
@@ -176,6 +204,27 @@ class ArmRecorder:
         self.entropies.append(shannon_entropy(module._policy_probs(state_np)))
         if self.current_step <= self.capture_until and len(self.probes) < self.max_probes:
             self.probes.append(np.asarray(state_np, dtype=np.float32).copy())
+
+    def _decision_was_greedy(self, module: DecisionModule) -> bool | None:
+        if self.arm in ("weights_only", "random"):
+            return None
+        flag = getattr(module.algorithm, "last_action_was_greedy", None)
+        return flag if isinstance(flag, bool) else None
+
+    def record_reward(self, reward: float, agent_id: Any) -> None:
+        self.rewards.append(reward)
+        self.reward_steps.append(int(self.current_step))
+        # Popping means an off-turn death, which stores a reward without a new
+        # decision, is not credited to the agent's previous choice.
+        self.reward_greedy.append(self.pending_greedy.pop(str(agent_id), None))
+
+    def record_gather(self, action_result: Any) -> None:
+        result = action_result if isinstance(action_result, dict) else {}
+        details = result.get("details")
+        amount = details.get("amount_gathered") if isinstance(details, dict) else None
+        self.gathers_executed += 1
+        self.gather_successes += int(bool(result.get("success")))
+        self.food_gathered += float(amount) if isinstance(amount, (int, float)) else 0.0
 
     def score_probes(self, env: Any) -> dict[str, Any]:
         names = registry_action_names()
@@ -197,6 +246,7 @@ _ORIG_TRAIN = DecisionModule.train_if_ready
 _ORIG_INIT = DecisionModule.__init__
 _ORIG_STORE = TianshouWrapper.store_experience
 _ORIG_TRAIN_BATCH = TianshouWrapper.train_on_batch
+_ORIG_FOOD = AgentCore._record_food_gathered
 _RECORDER: ArmRecorder | None = None
 
 
@@ -243,10 +293,10 @@ def _patched_store(self, state, action, reward, next_state, done, **kwargs):
     if _RECORDER is not None:
         _RECORDER.stores += 1
         try:
-            _RECORDER.rewards.append(float(reward))
+            value = float(reward)
         except (TypeError, ValueError):
-            _RECORDER.rewards.append(0.0)
-        _RECORDER.reward_steps.append(int(_RECORDER.current_step))
+            value = 0.0
+        _RECORDER.record_reward(value, getattr(self, "_eval_agent_id", None))
     return _ORIG_STORE(self, state, action, reward, next_state, done, **kwargs)
 
 
@@ -267,6 +317,15 @@ def _patched_dm_init(self, agent, action_space, observation_space, *args, **kwar
     _ORIG_INIT(self, agent, action_space, observation_space, *args, **kwargs)
     if self.algorithm is not None:
         self.algorithm._eval_agent_id = self.agent_id  # type: ignore[attr-defined]
+    if _RECORDER is not None and _RECORDER.arm == PRIOR_ARM:
+        # Copy first: agents can share one config object, and it outlives the arm.
+        self.config = self.config.model_copy(update={"prior_strength": PRIOR_ARM_STRENGTH})
+
+
+def _patched_record_food(self, action_result) -> None:
+    if _RECORDER is not None:
+        _RECORDER.record_gather(action_result)
+    _ORIG_FOOD(self, action_result)
 
 
 @contextmanager
@@ -285,6 +344,7 @@ def installed_arm(arm: str, recorder: ArmRecorder) -> Iterator[ArmRecorder]:
             (DecisionModule, "__init__"),
             (TianshouWrapper, "store_experience"),
             (TianshouWrapper, "train_on_batch"),
+            (AgentCore, "_record_food_gathered"),
         )
     ]
     _RECORDER = recorder
@@ -293,6 +353,7 @@ def installed_arm(arm: str, recorder: ArmRecorder) -> Iterator[ArmRecorder]:
     DecisionModule.__init__ = _patched_dm_init  # type: ignore[assignment]
     TianshouWrapper.store_experience = _patched_store  # type: ignore[assignment]
     TianshouWrapper.train_on_batch = _patched_train_on_batch  # type: ignore[assignment]
+    AgentCore._record_food_gathered = _patched_record_food  # type: ignore[assignment]
     try:
         yield recorder
     finally:
@@ -303,6 +364,20 @@ def installed_arm(arm: str, recorder: ArmRecorder) -> Iterator[ArmRecorder]:
 
 def _mean(values: Sequence[float]) -> float:
     return float(np.mean(values)) if values else 0.0
+
+
+def split_reward_by_choice(
+    rewards: Sequence[float], greedy_flags: Sequence[bool | None], suffix: str = ""
+) -> dict[str, float | None]:
+    """Mean reward after greedy and after exploratory decisions; ``None`` when there were none."""
+    greedy = [reward for reward, flag in zip(rewards, greedy_flags) if flag is True]
+    exploratory = [reward for reward, flag in zip(rewards, greedy_flags) if flag is False]
+    chosen = len(greedy) + len(exploratory)
+    return {
+        f"greedy_decision_rate{suffix}": len(greedy) / chosen if chosen else None,
+        f"mean_reward_greedy{suffix}": _mean(greedy) if greedy else None,
+        f"mean_reward_exploratory{suffix}": _mean(exploratory) if exploratory else None,
+    }
 
 
 def _action_counts(indices: Sequence[int], names: Sequence[str]) -> dict[str, int]:
@@ -336,11 +411,10 @@ def collect_run_metrics(
     if completed_steps <= 0:
         completed_steps = int(steps)
     last_start = max(1, int(completed_steps) - LAST_WINDOW_STEPS + 1)
-    last_rewards = [
-        reward
-        for reward, step in zip(recorder.rewards, recorder.reward_steps)
-        if int(step) >= last_start
-    ]
+    last_window = [index for index, step in enumerate(recorder.reward_steps) if int(step) >= last_start]
+    last_rewards = [recorder.rewards[index] for index in last_window]
+    # Pad so recorders filled without greedy flags still line up with rewards.
+    greedy_flags = recorder.reward_greedy + [None] * (len(recorder.rewards) - len(recorder.reward_greedy))
     move_count = int(action_counts.get("move", 0))
     gather_count = int(action_counts.get("gather", 0))
     return {
@@ -378,6 +452,13 @@ def collect_run_metrics(
         "gather_rate": float(gather_count / n_decisions) if n_decisions else 0.0,
         "gather_per_move": float(gather_count / move_count) if move_count else 0.0,
         "mean_alive_resources": _mean([float(getattr(a, "resource_level", 0.0) or 0.0) for a in alive]),
+        **split_reward_by_choice(recorder.rewards, greedy_flags),
+        **split_reward_by_choice(last_rewards, [greedy_flags[index] for index in last_window], "_last_100"),
+        "gather_success_count": int(recorder.gather_successes),
+        "gather_success_rate": (
+            float(recorder.gather_successes / recorder.gathers_executed) if recorder.gathers_executed else None
+        ),
+        "food_gathered": float(recorder.food_gathered),
         "steps": int(steps),
     }
 
@@ -562,6 +643,13 @@ def analyze_learning_report(report: dict[str, Any], metric: str = "mean_step_rew
         analysis["learning_gain_last_100"] = _paired_metric(
             runs, "learning", "no_learning", "mean_step_reward_last_100"
         )
+    analysis["versus_controls"] = [
+        _paired_metric(runs, arm, control, name)
+        for arm in ("learning", PRIOR_ARM)
+        for control in CONTROL_ARMS
+        if arm in arms and control in arms
+        for name in (metric, f"{metric}_last_100")
+    ]
     return analysis
 
 
@@ -593,12 +681,45 @@ def build_report(runs: Sequence[dict[str, Any]], *, seeds: Sequence[int], steps:
             "probe_set": "frozen early live observations, scored at early and late checkpoints",
             "weights_only": "sample chromosome/Chromosome-B prior; Q ignored at action time",
             "learning_pooled": "same as learning, with learning.dqn_spatial_avg_pool=true",
+            "learning_prior": f"same as learning, with prior_strength={PRIOR_ARM_STRENGTH:g} on greedy scores (#1345)",
         },
         "runs": list(runs),
         "summary": aggregate_runs(runs, arms=arms),
     }
     report["analysis"] = analyze_learning_report(report)
     return report
+
+
+def _cell(metric: dict[str, float], width: int, digits: int) -> str:
+    """Format a summary mean, or a dash when no run produced the metric."""
+    return f"{metric['mean']:{width}.{digits}f}" if metric["n"] else f"{'-':>{width}}"
+
+
+def _format_diagnostics(report: dict[str, Any], arms: Sequence[str]) -> list[str]:
+    """Lines for the #1345 split: greedy vs exploratory reward, gather success, and controls."""
+    header = (
+        f"{'arm':<16} {'greedy':>8} {'r_greedy':>9} {'r_expl':>9} "
+        f"{'gr_100':>8} {'r_gr_100':>9} {'r_ex_100':>9} {'gath_ok':>8} {'food':>8}"
+    )
+    lines = ["", header]
+    for arm in arms:
+        row = (report.get("summary") or {}).get(arm)
+        if not row:
+            continue
+        lines.append(
+            f"{arm:<16} {_cell(row['greedy_decision_rate'], 8, 3)} {_cell(row['mean_reward_greedy'], 9, 4)} "
+            f"{_cell(row['mean_reward_exploratory'], 9, 4)} {_cell(row['greedy_decision_rate_last_100'], 8, 3)} "
+            f"{_cell(row['mean_reward_greedy_last_100'], 9, 4)} "
+            f"{_cell(row['mean_reward_exploratory_last_100'], 9, 4)} "
+            f"{_cell(row['gather_success_rate'], 8, 3)} {_cell(row['food_gathered'], 8, 1)}"
+        )
+    for pair in (report.get("analysis") or {}).get("versus_controls") or []:
+        wins = sum(diff > 0 for diff in pair["paired_differences"])
+        lines.append(
+            f"{pair['left_arm']} - {pair['right_arm']} {pair['metric']}: {pair['mean_difference']:+.4f} "
+            f"[{pair['ci_low']:+.4f}, {pair['ci_high']:+.4f}] wins {wins}/{pair['n']}"
+        )
+    return lines
 
 
 def format_summary_table(report: dict[str, Any]) -> str:
@@ -627,6 +748,7 @@ def format_summary_table(report: dict[str, Any]) -> str:
             f"{row['step_time_ms']['mean']:8.2f} {row['move_count']['mean']:7.1f} "
             f"{row['gather_count']['mean']:7.1f}"
         )
+    lines.extend(_format_diagnostics(report, report.get("arms") or ARMS))
     analysis = report.get("analysis") or {}
     decision = analysis.get("decision")
     if decision:
@@ -675,6 +797,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--environment", default="development")
     parser.add_argument("--arms", default=",".join(ARMS))
     parser.add_argument("--include-pooled", action="store_true", help="Append the #1327 learning_pooled arm")
+    parser.add_argument("--include-prior", action="store_true", help="Append the #1345 learning_prior arm")
     parser.add_argument("--max-probes", type=int, default=32)
     parser.add_argument("--output", default="simulations/learning_eval.json")
     return parser
@@ -685,6 +808,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     arms = parse_arms(args.arms)
     if args.include_pooled and POOLED_ARM not in arms:
         arms.append(POOLED_ARM)
+    if args.include_prior and PRIOR_ARM not in arms:
+        arms.append(PRIOR_ARM)
     report = run_harness(
         seeds=parse_seeds(args.seeds),
         steps=int(args.steps),
