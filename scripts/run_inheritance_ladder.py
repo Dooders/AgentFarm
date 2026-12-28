@@ -1,0 +1,222 @@
+#!/usr/bin/env python3
+"""Run the inheritance ladder: grow donor colonies, then test newborns in them.
+
+Protocol: docs/research/experiments/intrinsic_evolution/inheritance_dose_ladder.md
+
+1. Grow colonies in both worlds. Every birth starts cold, and each colony keeps a
+   checkpoint of its last step::
+
+    PYTHONHASHSEED=0 python scripts/run_inheritance_ladder.py colonies \\
+        --output-dir experiments/inheritance_dose_ladder/colonies --seeds 1 2 3
+
+2. Check that food by age 50 tracks offspring by age 300::
+
+    python scripts/run_inheritance_ladder.py food-check \\
+        --colonies experiments/inheritance_dose_ladder/colonies
+
+3. Restore each colony once per start and follow one newborn::
+
+    PYTHONHASHSEED=0 python scripts/run_inheritance_ladder.py newborns \\
+        --colonies experiments/inheritance_dose_ladder/colonies \\
+        --output-dir experiments/inheritance_dose_ladder/newborns --seeds 1 2 3
+
+``newborns`` writes one file per seed and skips runs that are already in it, so it
+can be stopped and restarted, and different seeds can run side by side.
+"""
+
+from __future__ import annotations
+
+import argparse
+import math
+import os
+import shutil
+import sys
+from collections.abc import Sequence
+from pathlib import Path
+from typing import Any
+
+# Pin the math libraries before numpy and torch start their thread pools: these
+# runs train many tiny networks, which are fastest on one thread.
+for _thread_var in ("OMP_NUM_THREADS", "MKL_NUM_THREADS", "OPENBLAS_NUM_THREADS", "NUMEXPR_NUM_THREADS"):
+    os.environ.setdefault(_thread_var, "1")
+
+_repo_root = Path(__file__).resolve().parent.parent
+if str(_repo_root) not in sys.path:
+    sys.path.insert(0, str(_repo_root))
+
+from scipy.stats import spearmanr  # noqa: E402
+
+from farm.runners.inheritance_ladder import (  # noqa: E402
+    COLONY_FILENAME,
+    DONOR_ROLES,
+    LADDER_WORLDS,
+    NEWBORN_STARTS,
+    ColonySettings,
+    append_record,
+    read_records,
+    record_key,
+    run_donor_colony,
+    run_newborn,
+)
+from farm.runners.intrinsic_evolution_checkpoint import read_checkpoint_meta  # noqa: E402
+from scripts.analyze_early_life_fitness import _find_db, food_offspring_pairs  # noqa: E402
+
+FOOD_CHECK_THRESHOLD = 0.3
+
+
+def colony_dir(root: str | Path, world: str, seed: int) -> Path:
+    return Path(root) / world / f"seed_{seed}"
+
+
+def run_colonies(args: argparse.Namespace) -> int:
+    for world in args.worlds:
+        for seed in args.seeds:
+            target = colony_dir(args.output_dir, world, seed)
+            if args.dry_run:
+                print(f"colony {target}")
+                continue
+            if (target / COLONY_FILENAME).exists():
+                if read_checkpoint_meta(str(target)) is not None:
+                    print(f"done already: {target}")
+                    continue
+                if not args.restart_unfinished:
+                    print(f"unfinished: {target} (pass --restart-unfinished to delete and rerun it)", file=sys.stderr)
+                    return 1
+                shutil.rmtree(target)
+            settings = ColonySettings(
+                world=world,
+                seed=seed,
+                num_steps=args.num_steps,
+                founders=args.founders,
+                max_population=args.max_population,
+                newborn_epsilon=args.newborn_epsilon,
+                environment=args.environment,
+                control_arm=args.control_arm,
+            )
+            result = run_donor_colony(settings, target)
+            print(f"{target}: {result.final_population} agents after {result.num_steps_completed} steps")
+    return 0
+
+
+def plan_newborns(args: argparse.Namespace) -> list[dict[str, Any]]:
+    """List every newborn run: each donor, born at home and in each other world."""
+    plan = []
+    for seed in args.seeds:
+        for donor_world in args.worlds:
+            for host_world in args.worlds:
+                for donor_role in args.donors:
+                    for start in args.starts:
+                        plan.append(
+                            {
+                                "host_world": host_world,
+                                "host_seed": seed,
+                                "donor_world": donor_world,
+                                "donor_seed": seed,
+                                "donor_role": donor_role,
+                                "start": start,
+                                "steps": args.long_steps if start in args.long_starts else args.steps,
+                            }
+                        )
+    return plan
+
+
+def run_newborns(args: argparse.Namespace) -> int:
+    plan = plan_newborns(args)
+    if args.dry_run:
+        for item in plan:
+            print(" ".join(f"{name}={value}" for name, value in item.items()))
+        print(f"{len(plan)} newborn runs")
+        return 0
+    for item in plan:
+        host = colony_dir(args.colonies, item["host_world"], item["host_seed"])
+        donor = colony_dir(args.colonies, item["donor_world"], item["donor_seed"])
+        epsilon = args.newborn_epsilon
+        if epsilon is None:
+            epsilon = ColonySettings.read(host).newborn_epsilon
+        output = Path(args.output_dir) / f"seed_{item['host_seed']}.jsonl"
+        if record_key({**item, "newborn_epsilon": epsilon}) in {record_key(row) for row in read_records(output)}:
+            continue
+        record = run_newborn(
+            host, donor, item["donor_role"], item["start"], steps=item["steps"], newborn_epsilon=epsilon
+        )
+        append_record(output, record)
+        print(f"{output.name}: {item['donor_world']} parent in {item['host_world']}, {item['start']}", flush=True)
+    return 0
+
+
+def food_check(args: argparse.Namespace) -> int:
+    """Print how well early food ranks newborns by their later offspring."""
+    correlations = []
+    for database in sorted({_find_db(path.parent) for path in Path(args.colonies).glob(f"*/seed_*/{COLONY_FILENAME}")} - {None}):
+        pairs = food_offspring_pairs(database, food_age=args.food_age, offspring_age=args.offspring_age)
+        food, offspring = zip(*pairs) if pairs else ((), ())
+        # A rank correlation needs both columns to vary.
+        rho = float(spearmanr(food, offspring).statistic) if len(set(food)) > 1 and len(set(offspring)) > 1 else math.nan
+        if not math.isnan(rho):
+            correlations.append(rho)
+        print(f"{database.parent}: rank correlation {rho:.2f} over {len(pairs)} newborns")
+    if not correlations:
+        print("No colony had enough newborns to check.")
+        return 1
+    mean = sum(correlations) / len(correlations)
+    verdict = "passes" if mean >= args.threshold else "fails"
+    print(f"Average {mean:.2f} over {len(correlations)} colonies: {verdict} the {args.threshold} bar.")
+    return 0 if mean >= args.threshold else 1
+
+
+def _add_matrix_arguments(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument("--worlds", nargs="+", default=list(LADDER_WORLDS), choices=list(LADDER_WORLDS))
+    parser.add_argument("--seeds", nargs="+", type=int, required=True)
+    parser.add_argument("--dry-run", action="store_true", help="List the runs without starting them.")
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    commands = parser.add_subparsers(dest="command", required=True)
+
+    colonies = commands.add_parser("colonies", help="Grow donor colonies.")
+    _add_matrix_arguments(colonies)
+    colonies.add_argument("--output-dir", required=True)
+    colonies.add_argument("--num-steps", type=int, default=3000)
+    colonies.add_argument("--founders", type=int, default=24)
+    colonies.add_argument("--max-population", type=int, default=48)
+    colonies.add_argument("--newborn-epsilon", type=float, default=0.2)
+    colonies.add_argument("--environment", default="development")
+    colonies.add_argument(
+        "--control-arm",
+        choices=["random", "no_learning"],
+        help="Replace every agent's policy with a control. Use a separate --output-dir.",
+    )
+    colonies.add_argument(
+        "--restart-unfinished", action="store_true", help="Delete and rerun colonies that have no final checkpoint."
+    )
+    colonies.set_defaults(run=run_colonies)
+
+    newborns = commands.add_parser("newborns", help="Test newborns in finished colonies.")
+    _add_matrix_arguments(newborns)
+    newborns.add_argument("--colonies", required=True, help="--output-dir of the colonies command.")
+    newborns.add_argument("--output-dir", required=True)
+    newborns.add_argument("--donors", nargs="+", default=list(DONOR_ROLES), choices=list(DONOR_ROLES))
+    newborns.add_argument("--starts", nargs="+", default=list(NEWBORN_STARTS), choices=list(NEWBORN_STARTS))
+    newborns.add_argument("--steps", type=int, default=100)
+    newborns.add_argument("--long-steps", type=int, default=300, help="Steps for the --long-starts.")
+    newborns.add_argument("--long-starts", nargs="*", default=["dose_0", "dose_1"], choices=list(NEWBORN_STARTS))
+    newborns.add_argument("--newborn-epsilon", type=float, help="Exploration at birth. Default: the colony's.")
+    newborns.set_defaults(run=run_newborns)
+
+    check = commands.add_parser("food-check", help="Check that early food predicts offspring.")
+    check.add_argument("--colonies", required=True)
+    check.add_argument("--food-age", type=int, default=50)
+    check.add_argument("--offspring-age", type=int, default=300)
+    check.add_argument("--threshold", type=float, default=FOOD_CHECK_THRESHOLD)
+    check.set_defaults(run=food_check)
+    return parser
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    args = build_parser().parse_args(argv)
+    return int(args.run(args))
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

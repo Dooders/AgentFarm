@@ -41,11 +41,14 @@ from farm.core.policy_inheritance import (
     P3_REPLAY_BUFFER_LIMIT,
     P4_BLEND_ALPHA,
     P4_FITNESS_GATE_MIN_RESOURCES,
+    apply_dosed_policy_warmstart,
     apply_lamarckian_policy_warmstart,
     apply_newborn_epsilon,
     apply_p2_policy_warmstart,
     apply_p3_policy_warmstart,
     apply_p4_policy_warmstart,
+    capture_birth_policy,
+    training_updates,
 )
 from farm.core.state import AgentState, AgentStateManager
 from farm.core.services.interfaces import IMetricsService, IValidationService
@@ -65,6 +68,7 @@ _WARMSTART_DISPATCH = {
     "p2": apply_p2_policy_warmstart,
     "p3": apply_p3_policy_warmstart,
     "p4": apply_p4_policy_warmstart,
+    "dose": apply_dosed_policy_warmstart,
 }
 
 # Shape-sensitive loci are pinned to the parent's value whenever a warm-start
@@ -101,6 +105,11 @@ def _warmstart_kwargs_for_mode(mode: str, policy: Any) -> Dict[str, Any]:
                 "warmstart_fitness_gate_min_resources",
                 P4_FITNESS_GATE_MIN_RESOURCES,
             ),
+        }
+    if mode == "dose":
+        return {
+            "dose": getattr(policy, "warmstart_dose", 1.0),
+            "scramble": getattr(policy, "warmstart_scramble", False),
         }
     return {}
 
@@ -220,6 +229,11 @@ class AgentCore:
         self.generation = generation
         # Decisions made since birth. Offspring only; see _record_newborn_decision.
         self._decisions_made = 0
+        # Food taken from resource nodes since birth. Read by experiments only.
+        self.food_gathered: float = 0.0
+        # Copy of the network this agent started life with, when the run's
+        # policy tracks it (see policy_inheritance.capture_birth_policy).
+        self.birth_policy_state: Optional[Dict[str, Any]] = None
 
         # Name of the most recently executed action this agent took.  Set in
         # ``_execute_action`` and used for lightweight behavioural telemetry
@@ -828,6 +842,8 @@ class AgentCore:
             action_result = action.execute(self)
         except Exception:
             action_result = {"success": False, "error": "Action execution failed"}
+        if action.name == "gather":
+            self._record_food_gathered(action_result)
 
         # Update state snapshot to reflect any changes from action execution
         self._update_state_snapshot()
@@ -927,6 +943,13 @@ class AgentCore:
             logger.warning(f"Failed to update behavior for agent {self.agent_id}: {e}", exc_info=True)
         if self.alive:
             self._last_observation = self._clone_observation(next_state_tensor)
+
+    def _record_food_gathered(self, action_result: Any) -> None:
+        """Add one gather action's take to the agent's lifetime total."""
+        details = action_result.get("details") if isinstance(action_result, dict) else None
+        amount = details.get("amount_gathered") if isinstance(details, dict) else None
+        if isinstance(amount, (int, float)):
+            self.food_gathered = getattr(self, "food_gathered", 0.0) + float(amount)
 
     def mark_action_logged(self, step_number: int) -> None:
         """Record that this step already has its single ``agent_actions`` row."""
@@ -1721,7 +1744,7 @@ class AgentCore:
             # Optional Lamarckian step: copy parent policy weights into the
             # already-constructed offspring before the env sees the child, so
             # the first decide() call uses warm-started weights.
-            self._apply_policy_inheritance_if_enabled(offspring)
+            inheritance_outcome = self._apply_policy_inheritance_if_enabled(offspring)
 
             # Add offspring to environment with immediate flush to ensure it's in database
             # Genome ID will be generated in add_agent() using parent info
@@ -1779,6 +1802,7 @@ class AgentCore:
         # errors below should not convert the operation into a failed reproduction.
         try:
             repro_comp.offspring_created += 1
+            self._log_birth_if_enabled(offspring, inheritance_outcome)
         except Exception:
             logger.exception(
                 "agent_reproduction_post_add_bookkeeping_failed",
@@ -1788,7 +1812,7 @@ class AgentCore:
             )
         return True
 
-    def _apply_policy_inheritance_if_enabled(self, offspring: "AgentCore") -> None:
+    def _apply_policy_inheritance_if_enabled(self, offspring: "AgentCore") -> Optional[str]:
         """Apply optional policy warm-start and newborn exploration to a child.
 
         Dispatches to the appropriate variant hook based on the runner's
@@ -1799,6 +1823,7 @@ class AgentCore:
         - ``"p2"``: weights + plasticity damping (lower child LR/ε).
         - ``"p3"``: weights + optimizer state + bounded replay slice.
         - ``"p4"``: gated/blended transfer (fitness gate + weight blend).
+        - ``"dose"``: parent's birth network plus a dose of what it learned.
 
         A configured ``newborn_epsilon`` is applied last and in every mode, so
         it also replaces P2's damped ε and covers children whose warm-start was
@@ -1809,33 +1834,65 @@ class AgentCore:
         one skipped, with the skip-reason recorded). Environments without a
         telemetry container silently no-op the bookkeeping so unit tests and
         non-intrinsic-evolution runs are unaffected.
+
+        Returns how the child started: ``"cold"``, ``"applied"``, or the reason a
+        warm start was skipped. ``None`` when no policy is attached.
         """
         if not self.environment:
-            return
+            return None
         policy = getattr(self.environment, "intrinsic_evolution_policy", None)
         if policy is None or not getattr(policy, "enabled", False):
-            return
+            return None
 
-        self._apply_policy_warmstart(offspring, policy)
+        outcome = self._apply_policy_warmstart(offspring, policy)
 
         newborn_epsilon = getattr(policy, "newborn_epsilon", None)
         if newborn_epsilon is not None:
             apply_newborn_epsilon(offspring, newborn_epsilon)
+        # ``is True`` keeps stand-in policies without the setting switched off.
+        if getattr(policy, "tracks_birth_policy", False) is True:
+            capture_birth_policy(offspring)
+        return outcome
 
-    def _apply_policy_warmstart(self, offspring: "AgentCore", policy: Any) -> None:
-        """Run the warm-start hook for the configured mode and record its outcome."""
+    def _log_birth_if_enabled(self, offspring: "AgentCore", outcome: Optional[str]) -> None:
+        """Record one row about a completed birth when the run's policy asks for it."""
+        policy = getattr(self.environment, "intrinsic_evolution_policy", None)
+        telemetry = getattr(self.environment, "inheritance_telemetry", None)
+        if getattr(policy, "log_births", False) is not True or not isinstance(telemetry, InheritanceTelemetry):
+            return
+        mode = policy.inheritance_mode
+        algorithm = getattr(getattr(offspring.behavior, "decision_module", None), "algorithm", None)
+        telemetry.record_birth(
+            {
+                "step": int(self.environment.time),
+                "child_id": offspring.agent_id,
+                "parent_id": self.agent_id,
+                "mode": mode,
+                "dose": policy.warmstart_dose if mode == "dose" else None,
+                "scramble": policy.warmstart_scramble if mode == "dose" else None,
+                "outcome": outcome,
+                "parent_age": int(self.environment.time) - int(self.birth_time),
+                "parent_training_updates": training_updates(self),
+                "child_generation": offspring.generation,
+                "child_epsilon": getattr(algorithm, "epsilon", None),
+            }
+        )
+
+    def _apply_policy_warmstart(self, offspring: "AgentCore", policy: Any) -> str:
+        """Run the warm-start hook for the configured mode and return its outcome."""
         inheritance_mode = getattr(policy, "inheritance_mode", "baldwinian")
         warmstart_hook = _WARMSTART_DISPATCH.get(inheritance_mode)
         if warmstart_hook is None:
             # ``baldwinian`` (cold start) and any unrecognized mode are no-ops.
-            return
+            return "cold"
 
         warmstart_kwargs = _warmstart_kwargs_for_mode(inheritance_mode, policy)
         skip_reason = warmstart_hook(self, offspring, **warmstart_kwargs)
+        outcome = "applied" if skip_reason is None else skip_reason
 
         telemetry = getattr(self.environment, "inheritance_telemetry", None)
         if not isinstance(telemetry, InheritanceTelemetry):
-            return
+            return outcome
         # The P4 blend coefficient is a run-level constant; record it
         # regardless of this birth's per-attempt skip outcome so the serialized
         # metadata surfaces the effective alpha alongside coverage. Recording it
@@ -1847,6 +1904,7 @@ class AgentCore:
             telemetry.record_applied()
         else:
             telemetry.record_skipped(skip_reason)
+        return outcome
 
     def _is_agent_present_in_environment(self, agent_id: str) -> bool:
         """Return whether an agent ID appears in environment tracking structures."""

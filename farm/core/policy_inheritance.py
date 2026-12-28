@@ -25,7 +25,13 @@ P2–P4 variant hooks are also provided here (see the variant ladder in
 * :func:`apply_p3_policy_warmstart` — weights + optimizer state + bounded replay slice.
 * :func:`apply_p4_policy_warmstart` — gated/blended transfer.
 
-Of these, only P2 changes the child's exploration rate. The others leave it at
+:func:`apply_dosed_policy_warmstart` replaces that ladder with one dial (#1330).
+An agent's *birth network* is the network it started life with, and the
+difference from its current network is what it has learned. A child gets the
+birth network plus a dose of the learning. :func:`capture_birth_policy` keeps
+the birth network; it only runs when the run's policy asks for it.
+
+Of P1–P4, only P2 changes the child's exploration rate. The others leave it at
 the child's own ``epsilon_start`` gene, so arms that copy the same weights can
 still differ in how often a newborn uses them.
 :func:`apply_newborn_epsilon` sets one starting value for every mode.
@@ -33,8 +39,12 @@ still differ in how often a newborn uses them.
 
 from __future__ import annotations
 
+import copy
 import inspect
+import zlib
 from typing import Any, Callable, Dict, Optional, Tuple
+
+import numpy as np
 
 from farm.utils.logging import get_logger
 
@@ -67,6 +77,14 @@ WARMSTART_REASON_GATE_NOT_CLEARED = "gate_not_cleared"
 # kwargs). Surfaced as a distinct skip so a misconfigured arm shows up as
 # all-skipped instead of silently masquerading as a successful transfer.
 WARMSTART_REASON_EXTENDED_STATE_UNSUPPORTED = "extended_state_unsupported"
+
+# Dose mode: the parent has no saved birth network, so "what it learned" is
+# undefined. Happens when birth-network tracking was off when it was born.
+WARMSTART_REASON_NO_BIRTH_POLICY = "no_birth_policy"
+
+# Tianshou's DQN policy holds two copies of the Q-network under these prefixes.
+_ONLINE_NET_PREFIX = "model."
+_TARGET_NET_PREFIX = "model_old."
 
 # Default plasticity damping factor applied by the P2 variant.
 # The child's inherited LR and ε are scaled by this factor so the
@@ -517,6 +535,134 @@ def apply_p4_policy_warmstart(
         offspring_id=getattr(offspring, "agent_id", None),
         blend_alpha=blend_alpha,
     )
+    return None
+
+
+def _live_policy(agent: Any) -> Any:
+    """Return the agent's live network policy, or ``None`` when it has none."""
+    decision_module = getattr(getattr(agent, "behavior", None), "decision_module", None)
+    return getattr(getattr(decision_module, "algorithm", None), "policy", None)
+
+
+def _is_float_tensor(value: Any) -> bool:
+    return torch is not None and isinstance(value, torch.Tensor) and value.is_floating_point()
+
+
+def training_updates(agent: Any) -> Optional[int]:
+    """Return how many gradient updates the agent's own network has had."""
+    updates = getattr(_live_policy(agent), "_iter", None)
+    if isinstance(updates, bool) or not isinstance(updates, int):
+        return None
+    return updates
+
+
+def capture_birth_policy(agent: Any) -> bool:
+    """Save a private copy of the network ``agent`` starts life with.
+
+    Call it once, after any warm start and before the first update. Only the
+    online network is kept: at birth the target network is a lagged copy of it,
+    and one copy per agent (about 4.4 MB at the default size) is enough to define
+    what was learned later. Returns whether a copy was saved.
+    """
+    state_dict = getattr(_live_policy(agent), "state_dict", None)
+    if not callable(state_dict):
+        return False
+    agent.birth_policy_state = {
+        key: value.detach().cpu().clone() if hasattr(value, "detach") else copy.deepcopy(value)
+        for key, value in state_dict().items()
+        if not key.startswith(_TARGET_NET_PREFIX)
+    }
+    return True
+
+
+def _shuffle_within_tensor(change: Any, seed: int, name: str) -> Any:
+    """Shuffle one tensor's values, keeping its shape and its overall size.
+
+    The order depends only on ``seed`` and ``name``, so it never touches the
+    simulation's random state and is the same for the online and target copies.
+    """
+    order = np.random.default_rng([seed, zlib.crc32(name.encode("utf-8"))]).permutation(change.numel())
+    return change.reshape(-1)[torch.from_numpy(order).to(change.device)].reshape(change.shape)
+
+
+def dosed_policy_state(
+    birth_state: Dict[str, Any],
+    current_state: Dict[str, Any],
+    dose: float,
+    *,
+    scramble_seed: Optional[int] = None,
+) -> Dict[str, Any]:
+    """Return ``birth + dose * (current - birth)`` for every weight tensor.
+
+    ``dose=0`` returns the birth network and ``dose=1`` the current one, both bit
+    for bit. ``birth_state`` holds the online network only; the target network is
+    measured from the same birth weights.
+
+    With ``scramble_seed`` the learned change is shuffled within each tensor
+    first. The result moves as far from the birth network as the real change, but
+    in a direction that carries none of what was learned.
+    """
+    if not 0.0 <= dose <= 1.0:
+        raise ValueError(f"dose must be between 0 and 1, got {dose!r}")
+
+    dosed: Dict[str, Any] = {}
+    for key, current in current_state.items():
+        if not _is_float_tensor(current):
+            dosed[key] = current
+            continue
+        name = _ONLINE_NET_PREFIX + key[len(_TARGET_NET_PREFIX):] if key.startswith(_TARGET_NET_PREFIX) else key
+        birth = birth_state[name].to(device=current.device, dtype=current.dtype)
+        if dose == 0.0:
+            dosed[key] = birth.clone()
+        elif dose == 1.0 and scramble_seed is None:
+            dosed[key] = current.detach().clone()
+        else:
+            learned = current.detach() - birth
+            if scramble_seed is not None:
+                learned = _shuffle_within_tensor(learned, scramble_seed, name)
+            dosed[key] = birth + dose * learned
+    return dosed
+
+
+def apply_dosed_policy_warmstart(
+    parent: Any,
+    offspring: Any,
+    *,
+    dose: float = 1.0,
+    scramble: bool = False,
+) -> Optional[str]:
+    """Start ``offspring`` from its parent's birth network plus a dose of learning.
+
+    ``scramble`` is a control: the learned change keeps its size but is shuffled
+    within each tensor (see :func:`dosed_policy_state`), using the child's ID as
+    the seed so a rerun gives the same child.
+
+    Returns ``None`` on success, or a ``WARMSTART_REASON_*`` string on any skip.
+    """
+    _, child_algorithm, parent_state, skip_reason = _get_parent_algorithm_state(parent, offspring)
+    if skip_reason is not None:
+        return skip_reason
+    birth_state = getattr(parent, "birth_policy_state", None)
+    if not isinstance(birth_state, dict) or not birth_state:
+        return WARMSTART_REASON_NO_BIRTH_POLICY
+
+    try:
+        scramble_seed = zlib.crc32(str(offspring.agent_id).encode("utf-8")) if scramble else None
+        child_algorithm.load_model_state(
+            {
+                "policy_state_dict": dosed_policy_state(
+                    birth_state, parent_state["policy_state_dict"], dose, scramble_seed=scramble_seed
+                )
+            }
+        )
+    except Exception:
+        logger.exception(
+            "dosed_warmstart_load_failed",
+            parent_id=getattr(parent, "agent_id", None),
+            offspring_id=getattr(offspring, "agent_id", None),
+            dose=dose,
+        )
+        return WARMSTART_REASON_LOAD_FAILED
     return None
 
 
