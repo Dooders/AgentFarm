@@ -17,7 +17,6 @@ from __future__ import annotations
 
 import argparse
 import copy
-import ctypes
 import gc
 import json
 import math
@@ -31,12 +30,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-try:
-    import resource
-except ImportError:  # Windows has no resource module
-    resource = None  # type: ignore[assignment]
-
 import numpy as np
+import psutil
 
 from farm.config import SimulationConfig
 from farm.core.action import registry_action_names
@@ -114,49 +109,21 @@ def action_share(indices: Sequence[int], n_actions: int, names: Sequence[str]) -
     return {names[i]: float(counts[i] / total) for i in range(min(n_actions, len(names)))}
 
 
-def _windows_rss_mb() -> float:
-    """Return current Windows working-set size in MiB."""
-
-    class PROCESS_MEMORY_COUNTERS(ctypes.Structure):
-        _fields_ = [
-            ("cb", ctypes.c_ulong),
-            ("PageFaultCount", ctypes.c_ulong),
-            ("PeakWorkingSetSize", ctypes.c_size_t),
-            ("WorkingSetSize", ctypes.c_size_t),
-            ("QuotaPeakPagedPoolUsage", ctypes.c_size_t),
-            ("QuotaPagedPoolUsage", ctypes.c_size_t),
-            ("QuotaPeakNonPagedPoolUsage", ctypes.c_size_t),
-            ("QuotaNonPagedPoolUsage", ctypes.c_size_t),
-            ("PagefileUsage", ctypes.c_size_t),
-            ("PeakPagefileUsage", ctypes.c_size_t),
-        ]
-
-    counters = PROCESS_MEMORY_COUNTERS()
-    counters.cb = ctypes.sizeof(PROCESS_MEMORY_COUNTERS)
-    handle = ctypes.windll.kernel32.GetCurrentProcess()
-    ok = ctypes.windll.psapi.GetProcessMemoryInfo(handle, ctypes.byref(counters), counters.cb)
-    if not ok:
-        return 0.0
-    return float(counters.WorkingSetSize) / (1024.0 * 1024.0)
-
-
 def current_rss_mb() -> float:
     """Return current resident set size in MiB."""
+    try:
+        return float(psutil.Process(os.getpid()).memory_info().rss) / (1024.0 * 1024.0)
+    except (psutil.Error, OSError):
+        # Fall back to /proc when psutil cannot read the current process.
+        pass
     try:
         with open("/proc/self/status", encoding="utf-8") as handle:
             for line in handle:
                 if line.startswith("VmRSS:"):
                     return float(line.split()[1]) / 1024.0
     except OSError:
+        # /proc is unavailable on macOS and Windows; callers treat 0 as missing.
         pass
-    if resource is not None:
-        usage = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
-        # Linux reports KiB; macOS reports bytes.
-        if sys.platform == "darwin":
-            return float(usage) / (1024.0 * 1024.0)
-        return float(usage) / 1024.0
-    if sys.platform == "win32":
-        return _windows_rss_mb()
     return 0.0
 
 
@@ -353,7 +320,13 @@ def collect_run_metrics(
     names = registry_action_names()
     action_counts = _action_counts(recorder.executed_actions, names)
     n_decisions = len(recorder.executed_actions) or len(recorder.agreements)
-    last_start = max(1, int(steps) - LAST_WINDOW_STEPS + 1)
+    completed_steps = max(recorder.reward_steps) if recorder.reward_steps else 0
+    env_time = getattr(env, "time", 0)
+    if completed_steps <= 0 and isinstance(env_time, (int, float)) and not isinstance(env_time, bool):
+        completed_steps = int(env_time)
+    if completed_steps <= 0:
+        completed_steps = int(steps)
+    last_start = max(1, int(completed_steps) - LAST_WINDOW_STEPS + 1)
     last_rewards = [
         reward
         for reward, step in zip(recorder.rewards, recorder.reward_steps)
@@ -381,11 +354,12 @@ def collect_run_metrics(
         "agent_count": len(agents),
         "mean_step_reward": _mean(recorder.rewards),
         "mean_step_reward_last_100": _mean(last_rewards),
+        "completed_steps": int(completed_steps),
         "last_window_start_step": int(last_start),
         "mean_agent_total_reward": _mean([float(getattr(a, "total_reward", 0.0) or 0.0) for a in agents]),
         "peak_rss_mb": float(recorder.peak_rss_mb),
         "wall_seconds": float(wall_seconds),
-        "step_time_ms": float(wall_seconds * 1000.0 / steps) if steps else 0.0,
+        "step_time_ms": float(wall_seconds * 1000.0 / completed_steps) if completed_steps else 0.0,
         "ms_per_agent_step": float(wall_seconds * 1000.0 / n_decisions) if n_decisions else 0.0,
         "action_counts": action_counts,
         "action_rates": action_share(recorder.executed_actions, n_actions, names),
@@ -493,6 +467,14 @@ def apply_pooling_decision_rule(analysis: dict[str, Any]) -> dict[str, Any]:
     learning_gain = analysis["learning_gain"]
     pooled_delta = analysis.get("pooled_minus_current")
     gain_mean = float(learning_gain["mean_difference"])
+    gain_n = learning_gain.get("n")
+    if (gain_n is not None and int(gain_n) < 1) or not math.isfinite(gain_mean):
+        return {
+            "verdict": "incomplete",
+            "reason": "Learning versus no-learning is missing, so the pooling comparison cannot be scored.",
+            "learning_gain": gain_mean,
+            "threshold": None,
+        }
     if gain_mean <= 0.0:
         return {
             "verdict": "stop",
@@ -510,6 +492,20 @@ def apply_pooling_decision_rule(analysis: dict[str, Any]) -> dict[str, Any]:
     threshold = -0.5 * gain_mean
     ci_low = float(pooled_delta["ci_low"])
     ci_high = float(pooled_delta["ci_high"])
+    pooled_n = pooled_delta.get("n")
+    if (pooled_n is not None and int(pooled_n) < 2) or not math.isfinite(ci_low) or not math.isfinite(ci_high):
+        return {
+            "verdict": "underpowered",
+            "reason": (
+                "The (pooled - current) interval is unavailable with fewer than two paired seeds; "
+                "add seeds instead of picking the better mean."
+            ),
+            "learning_gain": gain_mean,
+            "threshold": threshold,
+            "pooled_ci_low": ci_low,
+            "pooled_ci_high": ci_high,
+            "pooled_mean": float(pooled_delta["mean_difference"]),
+        }
     if ci_low > threshold:
         verdict = "adopt_pooling"
         reason = (
@@ -549,14 +545,26 @@ def analyze_learning_report(report: dict[str, Any], metric: str = "mean_step_rew
     if POOLED_ARM in arms and "learning" in arms:
         analysis["pooled_minus_current"] = _paired_metric(runs, POOLED_ARM, "learning", metric)
         analysis["decision"] = apply_pooling_decision_rule(analysis)
-    if POOLED_ARM in arms:
+    if POOLED_ARM in arms and "learning" in arms:
         analysis["pooled_minus_current_last_100"] = _paired_metric(
             runs, POOLED_ARM, "learning", "mean_step_reward_last_100"
         )
+    if "learning" in arms and "no_learning" in arms:
         analysis["learning_gain_last_100"] = _paired_metric(
             runs, "learning", "no_learning", "mean_step_reward_last_100"
         )
     return analysis
+
+
+def json_safe(value: Any) -> Any:
+    """Replace non-finite floats with ``None`` so reports stay valid JSON."""
+    if isinstance(value, float) and not math.isfinite(value):
+        return None
+    if isinstance(value, dict):
+        return {key: json_safe(item) for key, item in value.items()}
+    if isinstance(value, list):
+        return [json_safe(item) for item in value]
+    return value
 
 
 def build_report(runs: Sequence[dict[str, Any]], *, seeds: Sequence[int], steps: int, environment: str, arms: Sequence[str]) -> dict[str, Any]:
@@ -677,7 +685,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     )
     output = Path(args.output)
     output.parent.mkdir(parents=True, exist_ok=True)
-    output.write_text(json.dumps(report, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    output.write_text(json.dumps(json_safe(report), indent=2, sort_keys=True, allow_nan=False) + "\n", encoding="utf-8")
     print(format_summary_table(report))
     print(f"wrote {output}")
     return 0

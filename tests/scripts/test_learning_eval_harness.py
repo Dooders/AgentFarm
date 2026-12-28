@@ -23,7 +23,10 @@ from scripts.evaluate_dqn_learning import (
     apply_pooling_decision_rule,
     build_parser,
     build_report,
+    collect_run_metrics,
+    current_rss_mb,
     format_summary_table,
+    json_safe,
     installed_arm,
     main,
     masked_argmax,
@@ -318,5 +321,48 @@ def test_pooled_arm_enables_spatial_pooling_and_records_metrics():
     assert current["n_decisions"] > 0
     assert "learning_gain" in report["analysis"]
     assert "pooled_minus_current" in report["analysis"]
+    assert report["analysis"]["decision"]["verdict"] == "incomplete"
     table = format_summary_table(report)
     assert POOLED_ARM in table
+
+
+def test_last_window_uses_completed_steps_after_early_stop():
+    recorder = ArmRecorder(arm="learning")
+    recorder.rewards = [0.1, 0.2, 0.3, 0.4]
+    recorder.reward_steps = [1, 2, 3, 4]
+    env = Mock()
+    env.agent_objects = []
+    env.alive_agent_objects = []
+    env.time = 4
+    metrics = collect_run_metrics(env, recorder, steps=500)
+    assert metrics["completed_steps"] == 4
+    assert metrics["last_window_start_step"] == 1
+    assert metrics["mean_step_reward_last_100"] == pytest.approx(0.25)
+
+
+def test_missing_no_learning_baseline_is_incomplete():
+    report = build_report(
+        [
+            {"seed": 42, "arm": "learning", "metrics": _metric_row(mean_step_reward=0.2)},
+            {"seed": 42, "arm": POOLED_ARM, "metrics": _metric_row(mean_step_reward=0.1)},
+        ],
+        seeds=[42],
+        steps=8,
+        environment="testing",
+        arms=["learning", POOLED_ARM],
+    )
+    assert report["analysis"]["decision"]["verdict"] == "incomplete"
+
+
+def test_json_safe_replaces_nan_and_report_dump_is_strict():
+    report = build_report(
+        [{"seed": 42, "arm": "learning", "metrics": _metric_row()}],
+        seeds=[42],
+        steps=8,
+        environment="testing",
+        arms=["learning"],
+    )
+    dumped = json.dumps(json_safe(report), allow_nan=False)
+    loaded = json.loads(dumped)
+    assert loaded["analysis"]["learning_gain"]["ci_low"] is None
+    assert current_rss_mb() > 0.0
