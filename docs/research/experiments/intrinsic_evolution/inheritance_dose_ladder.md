@@ -236,6 +236,9 @@ Stage 1 has its own directory and seeds, and skips the two checks. Run `newborns
 into the same directory: once with no options after `--seeds`, for every start and parent,
 then with the options above, including `--repeats 10`.
 
+`scripts/ladder_cpu_run.sh` runs either stage on one CPU machine in Google Cloud. See the
+[GCP guide](../../../guides/gcp-spot-vm-sweep.md#inheritance-ladder-one-command-cpu-only).
+
 Add `--dry-run` to list the runs first. `newborns` skips runs it has already recorded, so
 raising `--repeats` later adds only the new ones. Seeds can run side by side.
 
