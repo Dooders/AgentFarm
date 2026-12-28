@@ -20,6 +20,14 @@ Protocol: docs/research/experiments/intrinsic_evolution/inheritance_dose_ladder.
         --colonies experiments/inheritance_dose_ladder/colonies \\
         --output-dir experiments/inheritance_dose_ladder/newborns --seeds 1 2 3
 
+4. After the pilot, check that Stage 1 is worth running. After Stage 1, run the
+   protocol's tests::
+
+    python scripts/run_inheritance_ladder.py pilot-check \\
+        --newborns experiments/inheritance_dose_ladder/newborns
+    python scripts/run_inheritance_ladder.py analyze \\
+        --newborns experiments/inheritance_dose_ladder/newborns --output results.json
+
 ``newborns`` writes one file per seed and skips runs that are already in it, so it
 can be stopped and restarted, and different seeds can run side by side.
 """
@@ -27,6 +35,7 @@ can be stopped and restarted, and different seeds can run side by side.
 from __future__ import annotations
 
 import argparse
+import json
 import math
 import os
 import shutil
@@ -58,6 +67,12 @@ from farm.runners.inheritance_ladder import (  # noqa: E402
     record_key,
     run_donor_colony,
     run_newborn,
+)
+from farm.runners.inheritance_ladder_analysis import (  # noqa: E402
+    STAGE_1_SEEDS,
+    analyze,
+    format_report,
+    pilot_report,
 )
 from scripts.analyze_early_life_fitness import _find_db, food_offspring_pairs  # noqa: E402
 
@@ -177,6 +192,33 @@ def food_check(args: argparse.Namespace) -> int:
     return 0 if mean >= args.threshold else 1
 
 
+def _all_records(newborns: str | Path) -> list[dict[str, Any]]:
+    return [row for path in sorted(Path(newborns).glob("seed_*.jsonl")) for row in read_records(path)]
+
+
+def pilot_check(args: argparse.Namespace) -> int:
+    """Print whether a full dose shows enough against none for Stage 1 to be worth running."""
+    verdict, report = pilot_report(_all_records(args.newborns), args.newborn_epsilon, args.stage_1_seeds)
+    print(report)
+    return 0 if verdict == "passes" else 1
+
+
+def run_analysis(args: argparse.Namespace) -> int:
+    """Print the protocol's tests, and save them with every seed's numbers."""
+    records = _all_records(args.newborns)
+    if not records:
+        print(f"No newborn records in {args.newborns}.", file=sys.stderr)
+        return 1
+    result = analyze(records, args.newborn_epsilon)
+    print(format_report(result))
+    if args.output:
+        # JSON has no NaN, so a missing number is saved as null.
+        clean = json.loads(json.dumps(result), parse_constant=lambda _: None)
+        Path(args.output).parent.mkdir(parents=True, exist_ok=True)
+        Path(args.output).write_text(json.dumps(clean, indent=2) + "\n", encoding="utf-8")
+    return 0
+
+
 def _add_matrix_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--worlds", nargs="+", default=list(LADDER_WORLDS), choices=list(LADDER_WORLDS))
     parser.add_argument("--seeds", nargs="+", type=int, required=True)
@@ -223,6 +265,18 @@ def build_parser() -> argparse.ArgumentParser:
     check.add_argument("--offspring-age", type=int, default=300)
     check.add_argument("--threshold", type=float, default=FOOD_CHECK_THRESHOLD)
     check.set_defaults(run=food_check)
+
+    pilot = commands.add_parser("pilot-check", help="Check that Stage 1 could find an effect that matters.")
+    pilot.add_argument("--stage-1-seeds", type=int, default=STAGE_1_SEEDS)
+    pilot.set_defaults(run=pilot_check)
+
+    analysis = commands.add_parser("analyze", help="Run the protocol's tests on finished newborns.")
+    analysis.add_argument("--output", help="Also save the results as JSON.")
+    analysis.set_defaults(run=run_analysis)
+
+    for command in (pilot, analysis):
+        command.add_argument("--newborns", required=True, help="--output-dir of the newborns command.")
+        command.add_argument("--newborn-epsilon", type=float, help="Use only newborns born with this exploration rate.")
     return parser
 
 
