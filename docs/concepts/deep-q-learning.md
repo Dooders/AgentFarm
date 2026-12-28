@@ -54,6 +54,12 @@ the flatten width is `64 x 13 x 13 = 10,816` before the `h1 = 96` projection
 the six-channel default; the unpooled flatten remained the best learning
 endpoint on that comparison, so this width is the current measured choice.
 
+`learning.dqn_spatial_avg_pool` (default `false`) can insert
+`AdaptiveAvgPool2d((4, 4))` after the convolutions. That shrinks the first
+linear layer from `Linear(10816, 96)` to `Linear(1024, 96)`. Leave the flag
+off to keep the default fingerprint. Checkpoints are not interchangeable
+across the two flatten widths.
+
 ### Target network update behavior
 
 In the active Tianshou DQN path:

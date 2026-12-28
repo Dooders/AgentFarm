@@ -15,10 +15,12 @@ from farm.core.decision.decision import DecisionModule
 from scripts import evaluate_dqn_learning as harness
 from scripts.evaluate_dqn_learning import (
     ARMS,
+    POOLED_ARM,
     PREREGISTERED_SEEDS,
     ArmRecorder,
     action_share,
     aggregate_runs,
+    apply_pooling_decision_rule,
     build_parser,
     build_report,
     format_summary_table,
@@ -60,11 +62,14 @@ def test_action_share_defend_by_name():
 def test_parse_seeds_and_arms():
     assert parse_seeds("42, 7,13") == [42, 7, 13]
     assert parse_arms("learning,random") == ["learning", "random"]
+    assert parse_arms("learning_pooled") == ["learning_pooled"]
     with pytest.raises(ValueError):
         parse_arms("learning,bandit")
     args = build_parser().parse_args(["--seeds", "42", "--steps", "4"])
     assert args.seeds == "42"
     assert args.steps == 4
+    pooled_args = build_parser().parse_args(["--include-pooled"])
+    assert pooled_args.include_pooled is True
     assert PREREGISTERED_SEEDS[:2] == (42, 7)
     assert len(PREREGISTERED_SEEDS) >= 5
 
@@ -130,6 +135,15 @@ def _metric_row(**overrides):
         "trained_agent_fraction": 0.5,
         "alive_count": 4,
         "mean_step_reward": 0.12,
+        "mean_step_reward_last_100": 0.11,
+        "peak_rss_mb": 100.0,
+        "step_time_ms": 12.0,
+        "ms_per_agent_step": 0.4,
+        "move_count": 8,
+        "gather_count": 5,
+        "move_rate": 0.2,
+        "gather_rate": 0.1,
+        "mean_alive_resources": 3.0,
     }
     row.update(overrides)
     return row
@@ -164,6 +178,10 @@ def test_harness_smoke_all_arms_and_json(tmp_path: Path):
         assert metrics["softmax_entropy"] >= 0.0
         assert "defend" in metrics["probe_greedy_action_distribution_late"]
         assert metrics["replay_stores"] > 0
+        assert metrics["peak_rss_mb"] > 0.0
+        assert metrics["step_time_ms"] > 0.0
+        assert "move_count" in metrics
+        assert "gather_count" in metrics
         if run["arm"] == "no_learning":
             assert metrics["learn_steps"] == 0
             assert metrics["trained_agent_fraction"] == 0.0
@@ -175,12 +193,23 @@ def test_harness_smoke_all_arms_and_json(tmp_path: Path):
     assert loaded["arms"] == list(ARMS)
 
 
+_NONDETERMINISTIC_METRIC_KEYS = frozenset({"peak_rss_mb", "wall_seconds", "step_time_ms", "ms_per_agent_step"})
+
+
+def _stable_runs(report):
+    stable = []
+    for run in report["runs"]:
+        metrics = {key: value for key, value in run["metrics"].items() if key not in _NONDETERMINISTIC_METRIC_KEYS}
+        stable.append({"seed": run["seed"], "arm": run["arm"], "metrics": metrics})
+    return stable
+
+
 @pytest.mark.ml
 def test_harness_is_deterministic_for_same_seed():
     kwargs = {"seeds": [7], "steps": 4, "environment": "testing", "arms": ["learning", "random"], "max_probes": 4}
     first = run_harness(**kwargs)
     second = run_harness(**kwargs)
-    assert first["runs"] == second["runs"]
+    assert _stable_runs(first) == _stable_runs(second)
     assert DecisionModule.decide_action.__name__ == "decide_action"
 
 
@@ -243,3 +272,51 @@ def test_successful_train_on_batch_counts_gradient_step():
         assert recorder.trained_agents == {"a1"}
     finally:
         harness._ORIG_TRAIN_BATCH = original
+
+
+def test_pooling_decision_rule_stops_when_learning_does_not_beat_control():
+    analysis = {
+        "learning_gain": {"mean_difference": -0.001},
+        "pooled_minus_current": {"mean_difference": 0.01, "ci_low": 0.0, "ci_high": 0.02},
+    }
+    decision = apply_pooling_decision_rule(analysis)
+    assert decision["verdict"] == "stop"
+
+
+def test_pooling_decision_rule_adopts_when_interval_clears_half_gain():
+    analysis = {
+        "learning_gain": {"mean_difference": 0.01},
+        "pooled_minus_current": {"mean_difference": -0.001, "ci_low": -0.004, "ci_high": 0.002},
+    }
+    decision = apply_pooling_decision_rule(analysis)
+    assert decision["verdict"] == "adopt_pooling"
+    assert decision["threshold"] == pytest.approx(-0.005)
+
+
+def test_pooling_decision_rule_is_underpowered_when_interval_straddles_threshold():
+    analysis = {
+        "learning_gain": {"mean_difference": 0.01},
+        "pooled_minus_current": {"mean_difference": -0.004, "ci_low": -0.008, "ci_high": 0.001},
+    }
+    decision = apply_pooling_decision_rule(analysis)
+    assert decision["verdict"] == "underpowered"
+
+
+@pytest.mark.ml
+def test_pooled_arm_enables_spatial_pooling_and_records_metrics():
+    report = run_harness(
+        seeds=[42],
+        steps=4,
+        environment="testing",
+        arms=["learning", POOLED_ARM],
+        max_probes=4,
+    )
+    assert [run["arm"] for run in report["runs"]] == ["learning", POOLED_ARM]
+    pooled = report["runs"][1]["metrics"]
+    current = report["runs"][0]["metrics"]
+    assert pooled["n_decisions"] > 0
+    assert current["n_decisions"] > 0
+    assert "learning_gain" in report["analysis"]
+    assert "pooled_minus_current" in report["analysis"]
+    table = format_summary_table(report)
+    assert POOLED_ARM in table

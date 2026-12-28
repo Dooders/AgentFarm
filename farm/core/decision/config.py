@@ -58,6 +58,7 @@ class BaseDQNConfig(BaseModel):
         epsilon_min: Minimum exploration rate
         epsilon_decay: Decay rate for exploration (multiplied each step)
         dqn_hidden_size: Number of neurons in hidden layers
+        dqn_spatial_avg_pool: If true, pool the spatial feature map to 4x4 before the Q-head
         batch_size: Number of experiences to sample for training
         tau: Legacy soft update parameter (0 < tau < 1); ignored by Tianshou DQN
         seed: Random seed for reproducibility
@@ -83,6 +84,14 @@ class BaseDQNConfig(BaseModel):
     )
     dqn_hidden_size: int = Field(
         default=24, description="Number of neurons in hidden layers"
+    )
+    dqn_spatial_avg_pool: bool = Field(
+        default=False,
+        description=(
+            "If true, apply 4x4 adaptive average pooling to the spatial DQN "
+            "feature map before the wide Linear layer. Default false keeps "
+            "the measured unpooled flatten."
+        ),
     )
     batch_size: int = Field(
         default=32, description="Number of experiences to sample for training"
