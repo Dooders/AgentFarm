@@ -547,18 +547,33 @@ def _restore_agent_bookkeeping(agent: Any, raw_agent: Dict[str, Any]) -> None:
     if "total_reward" in raw_agent and hasattr(agent, "total_reward"):
         try:
             agent.total_reward = float(raw_agent.get("total_reward") or 0.0)
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.debug(
+                "checkpoint_restore_total_reward_skipped",
+                agent_id=getattr(agent, "agent_id", None),
+                error=str(exc),
+                exc_info=True,
+            )
     if "is_defending" in raw_agent:
         try:
             agent.is_defending = bool(raw_agent.get("is_defending"))
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.debug(
+                "checkpoint_restore_is_defending_skipped",
+                agent_id=getattr(agent, "agent_id", None),
+                error=str(exc),
+                exc_info=True,
+            )
     if "defense_timer" in raw_agent:
         try:
             agent.defense_timer = int(raw_agent.get("defense_timer") or 0)
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.debug(
+                "checkpoint_restore_defense_timer_skipped",
+                agent_id=getattr(agent, "agent_id", None),
+                error=str(exc),
+                exc_info=True,
+            )
     if "last_action_name" in raw_agent:
         agent.last_action_name = raw_agent.get("last_action_name")
     last_observation = raw_agent.get("last_observation")
