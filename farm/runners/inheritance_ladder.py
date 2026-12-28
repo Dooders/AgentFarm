@@ -9,8 +9,9 @@ It is tested in two steps:
 1. :func:`run_donor_colony` grows a colony in which every birth starts cold, and
    keeps a checkpoint of the last step.
 2. :func:`run_newborn` restores that checkpoint, adds one newborn with a chosen
-   start, and follows it. Repeating this with every start gives matched runs: the
+   start, and follows it. Doing this with every start gives matched runs: the
    same newborn, in the same moment, that differs only in what it inherited.
+   Each matched set can be repeated with different luck, to average it out.
 
 The parent can come from another colony, which tests learning in a world it does
 not fit. Protocol: ``docs/research/experiments/intrinsic_evolution/inheritance_dose_ladder.md``.
@@ -39,7 +40,6 @@ from farm.core.initial_diversity import _apply_chromosome_to_agent
 from farm.core.policy_inheritance import training_updates
 from farm.core.simulation import create_services_from_environment, run_simulation
 from farm.runners.intrinsic_evolution_checkpoint import (
-    _restore_rng_states,
     build_agent_from_record,
     load_checkpoint_payload,
     restore_environment_from_checkpoint,
@@ -303,6 +303,7 @@ def run_newborn(
     steps: int = 100,
     ages: Sequence[int] = DEFAULT_AGES,
     newborn_epsilon: float | None = None,
+    repeat: int = 0,
 ) -> dict[str, Any]:
     """Add one newborn to a restored colony and follow it for ``steps`` steps.
 
@@ -316,6 +317,9 @@ def run_newborn(
         steps: How long to follow the newborn.
         ages: Ages to report. Those beyond ``steps`` are left out.
         newborn_epsilon: Exploration rate at birth. Defaults to the host colony's.
+        repeat: Which repeat this is. Each has its own luck from birth on: every
+            random draw, where food regrows, the random network under ``cold`` and,
+            away from home, which agent the newborn is placed beside.
 
     Returns:
         One flat record with the newborn's totals at each age under ``by_age``.
@@ -330,6 +334,8 @@ def run_newborn(
         raise ValueError(f"start_name must be one of {list(NEWBORN_STARTS)}; got {start_name!r}.")
     if steps < 1:
         raise ValueError("steps must be at least 1.")
+    if repeat < 0:
+        raise ValueError("repeat must be 0 or more.")
 
     host, payload = _load_colony(host_dir)
     at_home = Path(host_dir).resolve() == Path(donor_dir).resolve()
@@ -341,8 +347,9 @@ def run_newborn(
     del donor_payload
 
     # Names the matched set, so everything derived from it is shared by all starts.
-    set_key = f"{host.world}:{host.seed}:{donor_colony.world}:{donor_colony.seed}:{donor_role}"
+    set_key = f"{host.world}:{host.seed}:{donor_colony.world}:{donor_colony.seed}:{donor_role}:{repeat}"
     set_seed = zlib.crc32(set_key.encode("utf-8"))
+    life_seed = zlib.crc32(f"{set_key}:life".encode())
 
     colony_policy = host.build_policy()
     if newborn_epsilon is not None:
@@ -363,8 +370,7 @@ def run_newborn(
         neighbor = next(a for a in environment.alive_agent_objects if a.agent_id == neighbor_id)
 
         # Building networks draws random numbers. Seed them by set so that every
-        # start gets the same cold network underneath, then put the colony's own
-        # random state back before the first step.
+        # start gets the same cold network underneath.
         _seed_everything(set_seed)
         factory = AgentFactory(create_services_from_environment(environment))
         agent_config = AgentComponentConfig.from_simulation_config(config)
@@ -394,8 +400,13 @@ def run_newborn(
         epsilon = float(newborn.behavior.decision_module.algorithm.epsilon)
 
         environment.add_agent(newborn)
-        _restore_rng_states(payload["rng"], policy_rng)
         del payload
+
+        # Everything from the first step on is this repeat's own luck. Food regrows
+        # from its own seed, not from the shared random state, so set that too.
+        _seed_everything(life_seed)
+        policy_rng.seed(life_seed)
+        environment.resource_manager.seed_value = life_seed
 
         reported_ages = [age for age in sorted(set(ages)) if 0 < age <= steps]
         by_age: dict[int, dict[str, Any]] = {}
@@ -426,6 +437,7 @@ def run_newborn(
         "donor_training_updates": donor_training_updates(donor_record),
         "at_home": at_home,
         "start": start_name,
+        "repeat": repeat,
         "dose": start.dose,
         "newborn_id": newborn.agent_id,
         "newborn_epsilon": epsilon,
@@ -459,6 +471,7 @@ def record_key(record: dict[str, Any]) -> tuple[Any, ...]:
             "donor_seed",
             "donor_role",
             "start",
+            "repeat",
             "steps",
             "newborn_epsilon",
         )

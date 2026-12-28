@@ -14,11 +14,12 @@ Protocol: docs/research/experiments/intrinsic_evolution/inheritance_dose_ladder.
     python scripts/run_inheritance_ladder.py food-check \\
         --colonies experiments/inheritance_dose_ladder/colonies
 
-3. Restore each colony once per start and follow one newborn::
+3. Restore each colony once per start and follow one newborn. ``--repeats`` does
+   this several times with different luck::
 
     PYTHONHASHSEED=0 python scripts/run_inheritance_ladder.py newborns \\
         --colonies experiments/inheritance_dose_ladder/colonies \\
-        --output-dir experiments/inheritance_dose_ladder/newborns --seeds 1 2 3
+        --output-dir experiments/inheritance_dose_ladder/newborns --seeds 1 2 3 --repeats 10
 
 4. After the pilot, check that Stage 1 is worth running. After Stage 1, run the
    protocol's tests::
@@ -29,7 +30,8 @@ Protocol: docs/research/experiments/intrinsic_evolution/inheritance_dose_ladder.
         --newborns experiments/inheritance_dose_ladder/newborns --output results.json
 
 ``newborns`` writes one file per seed and skips runs that are already in it, so it
-can be stopped and restarted, and different seeds can run side by side.
+can be stopped and restarted, and different seeds can run side by side. Raising
+``--repeats`` later adds only the new ones.
 """
 
 from __future__ import annotations
@@ -117,25 +119,28 @@ def run_colonies(args: argparse.Namespace) -> int:
 
 
 def plan_newborns(args: argparse.Namespace) -> list[dict[str, Any]]:
-    """List every newborn run: each donor, born at home and in each other world."""
-    plan = []
-    for seed in args.seeds:
-        for donor_world in args.worlds:
-            for host_world in args.worlds:
-                for donor_role in args.donors:
-                    for start in args.starts:
-                        plan.append(
-                            {
-                                "host_world": host_world,
-                                "host_seed": seed,
-                                "donor_world": donor_world,
-                                "donor_seed": seed,
-                                "donor_role": donor_role,
-                                "start": start,
-                                "steps": args.long_steps if start in args.long_starts else args.steps,
-                            }
-                        )
-    return plan
+    """List every newborn run: each donor, born at home and in each other world.
+
+    A seed's repeats are finished one at a time, so a stopped run leaves whole ones.
+    """
+    return [
+        {
+            "host_world": host_world,
+            "host_seed": seed,
+            "donor_world": donor_world,
+            "donor_seed": seed,
+            "donor_role": donor_role,
+            "start": start,
+            "repeat": repeat,
+            "steps": args.long_steps if start in args.long_starts else args.steps,
+        }
+        for seed in args.seeds
+        for repeat in range(args.repeats)
+        for donor_world in args.worlds
+        for host_world in args.worlds
+        for donor_role in args.donors
+        for start in args.starts
+    ]
 
 
 def run_newborns(args: argparse.Namespace) -> int:
@@ -160,10 +165,20 @@ def run_newborns(args: argparse.Namespace) -> int:
         if record_key({**item, "newborn_epsilon": epsilon}) in {record_key(row) for row in read_records(output)}:
             continue
         record = run_newborn(
-            host, donor, item["donor_role"], item["start"], steps=item["steps"], newborn_epsilon=epsilon
+            host,
+            donor,
+            item["donor_role"],
+            item["start"],
+            steps=item["steps"],
+            newborn_epsilon=epsilon,
+            repeat=item["repeat"],
         )
         append_record(output, record)
-        print(f"{output.name}: {item['donor_world']} parent in {item['host_world']}, {item['start']}", flush=True)
+        print(
+            f"{output.name}: {item['donor_world']} parent in {item['host_world']}, "
+            f"{item['start']}, repeat {item['repeat']}",
+            flush=True,
+        )
     for path, status in sorted(skipped.items()):
         print(f"skipped every newborn that needs {path}: {status}", file=sys.stderr)
     # A colony that died out is a result. One that is missing or unfinished is not.
@@ -219,6 +234,13 @@ def run_analysis(args: argparse.Namespace) -> int:
     return 0
 
 
+def _at_least_one(text: str) -> int:
+    value = int(text)
+    if value < 1:
+        raise argparse.ArgumentTypeError("must be at least 1")
+    return value
+
+
 def _add_matrix_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--worlds", nargs="+", default=list(LADDER_WORLDS), choices=list(LADDER_WORLDS))
     parser.add_argument("--seeds", nargs="+", type=int, required=True)
@@ -253,6 +275,9 @@ def build_parser() -> argparse.ArgumentParser:
     newborns.add_argument("--output-dir", required=True)
     newborns.add_argument("--donors", nargs="+", default=list(DONOR_ROLES), choices=list(DONOR_ROLES))
     newborns.add_argument("--starts", nargs="+", default=list(NEWBORN_STARTS), choices=list(NEWBORN_STARTS))
+    newborns.add_argument(
+        "--repeats", type=_at_least_one, default=1, help="Times to run each newborn, with different luck each time."
+    )
     newborns.add_argument("--steps", type=int, default=100)
     newborns.add_argument("--long-steps", type=int, default=300, help="Steps for the --long-starts.")
     newborns.add_argument("--long-starts", nargs="*", default=["dose_0", "dose_1"], choices=list(NEWBORN_STARTS))

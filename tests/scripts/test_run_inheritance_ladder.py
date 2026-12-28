@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
+from itertools import product
 from pathlib import Path
 
 import pytest
@@ -48,6 +49,25 @@ def test_full_plan_matches_the_protocol(tmp_path):
     assert {item["steps"] for item in plan} == {100, 300}
 
 
+def test_repeats_multiply_the_plan_and_finish_one_at_a_time(tmp_path):
+    base = ["--seeds", "1", "2", "--starts", "cold", "dose_1", "--donors", "most_trained", "--repeats", "3"]
+    plan = script.plan_newborns(script.build_parser().parse_args(_newborn_args(tmp_path, *base)))
+
+    assert len(plan) == 2 * 3 * 4 * 2
+    assert [(item["host_seed"], item["repeat"]) for item in plan[::8]] == [(1, 0), (1, 1), (1, 2), (2, 0), (2, 1), (2, 2)]
+    with pytest.raises(SystemExit):
+        script.build_parser().parse_args(_newborn_args(tmp_path, "--seeds", "1", "--repeats", "0"))
+
+
+def test_pilot_plan_matches_the_protocol(tmp_path):
+    options = "--starts cold dose_0 dose_1 --donors most_trained --steps 50 --long-starts --repeats 10"
+    args = _newborn_args(tmp_path, "--seeds", *"123456", *options.split())
+    plan = script.plan_newborns(script.build_parser().parse_args(args))
+
+    assert len(plan) == 720
+    assert {item["steps"] for item in plan} == {50}
+
+
 def test_dry_runs_start_nothing(tmp_path, capsys, monkeypatch):
     monkeypatch.setattr(script, "run_donor_colony", pytest.fail)
     monkeypatch.setattr(script, "run_newborn", pytest.fail)
@@ -62,8 +82,8 @@ def test_finished_newborns_are_skipped_on_a_second_run(tmp_path, monkeypatch):
     _colony(tmp_path / "colonies")
     calls = []
 
-    def _fake_run(host, donor, role, start, *, steps, newborn_epsilon):
-        calls.append(start)
+    def _fake_run(host, donor, role, start, *, steps, newborn_epsilon, repeat):
+        calls.append(f"{start}/{repeat}")
         return {
             "host_world": "patchy",
             "host_seed": 1,
@@ -71,6 +91,7 @@ def test_finished_newborns_are_skipped_on_a_second_run(tmp_path, monkeypatch):
             "donor_seed": 1,
             "donor_role": role,
             "start": start,
+            "repeat": repeat,
             "steps": steps,
             "newborn_epsilon": newborn_epsilon,
         }
@@ -80,12 +101,17 @@ def test_finished_newborns_are_skipped_on_a_second_run(tmp_path, monkeypatch):
 
     script.main(_newborn_args(tmp_path, *base, "--starts", "cold"))
     script.main(_newborn_args(tmp_path, *base, "--starts", "cold", "dose_1"))
-    assert calls == ["cold", "dose_1"]
+    assert calls == ["cold/0", "dose_1/0"]
     assert len(read_records(tmp_path / "out" / "seed_1.jsonl")) == 2
 
     # Another exploration rate is a different run, not a repeat.
     script.main(_newborn_args(tmp_path, *base, "--starts", "cold", "--newborn-epsilon", "1.0"))
-    assert calls == ["cold", "dose_1", "cold"]
+    assert calls == ["cold/0", "dose_1/0", "cold/0"]
+
+    # Asking for more repeats later adds only the new ones.
+    calls.clear()
+    script.main(_newborn_args(tmp_path, *base, "--starts", "cold", "--repeats", "3"))
+    assert calls == ["cold/1", "cold/2"]
 
 
 def test_newborns_skip_colonies_that_cannot_be_used(tmp_path, monkeypatch, capsys):
@@ -184,12 +210,12 @@ def test_every_start_is_offered():
 
 
 def _newborn_file(tmp_path: Path, gains: list[float]) -> Path:
-    """Write a complete pilot in which a full dose adds each seed's gain."""
+    """Write a complete pilot in which a full dose adds each seed's gain, twice."""
     folder = tmp_path / "newborns"
     for seed, gain in enumerate(gains, start=1):
         for host in ("patchy", "spread"):
             for donor in ("patchy", "spread"):
-                for start in ("cold", "dose_0", "dose_1"):
+                for start, repeat in product(("cold", "dose_0", "dose_1"), range(2)):
                     food = 10.0 + (gain if start == "dose_1" else 0.0)
                     append_record(
                         folder / f"seed_{seed}.jsonl",
@@ -200,6 +226,7 @@ def _newborn_file(tmp_path: Path, gains: list[float]) -> Path:
                             "donor_seed": seed,
                             "donor_role": "most_trained",
                             "start": start,
+                            "repeat": repeat,
                             "steps": 100,
                             "newborn_epsilon": 0.2,
                             "by_age": {"50": {"food_gathered": food, "reward": food / 10}},
@@ -213,7 +240,7 @@ def _newborn_file(tmp_path: Path, gains: list[float]) -> Path:
     [
         ([2.0, 3.0, 2.5, 3.5, 2.0, 3.0], 0, "Passes"),
         ([0.1, -0.1, 0.2, -0.2, 0.1, -0.1], 1, "already rules out"),
-        ([6.0, -5.0, 4.0, -6.0, 5.0, -3.0], 1, "It would need about"),
+        ([6.0, -5.0, 4.0, -6.0, 5.0, -3.0], 1, "even 20 repeats would usually miss"),
     ],
 )
 def test_pilot_check_reports_whether_stage_1_is_worth_running(tmp_path, capsys, gains, code, words):
