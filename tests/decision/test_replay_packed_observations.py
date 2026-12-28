@@ -11,6 +11,7 @@ from farm.core.decision.algorithms.observation_pack import (
     packed_nbytes,
     stored_observation,
     unpack_observation,
+    unpack_observation_batch,
 )
 from farm.core.decision.algorithms.rl_base import PrioritizedReplayBuffer
 
@@ -117,6 +118,22 @@ class TestPackedObservationRoundTrip:
         packed = pack_observation(observation)
         assert packed.sparse_indices.dtype == np.uint16
 
+    def test_small_vectors_use_dense_fallback_when_object_overhead_dominates(self):
+        observation = np.array([0.1, 0.0, 1.0, 0.2, 0.0, 0.3, 0.0, 0.4], dtype=np.float32)
+        packed = pack_observation(observation)
+        assert packed.dense is not None
+        _round_trip(observation)
+
+    def test_scalar_observation_round_trip_and_batch_unpack(self):
+        observation = np.array(0.5, dtype=np.float32)
+        packed = pack_observation(observation)
+        restored = unpack_observation(packed)
+        _assert_bit_equal(restored, observation)
+        batch = unpack_observation_batch([packed, pack_observation(np.array(0.25, dtype=np.float32))])
+        assert batch.shape == (2,)
+        _assert_bit_equal(batch[0], observation)
+        _assert_bit_equal(batch[1], np.array(0.25, dtype=np.float32))
+
 
 class TestPackedReplayBuffer:
     def test_push_owns_memory_and_sample_is_bit_exact(self):
@@ -196,7 +213,12 @@ class TestPackedReplayBuffer:
             loaded = restored.replay_buffer.buffer[index]
             _assert_bit_equal(original["state"], loaded["state"])
             _assert_bit_equal(original["next_state"], loaded["next_state"])
-            loaded["state"][:] = -1.0
+            loaded_packed = stored_observation(loaded, "state")
+            if loaded_packed.dense is not None:
+                loaded_packed.dense[:] = -1.0
+            else:
+                loaded_packed.sparse_values[:] = -1.0
+                loaded_packed.ones_mask[:] = 0
             _assert_bit_equal(original["state"], observations[index])
 
         latest_index = len(wrapper.replay_buffer) - 1
@@ -231,3 +253,18 @@ class TestPackedReplayBuffer:
             assert isinstance(snapshot["next_state"], np.ndarray)
             _assert_bit_equal(snapshot["state"], state)
             _assert_bit_equal(snapshot["next_state"], next_state)
+
+    def test_sample_allows_optional_fields_missing_from_later_entries(self):
+        buffer = PrioritizedReplayBuffer(max_size=4, replay_strategy="uniform")
+        buffer.append(
+            _realistic_six_channel(31),
+            0,
+            1.0,
+            _realistic_six_channel(32),
+            False,
+            log_prob=-0.5,
+        )
+        buffer.append(_realistic_six_channel(33), 1, 0.5, _realistic_six_channel(34), True)
+        batch = buffer.sample(2)
+        assert "log_prob" in batch
+        assert len(batch["action"]) == 2
