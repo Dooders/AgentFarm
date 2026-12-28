@@ -128,7 +128,7 @@ sympy==1.14.0             # via torch
 tensorboard==2.22.0       # via tianshou
 tensorboard-data-server==0.7.2  # via tensorboard
 threadpoolctl==3.8.0      # via scikit-learn
-tianshou==0.5.1           # via agentfarm (pyproject.toml)
+tianshou==2.1.0           # via agentfarm (pyproject.toml)
 torch==2.16.0             # via stable-baselines3, tianshou, agentfarm (pyproject.toml)
 tornado==6.6.2            # via snakeviz
 tqdm==4.70.2              # via tianshou, agentfarm (pyproject.toml)
