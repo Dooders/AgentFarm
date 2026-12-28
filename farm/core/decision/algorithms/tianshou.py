@@ -284,6 +284,26 @@ class TianshouWrapper(RLAlgorithm):
         if applied_rates:
             self.algorithm_config["lr"] = applied_rates[0]
 
+    @staticmethod
+    def _with_live_adam_kernel(optimizer: Any, snapshot: Any) -> Any:
+        """Return ``snapshot`` with ``optimizer``'s own ``foreach`` and ``fused`` flags.
+
+        ``Optimizer.load_state_dict`` takes every param-group setting from the
+        snapshot, including which Adam kernel to run. Without this, an agent
+        restored from a checkpoint saved before #1081, or a child given such an
+        agent's optimizer state, would train with a different kernel from the
+        rest of its population. The flags are set before loading because PyTorch
+        reads them to place the step counter. ``snapshot`` is not modified.
+        """
+        live_groups = getattr(optimizer, "param_groups", None)
+        if not isinstance(snapshot, dict) or not isinstance(live_groups, list) or not live_groups:
+            return snapshot
+        saved_groups = snapshot.get("param_groups")
+        if not saved_groups:
+            return snapshot
+        kernel = {key: live_groups[0][key] for key in ("foreach", "fused") if key in live_groups[0]}
+        return {**snapshot, "param_groups": [{**group, **kernel} for group in saved_groups]}
+
     def _serialize_replay_value(self, value: Any) -> Any:
         """Return a detached/copy-safe representation for replay payloads."""
         if isinstance(value, np.ndarray):
@@ -919,9 +939,12 @@ class TianshouWrapper(RLAlgorithm):
                 # Move to device
                 q_net.to(self.algorithm_config["device"])
 
-                # Create optimizer
+                # Create optimizer. The fused kernel runs the same Adam update in
+                # one call instead of a Python loop over parameters. It rounds
+                # differently from PyTorch's CPU default, so it changes training
+                # trajectories (#1081).
                 optim = torch.optim.Adam(
-                    q_net.parameters(), lr=self.algorithm_config["lr"]
+                    q_net.parameters(), lr=self.algorithm_config["lr"], fused=True
                 )
 
                 # Create policy.  ``target_update_freq`` and ``estimation_step``
@@ -1881,7 +1904,9 @@ class TianshouWrapper(RLAlgorithm):
                 if optimizer is None:
                     continue
                 try:
-                    optimizer.load_state_dict(optimizer_snapshot)
+                    optimizer.load_state_dict(
+                        self._with_live_adam_kernel(optimizer, optimizer_snapshot)
+                    )
                 except Exception as e:
                     logger.warning(f"Failed to load optimizer state for {attr_name}: {e}")
 
