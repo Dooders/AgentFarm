@@ -485,6 +485,8 @@ class LearningConfig:
     training_frequency: int = 4
     dqn_hidden_size: int = 24
     dqn_spatial_avg_pool: bool = False
+    prior_strength: float = 0.1  # Weight of the chromosome action weights in greedy DQN choices
+    explore_by_action_weight: bool = True  # Draw DQN exploration from the action weights, not uniformly
     tau: float = 0.005
 
     # Caching settings
@@ -1311,6 +1313,8 @@ class SimulationConfig:
                     "training_frequency",
                     "dqn_hidden_size",
                     "dqn_spatial_avg_pool",
+                    "prior_strength",
+                    "explore_by_action_weight",
                     "tau",
                     "dqn_state_cache_size",
                     "gradient_clip_norm",

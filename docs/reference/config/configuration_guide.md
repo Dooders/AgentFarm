@@ -112,6 +112,8 @@ batch_size: 32                     # Training batch size
 training_frequency: 4              # Steps between training updates
 dqn_hidden_size: 24                # Hidden layer size for DQN
 dqn_spatial_avg_pool: false        # Optional 4x4 spatial average pooling before the Q-head
+prior_strength: 0.1                # Weight of the chromosome action weights in greedy choices (0 = Q alone)
+explore_by_action_weight: true     # Draw exploration from the action weights (false = uniform)
 tau: 0.005                         # Legacy soft update rate; ignored by Tianshou DQN
 ```
 

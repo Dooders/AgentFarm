@@ -79,22 +79,28 @@ class TestDecisionPolicySensitivity(unittest.TestCase):
             weighted_b[module_b.decide_action(state, action_weights=uniform_weights)] += 1
         self.assertFalse(np.array_equal(weighted_a, weighted_b))
 
-        # DQN ignores chromosome weights by default.
+    def test_dqn_follows_chromosome_weights_unless_both_settings_are_off(self):
+        state = torch.randn(8)
+        num_actions = get_action_count()
+        uniform_weights = np.ones(num_actions, dtype=np.float64) / num_actions
         skewed_weights = np.full(num_actions, 0.01, dtype=np.float64)
         skewed_weights[0] = 1.0
         skewed_weights /= skewed_weights.sum()
-        module_a.algorithm._eps_current = module_a.algorithm._eps_train_final
-        np.random.seed(789)
-        skewed_hist = np.zeros(num_actions, dtype=np.int64)
-        for _ in range(2000):
-            skewed_hist[
-                module_a.decide_action(state, action_weights=skewed_weights)
-            ] += 1
-        np.random.seed(789)
-        uniform_hist = np.zeros(num_actions, dtype=np.int64)
-        for _ in range(2000):
-            uniform_hist[module_a.decide_action(state, action_weights=uniform_weights)] += 1
-        self.assertTrue(np.array_equal(uniform_hist, skewed_hist))
+        module = _make_decision_module(seed=11)
+        module.algorithm._eps_current = module.algorithm._eps_train_final
+
+        def histogram(weights: np.ndarray) -> np.ndarray:
+            np.random.seed(789)
+            counts = np.zeros(num_actions, dtype=np.int64)
+            for _ in range(2000):
+                counts[module.decide_action(state, action_weights=weights)] += 1
+            return counts
+
+        self.assertFalse(np.array_equal(histogram(uniform_weights), histogram(skewed_weights)))
+
+        module.config.prior_strength = 0.0
+        module.config.explore_by_action_weight = False
+        self.assertTrue(np.array_equal(histogram(uniform_weights), histogram(skewed_weights)))
 
     def test_lamarckian_warmstart_matches_parent_distribution(self):
         parent_module = _make_decision_module(seed=101)
