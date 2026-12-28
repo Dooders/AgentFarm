@@ -17,8 +17,11 @@ from farm.core.decision.decision import DecisionModule
 from scripts import evaluate_dqn_learning as harness
 from scripts.evaluate_dqn_learning import (
     ARMS,
+    BOTH_ARM,
     CHANNELS_ARM,
     DEATH_CAUSES,
+    DECISION_ARMS,
+    EXPLORE_ARM,
     POOLED_ARM,
     PREREGISTERED_SEEDS,
     PRIOR_ARM,
@@ -524,22 +527,29 @@ def test_report_pairs_learning_with_every_control():
 
 
 @pytest.mark.ml
-def test_prior_arm_sets_prior_strength_without_leaking():
-    seen: dict[str, set[float]] = {}
+def test_decision_arms_change_only_their_own_settings():
+    seen: dict[str, set[tuple[float, bool]]] = {}
     original = harness._ORIG_DECIDE
 
     def _spy(self, *args, **kwargs):
-        seen.setdefault(harness._RECORDER.arm, set()).add(self.config.prior_strength)
+        seen.setdefault(harness._RECORDER.arm, set()).add(
+            (self.config.prior_strength, self.config.explore_by_action_weight)
+        )
         return original(self, *args, **kwargs)
 
     harness._ORIG_DECIDE = _spy
     try:
         report = run_harness(
-            seeds=[42], steps=4, environment="testing", arms=[PRIOR_ARM, "learning"], max_probes=4
+            seeds=[42], steps=4, environment="testing", arms=[*DECISION_ARMS, "learning"], max_probes=4
         )
     finally:
         harness._ORIG_DECIDE = original
-    assert seen == {PRIOR_ARM: {PRIOR_ARM_STRENGTH}, "learning": {0.0}}
+    assert seen == {
+        PRIOR_ARM: {(PRIOR_ARM_STRENGTH, False)},
+        EXPLORE_ARM: {(0.0, True)},
+        BOTH_ARM: {(PRIOR_ARM_STRENGTH, True)},
+        "learning": {(0.0, False)},
+    }
     for run in report["runs"]:
         metrics = run["metrics"]
         assert 0.0 <= metrics["greedy_decision_rate"] <= 1.0
@@ -547,6 +557,7 @@ def test_prior_arm_sets_prior_strength_without_leaking():
         assert metrics["gather_success_count"] <= metrics["gather_count"]
         assert metrics["off_turn_deaths"] == metrics["replay_stores"] - metrics["n_decisions"]
         assert sum(metrics[f"deaths_{cause}"] for cause in DEATH_CAUSES) >= metrics["off_turn_deaths"]
+        assert metrics["agents_ever_alive"] >= metrics["alive_count"]
         assert metrics["reward_from_decisions"] + metrics["reward_from_off_turn_deaths"] == pytest.approx(
             metrics["mean_step_reward"]
         )

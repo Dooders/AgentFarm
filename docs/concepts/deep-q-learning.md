@@ -109,10 +109,16 @@ multiplied by `epsilon_decay` after each decision, down to `epsilon_min`.
 Evaluation uses `eps_test` (defaulting to `epsilon_min`) without decaying the
 training schedule.
 
-Chromosome action weights are ignored by DQN by default. To opt in, set
-`DecisionConfig.prior_strength` above zero: greedy selection maximizes
-`Q + prior_strength * log(max(action_weight, 1e-12))`. An all-zero weight
-vector leaves Q unchanged. The prior does not affect uniform exploration.
+Chromosome action weights are ignored by DQN by default. Two independent
+`DecisionConfig` settings opt in:
+
+- `prior_strength` above zero changes greedy steps: they maximize
+  `Q + prior_strength * log(max(action_weight, 1e-12))`. An all-zero weight
+  vector leaves Q unchanged.
+- `explore_by_action_weight` changes exploration steps: they are drawn in
+  proportion to the action weights instead of uniformly. If no enabled action
+  has a positive weight, the draw stays uniform.
+
 Other algorithms retain probability-times-weight sampling, and weights-only
 agents retain their separate weighted behavior.
 

@@ -1372,6 +1372,7 @@ class TianshouWrapper(RLAlgorithm):
         apply_epsilon_decay: bool = True,
         action_weights: np.ndarray | None = None,
         prior_strength: float = 0.0,
+        explore_by_action_weight: bool = False,
     ) -> int:
         """Select an action using the Tianshou policy with action masking support.
 
@@ -1380,6 +1381,10 @@ class TianshouWrapper(RLAlgorithm):
         randomness, so the draw order and the selected actions are the same as
         evaluating it first. A failing Q-network therefore raises on the first
         greedy step rather than during exploration.
+
+        ``explore_by_action_weight`` draws DQN exploration steps in proportion to
+        ``action_weights``. It falls back to a uniform draw when no enabled action
+        has a positive weight.
         """
         if self.policy is None:
             raise RuntimeError("Policy not initialized")
@@ -1393,17 +1398,21 @@ class TianshouWrapper(RLAlgorithm):
 
         if self.algorithm_name == "DQN":
             prior: np.ndarray | None = None
-            if prior_strength > 0 and action_weights is not None:
+            weights: np.ndarray | None = None
+            if action_weights is not None and (prior_strength > 0 or explore_by_action_weight):
                 weights = np.asarray(action_weights, dtype=np.float64)
                 if weights.shape != (self.num_actions,) or not np.isfinite(weights).all() or (weights < 0).any():
                     raise ValueError("action_weights must be finite non-negative weights for each action")
-                if weights.any():
+                if prior_strength > 0 and weights.any():
                     prior = prior_strength * np.log(np.maximum(weights, 1e-12))
             valid_actions = np.where(valid_mask)[0]
             if valid_actions.size == 0:
                 action = 0
             elif np.random.random() < self.epsilon:
-                action = int(np.random.choice(valid_actions))
+                probabilities = None
+                if explore_by_action_weight and weights is not None and weights[valid_actions].any():
+                    probabilities = weights[valid_actions] / weights[valid_actions].sum()
+                action = int(np.random.choice(valid_actions, p=probabilities))
                 self.last_action_was_greedy = False
             else:
                 q_values = self._policy_q_values(state)

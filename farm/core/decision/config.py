@@ -165,6 +165,13 @@ class DecisionConfig(BaseDQNConfig):
         allow_inf_nan=False,
         description="DQN greedy score bonus: prior_strength * log(action weight); 0 disables the prior",
     )
+    explore_by_action_weight: bool = Field(
+        default=False,
+        description=(
+            "Draw DQN exploration steps in proportion to the action weights instead of uniformly. "
+            "Independent of prior_strength, which only affects greedy steps"
+        ),
+    )
 
     # Base action weights
     move_weight: float = Field(
