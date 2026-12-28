@@ -62,12 +62,24 @@ def _train(agent, steps: int = 48) -> None:
     algorithm = _algorithm(agent)
     rng = np.random.default_rng(0)
     # The learner logs a failed update and carries on. Here a failure is an error.
+    updates = 0
     with patch("farm.core.decision.algorithms.tianshou.logger") as learner_log:
         for _ in range(steps):
             state, next_state = rng.normal(size=(2, STATE_DIM)).astype(np.float32)
             algorithm.store_experience(state, int(rng.integers(N_ACTIONS)), float(rng.normal()), next_state, False)
-            algorithm.train({})
+            updates += int(algorithm.train({}))
     assert not learner_log.warning.called, learner_log.warning.call_args_list[0]
+    assert updates > 0, {
+        "stored": len(algorithm.replay_buffer),
+        "batch_size": algorithm.batch_size,
+        "step_count": algorithm.step_count,
+        "last_train": algorithm._last_train_step_count,
+        "last_failed": algorithm._last_failed_train_step_count,
+    }
+    assert training_updates(agent) >= updates, {
+        "updates": updates,
+        "policy": {key: value for key, value in vars(algorithm.policy).items() if isinstance(value, (int, float, bool))},
+    }
 
 
 def _adam_tensors(agent) -> list[torch.Tensor]:
