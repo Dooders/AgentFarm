@@ -34,6 +34,15 @@ Baseline packaged release at `0.1.0`. Detailed history is captured in the dated 
 
 ## Entries
 
+### 2026-12-28
+
+#### Fixed
+
+- **Packed replay storage review fixes** — compact packing now accounts for
+  retained object overhead, builds packed arrays only when they will be kept,
+  unpacks scalar observations, samples mixed optional fields, and compares
+  packed payloads without reconstructing arrays on every insert.
+
 ### 2026-12-27
 
 #### Added
