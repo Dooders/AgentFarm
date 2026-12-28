@@ -37,6 +37,7 @@ class TestBaseDQNConfig(unittest.TestCase):
         self.assertEqual(config.epsilon_min, 0.01)
         self.assertEqual(config.epsilon_decay, 0.995)
         self.assertEqual(config.dqn_hidden_size, 24)
+        self.assertIs(config.dqn_spatial_avg_pool, False)
         self.assertEqual(config.batch_size, 32)
         self.assertEqual(config.tau, 0.005)
         self.assertIsNone(config.seed)

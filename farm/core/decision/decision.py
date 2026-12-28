@@ -283,6 +283,7 @@ class DecisionModule:
                     "eps_train_final": self.config.epsilon_min,
                     "eps_decay": self.config.epsilon_decay,
                     "dqn_hidden_size": int(self.config.dqn_hidden_size),
+                    "dqn_spatial_avg_pool": bool(self.config.dqn_spatial_avg_pool),
                 }
             )
 

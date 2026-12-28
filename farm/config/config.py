@@ -484,6 +484,7 @@ class LearningConfig:
     batch_size: int = 32
     training_frequency: int = 4
     dqn_hidden_size: int = 24
+    dqn_spatial_avg_pool: bool = False
     tau: float = 0.005
 
     # Caching settings
@@ -1309,6 +1310,7 @@ class SimulationConfig:
                     "batch_size",
                     "training_frequency",
                     "dqn_hidden_size",
+                    "dqn_spatial_avg_pool",
                     "tau",
                     "dqn_state_cache_size",
                     "gradient_clip_norm",
