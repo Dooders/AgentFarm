@@ -11,11 +11,14 @@ import numpy as np
 import pytest
 
 from farm.core.agent.core import AgentCore
+from farm.core.channels import DEFAULT_OBSERVATION_CHANNELS
 from farm.core.decision.algorithms.tianshou import TianshouWrapper
 from farm.core.decision.decision import DecisionModule
 from scripts import evaluate_dqn_learning as harness
 from scripts.evaluate_dqn_learning import (
     ARMS,
+    CHANNELS_ARM,
+    DEATH_CAUSES,
     POOLED_ARM,
     PREREGISTERED_SEEDS,
     PRIOR_ARM,
@@ -456,11 +459,48 @@ def test_gather_success_counts_takes_not_choices():
     assert collect_run_metrics(env, ArmRecorder(arm="learning"), steps=1)["gather_success_rate"] is None
 
 
-def test_installed_arm_restores_gather_hook():
-    original = AgentCore._record_food_gathered
+def _dying_agent(health: float = 5.0, hunger: int = 0, in_flight: bool = False) -> Mock:
+    agent = Mock(agent_id="a", _action_in_flight=in_flight, _pending_transition=None)
+    resource = Mock(starvation_counter=hunger)
+    resource.config.starvation_threshold = 10
+    agent.get_component.side_effect = {"combat": Mock(health=health), "resource": resource}.get
+    return agent
+
+
+@pytest.mark.parametrize(
+    "agent, cause",
+    [(_dying_agent(health=0.0), "combat"), (_dying_agent(hunger=10), "starvation"), (_dying_agent(), "other")],
+)
+def test_deaths_are_counted_by_cause(agent, cause):
+    recorder = ArmRecorder(arm="learning")
+    recorder.record_death(agent)
+    assert recorder.deaths == {**dict.fromkeys(DEATH_CAUSES, 0), cause: 1}
+
+
+def test_off_turn_death_does_not_inherit_a_decision_that_never_stored():
+    recorder = ArmRecorder(arm="learning")
+    _decide(recorder, "a", True)
+    recorder.record_death(_dying_agent(hunger=10))
+    recorder.record_reward(-10.0, "a")
+    assert recorder.reward_from_decision == [False]
+    assert recorder.reward_greedy == [None]
+
+
+def test_death_during_own_action_stays_credited_to_that_decision():
+    recorder = ArmRecorder(arm="learning")
+    _decide(recorder, "a", False)
+    recorder.record_death(_dying_agent(health=0.0, in_flight=True))
+    recorder.record_reward(-10.0, "a")
+    assert recorder.reward_from_decision == [True]
+    assert recorder.reward_greedy == [False]
+
+
+@pytest.mark.parametrize("name", ["_record_food_gathered", "terminate"])
+def test_installed_arm_restores_agent_hooks(name):
+    original = getattr(AgentCore, name)
     with installed_arm("learning", ArmRecorder(arm="learning")):
-        assert AgentCore._record_food_gathered is not original
-    assert AgentCore._record_food_gathered is original
+        assert getattr(AgentCore, name) is not original
+    assert getattr(AgentCore, name) is original
 
 
 def test_report_pairs_learning_with_every_control():
@@ -478,7 +518,8 @@ def test_report_pairs_learning_with_every_control():
     }
     assert pairs[("learning", "weights_only")] == pytest.approx(-0.04)
     assert pairs[(PRIOR_ARM, "weights_only")] == pytest.approx(-0.01)
-    assert len(pairs) == 6
+    assert pairs[(PRIOR_ARM, "learning")] == pytest.approx(0.03)
+    assert len(pairs) == 7
     assert "learning - weights_only mean_step_reward: -0.0400" in format_summary_table(report)
 
 
@@ -505,6 +546,26 @@ def test_prior_arm_sets_prior_strength_without_leaking():
         assert metrics["food_gathered"] >= 0.0
         assert metrics["gather_success_count"] <= metrics["gather_count"]
         assert metrics["off_turn_deaths"] == metrics["replay_stores"] - metrics["n_decisions"]
+        assert sum(metrics[f"deaths_{cause}"] for cause in DEATH_CAUSES) >= metrics["off_turn_deaths"]
         assert metrics["reward_from_decisions"] + metrics["reward_from_off_turn_deaths"] == pytest.approx(
             metrics["mean_step_reward"]
         )
+
+
+def test_channels_arm_requires_a_channel():
+    with pytest.raises(ValueError, match="needs at least one extra channel"):
+        harness._config_for_arm(CHANNELS_ARM, "testing")
+
+
+@pytest.mark.ml
+def test_channels_arm_adds_channels_to_the_default_set_only_for_its_own_arm():
+    defaults = list(DEFAULT_OBSERVATION_CHANNELS)
+    config = harness._config_for_arm(CHANNELS_ARM, "testing", ["DAMAGE_HEAT"])
+    assert config.observation.channels == [*defaults, "DAMAGE_HEAT"]
+    learning = harness._config_for_arm("learning", "testing", ["DAMAGE_HEAT"])
+    assert learning.observation is None or learning.observation.channels in (None, defaults)
+    report = run_harness(
+        seeds=[42], steps=4, environment="testing", arms=[CHANNELS_ARM], max_probes=4, extra_channels=["DAMAGE_HEAT"]
+    )
+    assert report["extra_channels"] == ["DAMAGE_HEAT"]
+    assert report["runs"][0]["metrics"]["replay_stores"] > 0
