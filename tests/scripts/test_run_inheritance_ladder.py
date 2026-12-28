@@ -37,16 +37,22 @@ def _newborn_args(tmp_path: Path, *extra: str) -> list[str]:
 
 
 def test_full_plan_matches_the_protocol(tmp_path):
-    seeds = [str(seed) for seed in range(24)]
+    seeds = [str(seed) for seed in range(30)]
     args = script.build_parser().parse_args(_newborn_args(tmp_path, "--seeds", *seeds))
 
     plan = script.plan_newborns(args)
 
-    # 24 seeds x 2 parent worlds x 2 birth worlds x 2 parents x 8 starts.
-    assert len(plan) == 1536
-    assert sum(item["steps"] == 300 for item in plan) == 384
+    # 30 seeds x 2 parent worlds x 2 birth worlds x 2 parents x 8 starts.
+    assert len(plan) == 1920
+    assert sum(item["steps"] == 300 for item in plan) == 480
     assert {item["start"] for item in plan if item["steps"] == 300} == {"dose_0", "dose_1"}
     assert {item["steps"] for item in plan} == {100, 300}
+
+
+def test_pilot_check_defaults_to_the_stage_1_seed_count():
+    args = script.build_parser().parse_args(["pilot-check", "--newborns", "unused"])
+
+    assert args.stage_1_seeds == 30
 
 
 def test_repeats_multiply_the_plan_and_finish_one_at_a_time(tmp_path):

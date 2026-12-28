@@ -124,6 +124,10 @@ seeds. It fails in two cases:
   clear evidence (a one-sided 5% test). In simulations it wrongly failed 7% of pilots or
   fewer when 20 repeats were enough.
 
+That rule is how the pilot was judged: 24 seeds and up to 20 repeats. Stage 1 is now sized
+at 30 seeds and 10 repeats ([After the pilot](#after-the-pilot)). `pilot-check` defaults to
+30 seeds, and still uses 20 as the most repeats it will consider.
+
 If it passes, it says how many repeats each primary test needs. The plan was for Stage 1 to
 use the larger number, up to 20. That changed [after the pilot](#after-the-pilot).
 
@@ -149,8 +153,13 @@ test on their own. It is still reported as a secondary measure.
 Decided on 2026-12-28, after seeing the pilot and before any Stage 1 run.
 
 - **30 seeds with 10 repeats, not 24 with 20.** Colonies differ far more than expected, and
-  repeats cannot average that out. Both plans take about 650,000 simulated steps, but more
-  seeds find slightly smaller differences:
+  repeats cannot average that out. Both plans take about 650,000 simulated steps. That
+  count includes growing every colony (3,000 steps, two worlds per seed) and every newborn
+  run: the first pass of 100-step runs, with `dose_0` and `dose_1` run on to 300, plus the
+  50-step repeats of `cold`, `dose_0` and `dose_1` for the most trained parent. 24 seeds
+  with 20 repeats come to 662,400 steps (144,000 colony + 230,400 first-pass + 288,000
+  repeat). 30 seeds with 10 repeats come to 648,000 steps (180,000 colony + 288,000
+  first-pass + 180,000 repeat). More seeds find slightly smaller differences:
 
   | Primary test | 24 seeds, 20 repeats | 30 seeds, 10 repeats | Seen in the pilot |
   | --- | ---: | ---: | ---: |
