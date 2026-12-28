@@ -176,10 +176,15 @@ def read_colony_config(colony_dir: str | Path) -> SimulationConfig:
     return SimulationConfig.from_dict(json.loads(path.read_text(encoding="utf-8")))
 
 
-def _check_same_settings(host: SimulationConfig, donor: SimulationConfig) -> None:
+def _check_same_settings(host_dir: str | Path, donor_dir: str | Path) -> None:
     """Raise if two colonies differ in anything but their world and seed."""
-    host_values, donor_values = host.to_dict(), donor.to_dict()
-    expected = {"seed", *(f"resources.{name}" for world in LADDER_WORLDS.values() for name in world)}
+    # Exploration at birth and colony length are run settings, so the simulation
+    # config does not hold them. Both shape what a parent has learned.
+    host_values, donor_values = (
+        {**read_colony_config(folder).to_dict(), **asdict(ColonySettings.read(folder))}
+        for folder in (host_dir, donor_dir)
+    )
+    expected = {"world", "seed", *(f"resources.{name}" for world in LADDER_WORLDS.values() for name in world)}
     differing = sorted(
         name
         for name in host_values.keys() | donor_values.keys()
@@ -331,7 +336,7 @@ def run_newborn(
     donor_colony, donor_payload = (host, payload) if at_home else _load_colony(donor_dir)
     config = read_colony_config(host_dir)
     if not at_home:
-        _check_same_settings(config, read_colony_config(donor_dir))
+        _check_same_settings(host_dir, donor_dir)
     donor_record = select_donors(donor_payload)[donor_role]
     del donor_payload
 

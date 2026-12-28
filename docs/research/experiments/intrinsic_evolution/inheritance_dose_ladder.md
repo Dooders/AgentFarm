@@ -136,7 +136,9 @@ food because training raised it in the development runs above, where food per de
 not move.
 
 `analyze` runs the primary tests and reports every secondary measure. A seed that is
-missing a run a comparison needs is left out of that comparison, and the report lists it.
+missing a run a comparison needs is left out of that comparison, and the report lists it. A
+seed with no newborns at all, because a colony died out in both worlds, is not in the
+report, so check the list of seeds at the top.
 
 ## Run
 

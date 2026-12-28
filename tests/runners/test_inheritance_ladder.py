@@ -133,14 +133,27 @@ def test_a_colony_without_saved_settings_is_refused(tmp_path):
         read_colony_config(tmp_path)
 
 
-def test_colonies_may_differ_only_in_world_and_seed():
-    patchy = _settings("patchy").build_config()
-    ladder._check_same_settings(patchy, _settings("spread", seed=SEED + 1).build_config())
+def test_colonies_may_differ_only_in_world_and_seed(tmp_path):
+    def _saved(name: str, settings: ColonySettings, **learning) -> Path:
+        folder = tmp_path / name
+        folder.mkdir()
+        config = settings.build_config()
+        for field, value in learning.items():
+            setattr(config.learning, field, value)
+        settings.write(folder)
+        write_colony_config(config, folder)
+        return folder
 
-    other = _settings("spread").build_config()
-    other.learning.prior_strength = 0.0
+    host = _saved("host", _settings("patchy"))
+    ladder._check_same_settings(host, _saved("other_world", _settings("spread", seed=SEED + 1)))
+
     with pytest.raises(ValueError, match="different settings: learning.prior_strength"):
-        ladder._check_same_settings(patchy, other)
+        ladder._check_same_settings(host, _saved("other_learning", _settings("spread"), prior_strength=0.0))
+    # These two are not in the simulation config, but change what a parent learned.
+    with pytest.raises(ValueError, match="different settings: newborn_epsilon"):
+        ladder._check_same_settings(host, _saved("other_exploration", _settings("spread", newborn_epsilon=1.0)))
+    with pytest.raises(ValueError, match="different settings: num_steps"):
+        ladder._check_same_settings(host, _saved("other_length", _settings("spread", num_steps=COLONY_STEPS + 1)))
 
 
 def test_settings_reject_unknown_worlds_and_impossible_sizes():

@@ -196,13 +196,27 @@ def seeds_needed(sd: float, difference: float, limit: int = 100_000) -> int | No
     return low
 
 
+def adjust_primary(tests: list[Comparison]) -> list[float]:
+    """Apply Holm's correction for every planned test, including any that could not be run.
+
+    A test with too few seeds still counts towards the number of tests. Leaving it out
+    would hold the others to a weaker standard than the protocol sets.
+    """
+    planned = [test.pvalue if math.isfinite(test.pvalue) else 1.0 for test in tests]
+    adjusted = holm_adjust(planned)
+    return [value if math.isfinite(test.pvalue) else math.nan for test, value in zip(tests, adjusted, strict=True)]
+
+
 def describe(comparison: Comparison, adjusted_pvalue: float, meaningful: float) -> str:
     """Say in words what a primary test shows."""
     if not math.isfinite(adjusted_pvalue):
         return "not enough seeds"
     small = max(abs(comparison.ci_low), abs(comparison.ci_high)) < meaningful
     if adjusted_pvalue < ALPHA:
-        return ("higher" if comparison.mean > 0 else "lower") + (", but by too little to matter" if small else "")
+        direction = "higher" if comparison.mean > 0 else "lower"
+        if not math.isfinite(meaningful):
+            return f"{direction}, with no cold newborns to judge its size by"
+        return direction + (", but by too little to matter" if small else "")
     return "no effect that matters" if small else "unclear"
 
 
@@ -230,7 +244,9 @@ def analyze(records: Iterable[dict[str, Any]], newborn_epsilon: float | None = N
     meaningful = meaningful_food(seeds)
 
     primary = [home_gain(seeds, food), home_advantage(seeds, food)]
-    adjusted = holm_adjust([test.pvalue for test in primary])
+
+    def _entry(test: Comparison) -> dict[str, Any]:
+        return {**test.as_dict(), "missing_seeds": sorted(set(seeds) - set(test.by_seed))}
 
     def _gain(name: str, measure: Measure, start: str = "dose_1", baseline: str = "dose_0", **where: Any) -> Comparison:
         return compare(name, start_gain(seeds, measure, start, baseline, **where))
@@ -254,13 +270,12 @@ def analyze(records: Iterable[dict[str, Any]], newborn_epsilon: float | None = N
     }
     return {
         "seeds": sorted(seeds),
-        "incomplete_seeds": sorted(set(seeds) - set(primary[1].by_seed)),
         "meaningful_food": meaningful,
         "primary": [
-            {**test.as_dict(), "pvalue_holm": pvalue, "verdict": describe(test, pvalue, meaningful)}
-            for test, pvalue in zip(primary, adjusted, strict=True)
+            {**_entry(test), "pvalue_holm": pvalue, "verdict": describe(test, pvalue, meaningful)}
+            for test, pvalue in zip(primary, adjust_primary(primary), strict=True)
         ],
-        "secondary": {title: [test.as_dict() for test in tests] for title, tests in secondary.items()},
+        "secondary": {title: [_entry(test) for test in tests] for title, tests in secondary.items()},
     }
 
 
@@ -270,17 +285,24 @@ def _row(test: dict[str, Any], *extra: str) -> str:
     return "| " + " | ".join(cells) + " |"
 
 
+def _missing_lines(tests: list[dict[str, Any]]) -> list[str]:
+    """Name the seeds each comparison had to leave out."""
+    left_out = [
+        f"- {test['name']}: seeds {', '.join(map(str, test['missing_seeds']))}" for test in tests if test["missing_seeds"]
+    ]
+    return ["", "Left out because a run is missing:", "", *left_out] if left_out else []
+
+
 def format_report(result: dict[str, Any]) -> str:
     """Render :func:`analyze` as Markdown."""
     lines = [
+        f"{len(result['seeds'])} seeds: {', '.join(map(str, result['seeds'])) or 'none'}.",
+        "",
         (
-            f"{len(result['seeds'])} seeds. An effect matters from {result['meaningful_food']:.3f} food, "
+            f"An effect matters from {result['meaningful_food']:.3f} food, "
             f"{MEANINGFUL_SHARE:.0%} of what a cold newborn gathers at home by age {PRIMARY_AGE}."
         ),
     ]
-    if result["incomplete_seeds"]:
-        missing = ", ".join(map(str, result["incomplete_seeds"]))
-        lines += ["", f"Missing runs, so left out of at least one primary test: seeds {missing}."]
     lines += [
         "",
         f"## Primary tests: food by age {PRIMARY_AGE}, most trained parents",
@@ -288,12 +310,13 @@ def format_report(result: dict[str, Any]) -> str:
         "| Comparison | Difference | 95% interval | p (Holm) | Result | Seeds |",
         "| --- | ---: | --- | ---: | --- | ---: |",
         *(_row(test, f"{test['pvalue_holm']:.4f}", test["verdict"]) for test in result["primary"]),
+        *_missing_lines(result["primary"]),
         "",
         "Everything below is secondary, and its intervals are not corrected for the number of comparisons.",
     ]
     for title, tests in result["secondary"].items():
         lines += ["", f"## {title}", "", "| Comparison | Difference | 95% interval | Seeds |", "| --- | ---: | --- | ---: |"]
-        lines += [_row(test) for test in tests]
+        lines += [_row(test) for test in tests] + _missing_lines(tests)
     return "\n".join(lines)
 
 

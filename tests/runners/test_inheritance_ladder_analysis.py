@@ -88,8 +88,38 @@ def test_a_seed_with_a_missing_run_is_left_out_and_listed():
     result = analysis.analyze(records)
 
     assert set(result["primary"][0]["by_seed"]) == {"1", "3"}
-    assert result["incomplete_seeds"] == [2]
-    assert "seeds 2." in analysis.format_report(result)
+    assert result["primary"][0]["missing_seeds"] == [2]
+    assert "- Full dose vs none, at home: seeds 2" in analysis.format_report(result)
+
+
+def test_seeds_left_out_of_a_secondary_comparison_are_listed_too():
+    records = [
+        row for row in _stage([1.0, 2.0, 3.0]) if not (row["host_seed"] == 2 and row["start"] == "scrambled")
+    ]
+
+    result = analysis.analyze(records)
+    report = analysis.format_report(result)
+
+    assert all(test["missing_seeds"] == [] for test in result["primary"])
+    assert "- scrambled: seeds 2" in report
+    assert "- Full dose vs a scrambled one: seeds 2" in report
+    assert "Left out" not in analysis.format_report(analysis.analyze(_stage([1.0, 2.0, 3.0])))
+
+
+def test_a_primary_test_that_cannot_run_still_counts_in_the_correction():
+    records = [row for row in _stage([1.0, 2.0, 4.0, 3.0]) if row["host_world"] == row["donor_world"]]
+
+    first, second = analysis.analyze(records)["primary"]
+
+    assert first["pvalue_holm"] == pytest.approx(2 * first["pvalue"])
+    assert math.isnan(second["pvalue_holm"])
+    assert second["verdict"] == "not enough seeds"
+
+
+def test_size_is_not_judged_without_cold_newborns():
+    records = [row for row in _stage([5.0, 6.0, 7.0, 6.0]) if row["start"] != "cold"]
+
+    assert analysis.analyze(records)["primary"][0]["verdict"] == "higher, with no cold newborns to judge its size by"
 
 
 def test_least_trained_parents_do_not_reach_the_primary_tests():
