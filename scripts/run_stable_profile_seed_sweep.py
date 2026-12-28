@@ -357,7 +357,7 @@ def _build_run(profile: str, seed: int, args: argparse.Namespace, run_dir: Path)
 
     base_config = SimulationConfig.from_centralized_config(
         environment=args.environment,
-        profile=args.profile,
+        profile=getattr(args, "profile", None),
     )
     maybe_apply_learning_positive_population(
         base_config,
