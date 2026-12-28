@@ -86,7 +86,8 @@ skill hardly mattered. These values are a starting point, and the pilot may chan
    - newborns gain less from a parent from the other world (the second primary test, from
      `analyze`),
    - food by age 50 ranks newborns by offspring at age 300, with an average rank
-     correlation of at least 0.3 (`food-check`).
+     correlation of at least 0.3 (`food-check`). Failing this one narrows what Stage 1 can
+     claim but does not stop it (below).
 2. **Stage 1, matched newborns.** 24 seeds, 11 to 34. Restore one moment once per start
    and follow the same newborn. Parents are the most and the least trained agents alive.
    Each is tested at home and in the other world: 1,536 runs of 100 steps, with `dose_0`
@@ -130,6 +131,16 @@ amount of food, and a full colony eats most of it however well it forages. In 20
 development runs, trained and untrained colonies gathered the same food per decision: the
 difference was 0.0000 on a base of 0.158, with a 95% interval of ±0.0032. Control colonies
 (`--control-arm`) still work, but no check depends on them.
+
+### If the food check fails
+
+Decided on 2026-12-28, before any runs: food by age 50 stays the primary measure. The
+write-up can then make claims about foraging only, not about reproductive success.
+
+The check may fail through noise alone. Development runs have had about half as many
+births since [#1356](https://github.com/Dooders/AgentFarm/pull/1356). Offspring by age 300
+does not become the primary measure instead, because the counts are probably too low to
+test on their own. It is still reported as a secondary measure.
 
 ## Measures
 
