@@ -352,6 +352,15 @@ class TianshouWrapper(RLAlgorithm):
         if self.replay_buffer is None:
             return
 
+        if replay_state.get("format") == "packed_ring_v1":
+            loader = getattr(self.replay_buffer, "load_ring_state", None)
+            if callable(loader):
+                loader(replay_state)
+                replay_strategy = replay_state.get("replay_strategy")
+                if replay_strategy in ("uniform", "prioritized"):
+                    self.replay_strategy = replay_strategy
+                return
+
         entries = replay_state.get("entries")
         if not isinstance(entries, list):
             return
@@ -1886,6 +1895,10 @@ class TianshouWrapper(RLAlgorithm):
                     }
                 )
             self._apply_eps_to_policy()
+
+        target_update_iter = state.get("target_update_iter")
+        if target_update_iter is not None and self.policy is not None and hasattr(self.policy, "_iter"):
+            self.policy._iter = int(target_update_iter)
 
     def train(self, batch: Any, **kwargs: Any) -> bool:
         """Train method required by ActionAlgorithm interface.

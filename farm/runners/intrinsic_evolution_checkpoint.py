@@ -1,15 +1,15 @@
 """Mid-run checkpoints for intrinsic-evolution Spot / preemptible runs.
 
-Persists a lean, reconstructible snapshot of evolutionary state so an
-interrupted run can continue from the last durable step instead of restarting
-from scratch.  Full ``Environment`` pickles are avoided (weakrefs + large
-replay buffers); instead we store chromosomes, agent vitals, optional policy
-weights with their exploration and learning rates, resources, and RNG
-bookkeeping.
+Persists a reconstructible snapshot of evolutionary state so an interrupted
+run can continue from the last durable step instead of restarting from
+scratch.  Full ``Environment`` pickles are avoided (weakrefs); instead we
+store chromosomes, agent vitals, policy weights, optimizer and packed replay
+state, observation memory, resources, and RNG bookkeeping.
 """
 
 from __future__ import annotations
 
+import copy
 import json
 import os
 import pickle
@@ -18,13 +18,16 @@ import tempfile
 from dataclasses import dataclass
 from typing import Any, Dict, List, Optional
 
+import torch
+
 from farm.core.channels import (
     BUILTIN_CHANNEL_NAMES,
+    ChannelBehavior,
     observation_channel_world_source_usable,
     resolve_observation_channels,
 )
 from farm.core.hyperparameter_chromosome import HyperparameterChromosome
-from farm.core.observations import ObservationConfig, resolve_observation_config
+from farm.core.observations import AgentObservation, ObservationConfig, resolve_observation_config
 from farm.core.policy_inheritance import _supports_extended_state
 from farm.utils.logging import get_logger
 
@@ -131,6 +134,20 @@ def _atomic_write_json(path: str, payload: Dict[str, Any]) -> None:
     _atomic_write_bytes(path, raw)
 
 
+def _as_int(value: Any, default: int = 0) -> int:
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return default
+
+
+def _as_float(value: Any, default: float = 0.0) -> float:
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return default
+
+
 def _serialize_resource(resource: Any) -> Dict[str, Any]:
     return {
         "resource_id": getattr(resource, "resource_id", None),
@@ -141,6 +158,112 @@ def _serialize_resource(resource: Any) -> Dict[str, Any]:
     }
 
 
+def _export_model_state(algorithm: Any) -> Optional[Dict[str, Any]]:
+    getter = getattr(algorithm, "get_model_state", None) if algorithm is not None else None
+    if not callable(getter):
+        return None
+    try:
+        # Epsilon decays with experience and P2 children learn at a damped
+        # rate, so neither can be rebuilt from the chromosome on resume.
+        # Optimizer state is requested when the algorithm supports it; replay
+        # is attached separately in packed ring form so checkpoints stay compact.
+        if _supports_extended_state(getter):
+            model_state = getter(include_plasticity_state=True, include_optimizer_state=True)
+        else:
+            model_state = getter()
+    except Exception as exc:
+        logger.warning(
+            "checkpoint_model_state_export_failed",
+            error=str(exc),
+        )
+        return None
+    if not isinstance(model_state, dict):
+        return None
+    policy = getattr(algorithm, "policy", None)
+    if policy is not None and hasattr(policy, "_iter"):
+        model_state["target_update_iter"] = int(policy._iter)
+    replay_buffer = getattr(algorithm, "replay_buffer", None)
+    exporter = getattr(replay_buffer, "export_ring_state", None)
+    if callable(exporter):
+        try:
+            model_state["replay_buffer_state"] = exporter()
+        except Exception as exc:
+            logger.warning(
+                "checkpoint_replay_export_failed",
+                error=str(exc),
+            )
+    return model_state
+
+
+def _serialize_observation_memory(agent: Any) -> Optional[Dict[str, Any]]:
+    getter = getattr(agent, "get_component", None)
+    if not callable(getter):
+        return None
+    perception = getter("perception")
+    observation = getattr(perception, "agent_observation", None) if perception is not None else None
+    if not isinstance(observation, AgentObservation):
+        return None
+    observation._ensure_dense_cache()
+    planes: Dict[str, Any] = {}
+    enabled = set(getattr(observation.config, "channels", None) or [])
+    for name, handler in observation.registry.get_all_handlers().items():
+        if handler.behavior != ChannelBehavior.DYNAMIC:
+            continue
+        if enabled and name not in enabled:
+            continue
+        try:
+            channel_idx = observation.registry.get_index(name)
+        except KeyError:
+            continue
+        observation._sync_channel_plane(channel_idx)
+        plane = observation.dense_cache[channel_idx].detach().cpu().numpy().copy()
+        planes[name] = plane
+    previous_pos = observation._previous_world_pos
+    return {
+        "planes": planes,
+        "previous_world_pos": tuple(previous_pos) if previous_pos is not None else None,
+        "previous_orientation": float(observation._previous_orientation or 0.0),
+    }
+
+
+def _serialize_last_observation(agent: Any) -> Optional[Any]:
+    last_observation = getattr(agent, "_last_observation", None)
+    if last_observation is None:
+        return None
+    if hasattr(last_observation, "detach"):
+        return last_observation.detach().cpu().numpy().copy()
+    return last_observation
+
+
+def _serialize_action_weights(agent: Any) -> Optional[Dict[str, float]]:
+    getter = getattr(agent, "get_action_weights", None)
+    if not callable(getter):
+        return None
+    try:
+        weights = getter()
+    except Exception:
+        return None
+    if not isinstance(weights, dict):
+        return None
+    serialized: Dict[str, float] = {}
+    for name, value in weights.items():
+        try:
+            serialized[str(name)] = float(value)
+        except (TypeError, ValueError):
+            return None
+    return serialized
+
+
+def _serialize_starvation_counter(agent: Any) -> Optional[int]:
+    getter = getattr(agent, "get_component", None)
+    if not callable(getter):
+        return None
+    resource = getter("resource")
+    if resource is None or not hasattr(resource, "starvation_counter"):
+        return None
+    return _as_int(getattr(resource, "starvation_counter", 0))
+
+
 def _serialize_agent(agent: Any) -> Dict[str, Any]:
     chromosome = getattr(agent, "hyperparameter_chromosome", None)
     chromosome_payload = chromosome.to_dict() if chromosome is not None else None
@@ -149,20 +272,7 @@ def _serialize_agent(agent: Any) -> Dict[str, Any]:
     decision_module = getattr(getattr(agent, "behavior", None), "decision_module", None)
     if decision_module is not None:
         algorithm = getattr(decision_module, "algorithm", None)
-        getter = getattr(algorithm, "get_model_state", None) if algorithm is not None else None
-        if callable(getter):
-            try:
-                # Epsilon decays with experience and P2 children learn at a damped
-                # rate, so neither can be rebuilt from the chromosome on resume.
-                model_state = (
-                    getter(include_plasticity_state=True) if _supports_extended_state(getter) else getter()
-                )
-            except Exception as exc:
-                logger.warning(
-                    "checkpoint_model_state_export_failed",
-                    agent_id=getattr(agent, "agent_id", None),
-                    error=str(exc),
-                )
+        model_state = _export_model_state(algorithm)
 
     resource_comp = getattr(agent, "resource_component", None) or getattr(agent, "resource", None)
     # Prefer public resource level accessors used across AgentCore.
@@ -176,6 +286,18 @@ def _serialize_agent(agent: Any) -> Dict[str, Any]:
     if health_value is None:
         health_value = getattr(agent, "health", None)
 
+    state = getattr(agent, "state", None)
+    inner = getattr(state, "_state", None) if state is not None else None
+    age_value = getattr(inner, "age", None) if inner is not None else getattr(state, "age", 0)
+    orientation_value = (
+        getattr(inner, "orientation", None) if inner is not None else getattr(state, "orientation", 0.0)
+    )
+    step_number_value = (
+        getattr(inner, "step_number", None) if inner is not None else getattr(state, "step_number", 0)
+    )
+    last_action = getattr(agent, "last_action_name", None)
+    if not isinstance(last_action, str):
+        last_action = None
     return {
         "agent_id": str(agent.agent_id),
         "agent_type": str(getattr(agent, "agent_type", "AgentCore")),
@@ -192,6 +314,20 @@ def _serialize_agent(agent: Any) -> Dict[str, Any]:
         "decision_is_trained": bool(getattr(decision_module, "_is_trained", False))
         if decision_module is not None
         else False,
+        "age": _as_int(age_value),
+        "birth_time": _as_int(getattr(agent, "birth_time", 0)),
+        "total_reward": _as_float(getattr(agent, "total_reward", 0.0)),
+        "orientation": _as_float(orientation_value),
+        "is_defending": bool(getattr(agent, "is_defending", False))
+        if isinstance(getattr(agent, "is_defending", False), bool)
+        else False,
+        "defense_timer": _as_int(getattr(agent, "defense_timer", 0)),
+        "step_number": _as_int(step_number_value),
+        "last_action_name": last_action,
+        "last_observation": _serialize_last_observation(agent),
+        "observation_memory": _serialize_observation_memory(agent),
+        "action_weights": _serialize_action_weights(agent),
+        "starvation_counter": _serialize_starvation_counter(agent),
     }
 
 
@@ -242,6 +378,56 @@ def _restore_rng_states(states: Dict[str, Any], policy_rng: Optional[random.Rand
         pass
 
 
+def _serialize_identity(environment: Any) -> Dict[str, Any]:
+    identity = getattr(environment, "identity", None)
+    if identity is None:
+        return {}
+    registry = getattr(identity, "_genome_id_registry", {}) or {}
+    return {
+        "agent_counter": int(getattr(identity, "_agent_counter", 0) or 0),
+        "resource_counter": int(getattr(identity, "_resource_counter", 0) or 0),
+        "genome_id_registry": {str(key): int(value) for key, value in dict(registry).items()},
+    }
+
+
+def _serialize_metrics(environment: Any) -> Optional[Dict[str, Any]]:
+    tracker = getattr(environment, "metrics_tracker", None)
+    getter = getattr(tracker, "get_cumulative_metrics", None)
+    if not callable(getter):
+        return None
+    payload = dict(getter())
+    payload["previous_total_resources"] = getattr(tracker, "previous_total_resources", 0)
+    payload["lineage_diversity"] = float(getattr(tracker, "lineage_diversity", 0.0) or 0.0)
+    return payload
+
+
+def _serialize_resource_manager(environment: Any) -> Optional[Dict[str, Any]]:
+    manager = getattr(environment, "resource_manager", None)
+    if manager is None:
+        return None
+    return {
+        "next_resource_id": int(getattr(manager, "next_resource_id", 0) or 0),
+        "regeneration_step": int(getattr(manager, "regeneration_step", 0) or 0),
+        "total_resources_consumed": float(getattr(manager, "total_resources_consumed", 0.0) or 0.0),
+        "total_resources_regenerated": float(getattr(manager, "total_resources_regenerated", 0.0) or 0.0),
+    }
+
+
+def _serialize_temporal_grids(environment: Any) -> Optional[Dict[str, Any]]:
+    grids = getattr(environment, "temporal_grids", None)
+    names = getattr(grids, "channel_names", None)
+    getter = getattr(grids, "get", None)
+    if not callable(names) or not callable(getter):
+        return None
+    payload: Dict[str, Any] = {}
+    for name in names():
+        try:
+            payload[str(name)] = getter(name).copy()
+        except Exception:
+            continue
+    return payload
+
+
 def build_checkpoint_payload(
     *,
     environment: Any,
@@ -276,6 +462,11 @@ def build_checkpoint_payload(
             else None
         ),
         "observation_channels": list(getattr(environment, "resolved_observation_channels", []) or []),
+        "identity_state": _serialize_identity(environment),
+        "metrics_state": _serialize_metrics(environment),
+        "resource_manager_state": _serialize_resource_manager(environment),
+        "temporal_grids": _serialize_temporal_grids(environment),
+        "learning_rr_cursor": int(getattr(environment, "_learning_rr_cursor", 0) or 0),
     }
 
 
@@ -334,6 +525,196 @@ def clear_checkpoint(output_dir: str) -> None:
             pass
 
 
+def _restore_agent_bookkeeping(agent: Any, raw_agent: Dict[str, Any]) -> None:
+    state = getattr(agent, "state", None)
+    inner = getattr(state, "_state", None)
+    updates: Dict[str, Any] = {}
+    if "birth_time" in raw_agent:
+        updates["birth_time"] = int(raw_agent.get("birth_time") or 0)
+    if "age" in raw_agent:
+        updates["age"] = int(raw_agent.get("age") or 0)
+    if "total_reward" in raw_agent:
+        updates["total_reward"] = float(raw_agent.get("total_reward") or 0.0)
+    if "orientation" in raw_agent:
+        updates["orientation"] = float(raw_agent.get("orientation") or 0.0)
+    if "step_number" in raw_agent:
+        updates["step_number"] = int(raw_agent.get("step_number") or 0)
+    if "is_defending" in raw_agent:
+        updates["is_defending"] = bool(raw_agent.get("is_defending"))
+    if "defense_timer" in raw_agent:
+        updates["defense_timer"] = int(raw_agent.get("defense_timer") or 0)
+    if updates and inner is not None and hasattr(inner, "model_copy"):
+        state._state = inner.model_copy(update=updates)
+    if "total_reward" in raw_agent and hasattr(agent, "total_reward"):
+        try:
+            agent.total_reward = float(raw_agent.get("total_reward") or 0.0)
+        except Exception as exc:
+            logger.debug(
+                "checkpoint_restore_total_reward_skipped",
+                agent_id=getattr(agent, "agent_id", None),
+                error=str(exc),
+                exc_info=True,
+            )
+    if "is_defending" in raw_agent:
+        try:
+            agent.is_defending = bool(raw_agent.get("is_defending"))
+        except Exception as exc:
+            logger.debug(
+                "checkpoint_restore_is_defending_skipped",
+                agent_id=getattr(agent, "agent_id", None),
+                error=str(exc),
+                exc_info=True,
+            )
+    if "defense_timer" in raw_agent:
+        try:
+            agent.defense_timer = int(raw_agent.get("defense_timer") or 0)
+        except Exception as exc:
+            logger.debug(
+                "checkpoint_restore_defense_timer_skipped",
+                agent_id=getattr(agent, "agent_id", None),
+                error=str(exc),
+                exc_info=True,
+            )
+    if "last_action_name" in raw_agent:
+        agent.last_action_name = raw_agent.get("last_action_name")
+    last_observation = raw_agent.get("last_observation")
+    if last_observation is not None:
+        try:
+            tensor = last_observation
+            if not torch.is_tensor(tensor):
+                tensor = torch.as_tensor(last_observation)
+            device = getattr(agent, "device", None)
+            if device is not None:
+                tensor = tensor.to(device=device)
+            agent._last_observation = tensor.clone()
+        except Exception:
+            agent._last_observation = last_observation
+
+
+def _restore_action_weights(agent: Any, weights: Optional[Dict[str, Any]]) -> None:
+    if not isinstance(weights, dict) or not weights:
+        return
+    actions = getattr(agent, "actions", None)
+    if not actions:
+        return
+    for action in actions:
+        if action.name in weights:
+            try:
+                action.weight = float(weights[action.name])
+            except (TypeError, ValueError):
+                continue
+
+
+def _restore_starvation_counter(agent: Any, counter: Optional[Any]) -> None:
+    if counter is None:
+        return
+    getter = getattr(agent, "get_component", None)
+    if not callable(getter):
+        return
+    resource = getter("resource")
+    if resource is None or not hasattr(resource, "starvation_counter"):
+        return
+    resource.starvation_counter = _as_int(counter)
+
+
+def _restore_observation_memory(agent: Any, memory: Optional[Dict[str, Any]]) -> None:
+    if not isinstance(memory, dict):
+        return
+    getter = getattr(agent, "get_component", None)
+    if not callable(getter):
+        return
+    perception = getter("perception")
+    observation = getattr(perception, "agent_observation", None) if perception is not None else None
+    if not isinstance(observation, AgentObservation):
+        return
+
+    observation._ensure_dense_cache()
+    planes = memory.get("planes") or {}
+    if isinstance(planes, dict):
+        for name, plane in planes.items():
+            try:
+                channel_idx = observation.registry.get_index(str(name))
+            except KeyError:
+                continue
+            tensor = plane if torch.is_tensor(plane) else torch.as_tensor(plane)
+            observation._store_dense_plane(channel_idx, tensor)
+    previous_pos = memory.get("previous_world_pos")
+    observation._previous_world_pos = tuple(previous_pos) if previous_pos is not None else None
+    observation._previous_orientation = float(memory.get("previous_orientation") or 0.0)
+
+
+def _restore_identity(environment: Any, identity_state: Optional[Dict[str, Any]]) -> None:
+    if not isinstance(identity_state, dict) or not identity_state:
+        return
+    identity = getattr(environment, "identity", None)
+    if identity is None:
+        return
+    if identity_state.get("agent_counter") is not None:
+        identity._agent_counter = int(identity_state["agent_counter"])
+    if identity_state.get("resource_counter") is not None:
+        identity._resource_counter = int(identity_state["resource_counter"])
+    registry = identity_state.get("genome_id_registry")
+    if isinstance(registry, dict) and hasattr(identity, "_genome_id_registry"):
+        identity._genome_id_registry = {str(key): int(value) for key, value in registry.items()}
+
+
+def _restore_metrics(environment: Any, metrics_state: Optional[Dict[str, Any]]) -> None:
+    if not isinstance(metrics_state, dict):
+        return
+    tracker = getattr(environment, "metrics_tracker", None)
+    cumulative = getattr(tracker, "cumulative_metrics", None)
+    if cumulative is None:
+        return
+    for field_name in (
+        "total_births",
+        "total_deaths",
+        "total_combat_encounters",
+        "total_successful_attacks",
+        "total_reproduction_attempts",
+        "total_reproduction_successes",
+    ):
+        if field_name in metrics_state:
+            setattr(cumulative, field_name, int(metrics_state[field_name] or 0))
+    for field_name in ("total_resources_shared", "total_resource_consumption"):
+        if field_name in metrics_state:
+            setattr(cumulative, field_name, float(metrics_state[field_name] or 0.0))
+    if "previous_total_resources" in metrics_state:
+        tracker.previous_total_resources = metrics_state["previous_total_resources"]
+    if "lineage_diversity" in metrics_state:
+        tracker.lineage_diversity = float(metrics_state["lineage_diversity"] or 0.0)
+
+
+def _restore_resource_manager(environment: Any, manager_state: Optional[Dict[str, Any]]) -> None:
+    if not isinstance(manager_state, dict):
+        return
+    manager = getattr(environment, "resource_manager", None)
+    if manager is None:
+        return
+    if manager_state.get("next_resource_id") is not None:
+        manager.next_resource_id = int(manager_state["next_resource_id"])
+    if manager_state.get("regeneration_step") is not None:
+        manager.regeneration_step = int(manager_state["regeneration_step"])
+    if manager_state.get("total_resources_consumed") is not None:
+        manager.total_resources_consumed = float(manager_state["total_resources_consumed"])
+    if manager_state.get("total_resources_regenerated") is not None:
+        manager.total_resources_regenerated = float(manager_state["total_resources_regenerated"])
+
+
+def _restore_temporal_grids(environment: Any, grids_state: Optional[Dict[str, Any]]) -> None:
+    if not isinstance(grids_state, dict):
+        return
+    grids = getattr(environment, "temporal_grids", None)
+    getter = getattr(grids, "get", None)
+    if not callable(getter):
+        return
+    for name, values in grids_state.items():
+        try:
+            target = getter(name)
+            target[...] = values
+        except Exception:
+            continue
+
+
 def restore_environment_from_checkpoint(
     payload: Dict[str, Any],
     *,
@@ -345,8 +726,9 @@ def restore_environment_from_checkpoint(
     """Rebuild a runnable ``Environment`` from a checkpoint payload.
 
     Creates a fresh environment (new DB handle), restores resources and agents
-    with saved chromosomes / optional policy weights, and rebinds spatial
-    indexes.  Replay buffers are not restored.
+    with saved chromosomes, policy / optimizer / packed replay state, and
+    observation memory, then rebinds spatial indexes.  Older checkpoints that
+    omit the newer keys still restore with the previous lean behavior.
     """
     from farm.core.agent.config.component_configs import AgentComponentConfig
     from farm.core.agent.factory import AgentFactory
@@ -502,7 +884,7 @@ def restore_environment_from_checkpoint(
             agent_id=str(raw_agent["agent_id"]),
             position=tuple(raw_agent["position"]),
             initial_resources=float(raw_agent.get("resources", 0.0)),
-            config=agent_config,
+            config=copy.deepcopy(agent_config),
             environment=environment,
             agent_type=str(raw_agent.get("agent_type", "AgentCore")),
         )
@@ -523,6 +905,8 @@ def restore_environment_from_checkpoint(
             combat_comp = agent.get_component("combat")
             if combat_comp is not None and hasattr(combat_comp, "health"):
                 combat_comp.health = float(raw_agent["health"])
+        _restore_agent_bookkeeping(agent, raw_agent)
+        _restore_starvation_counter(agent, raw_agent.get("starvation_counter"))
 
         chromosome_data = raw_agent.get("chromosome")
         if chromosome_data is not None:
@@ -532,6 +916,11 @@ def restore_environment_from_checkpoint(
             # loading saved model state so the architecture matches.
             from farm.core.initial_diversity import _apply_chromosome_to_agent
             _apply_chromosome_to_agent(agent, chromosome)
+            # Applying a chromosome rebuilds genes from rounded config fields
+            # (batch_size, target_update_freq, ...). Keep the exact saved values
+            # so resumed gene statistics match the uninterrupted run.
+            agent.hyperparameter_chromosome = chromosome
+        _restore_action_weights(agent, raw_agent.get("action_weights"))
 
         decision_module = getattr(getattr(agent, "behavior", None), "decision_module", None)
         model_state = raw_agent.get("model_state")
@@ -550,6 +939,7 @@ def restore_environment_from_checkpoint(
                     )
 
         environment.add_agent(agent, flush_immediately=False, defer_spatial_update=True)
+        _restore_observation_memory(agent, raw_agent.get("observation_memory"))
 
     # Rebuild spatial indexes / alive sets after bulk add.
     if getattr(environment, "spatial_index", None) is not None:
@@ -573,8 +963,13 @@ def restore_environment_from_checkpoint(
         identity = environment.identity
         if getattr(identity, "_agent_counter", 0) < n_restored:
             identity._agent_counter = n_restored
+    _restore_identity(environment, payload.get("identity_state"))
+    _restore_metrics(environment, payload.get("metrics_state"))
+    _restore_resource_manager(environment, payload.get("resource_manager_state"))
+    _restore_temporal_grids(environment, payload.get("temporal_grids"))
 
     environment.time = int(payload.get("environment_time", payload.get("logical_step", 0)))
+    environment._learning_rr_cursor = int(payload.get("learning_rr_cursor", 0) or 0)
     _restore_rng_states(payload.get("rng") or {}, policy_rng)
 
     # Detach DB after restore. Checkpoint fidelity is chromosomes / vitals /

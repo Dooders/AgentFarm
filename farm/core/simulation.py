@@ -446,7 +446,7 @@ def run_simulation(
                 parsed_max_learning_updates = 0
             max_learning_updates_per_step = parsed_max_learning_updates
             environment.defer_learning_training = defer_learning_training
-            round_robin_cursor = 0
+            round_robin_cursor = int(getattr(environment, "_learning_rr_cursor", 0) or 0)
 
             disable_tqdm = (
                 os.environ.get("CI", "").lower() in ("true", "1")
@@ -487,6 +487,7 @@ def run_simulation(
                         rr_cursor=round_robin_cursor,
                     )
                     round_robin_cursor += updates_run
+                environment._learning_rr_cursor = round_robin_cursor
 
                 if environment.db is not None:
                     data_logger = environment.db.logger
@@ -702,6 +703,7 @@ def run_simulation(
             )
         environment.defer_learning_training = defer_learning_training
         round_robin_cursor = 0
+        environment._learning_rr_cursor = 0
 
         # Main simulation loop
         # Disable tqdm progress bar in CI environments to avoid output interference
@@ -752,6 +754,7 @@ def run_simulation(
                     rr_cursor=round_robin_cursor,
                 )
                 round_robin_cursor += updates_run
+            environment._learning_rr_cursor = round_robin_cursor
 
             # Flush buffered DB writes on a time-based schedule rather than
             # every step.  Buffer-size-based flushing is already handled
