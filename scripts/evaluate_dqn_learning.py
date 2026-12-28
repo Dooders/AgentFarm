@@ -275,6 +275,18 @@ def installed_arm(arm: str, recorder: ArmRecorder) -> Iterator[ArmRecorder]:
     if arm not in KNOWN_ARMS:
         raise ValueError(f"unknown arm {arm!r}; expected one of {KNOWN_ARMS}")
     previous = _RECORDER
+    # Put back what was installed on entry, not the module's ``_ORIG_*`` names:
+    # tests replace those, and the replacement would stay on the class for good.
+    replaced = [
+        (owner, name, getattr(owner, name))
+        for owner, name in (
+            (DecisionModule, "decide_action"),
+            (DecisionModule, "train_if_ready"),
+            (DecisionModule, "__init__"),
+            (TianshouWrapper, "store_experience"),
+            (TianshouWrapper, "train_on_batch"),
+        )
+    ]
     _RECORDER = recorder
     DecisionModule.decide_action = _patched_decide  # type: ignore[assignment]
     DecisionModule.train_if_ready = _patched_train_if_ready  # type: ignore[assignment]
@@ -284,11 +296,8 @@ def installed_arm(arm: str, recorder: ArmRecorder) -> Iterator[ArmRecorder]:
     try:
         yield recorder
     finally:
-        DecisionModule.decide_action = _ORIG_DECIDE  # type: ignore[assignment]
-        DecisionModule.train_if_ready = _ORIG_TRAIN  # type: ignore[assignment]
-        DecisionModule.__init__ = _ORIG_INIT  # type: ignore[assignment]
-        TianshouWrapper.store_experience = _ORIG_STORE  # type: ignore[assignment]
-        TianshouWrapper.train_on_batch = _ORIG_TRAIN_BATCH  # type: ignore[assignment]
+        for owner, name, original in replaced:
+            setattr(owner, name, original)
         _RECORDER = previous
 
 

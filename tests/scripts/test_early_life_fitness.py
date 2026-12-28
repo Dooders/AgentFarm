@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import os
 import sqlite3
 import sys
@@ -38,6 +39,7 @@ from scripts.analyze_early_life_fitness import (  # noqa: E402
     _resolve_treatment_arms,
     _summarize_ecology,
     _verdict,
+    food_offspring_pairs,
 )
 
 
@@ -208,6 +210,64 @@ class TestExtractRunEarlyLife(unittest.TestCase):
     def test_no_offspring_returns_none(self):
         # With a warmup past every birth, there are no offspring.
         self.assertIsNone(_extract_run_early_life(self.db_path, warmup=100, ages=[3]))
+
+
+class TestFoodAndOffspring(unittest.TestCase):
+    """Food and offspring count every newborn, including the ones that died."""
+
+    def setUp(self):
+        self._tmp = TemporaryDirectory()
+        self.db_path = Path(self._tmp.name) / "simulation_sim_test.db"
+        _build_db(self.db_path)
+        con = sqlite3.connect(str(self.db_path))
+        con.execute("ALTER TABLE agent_actions ADD COLUMN action_type TEXT")
+        con.execute("ALTER TABLE agent_actions ADD COLUMN details TEXT")
+        con.executemany(
+            "INSERT INTO agent_actions (agent_id, step_number, action_type, details) VALUES (?, ?, ?, ?)",
+            [
+                # Born at 3, so step 4 is A's first and step 8 its fifth.
+                ("A", 4, "gather", json.dumps({"amount_gathered": 3})),
+                ("A", 8, "gather", json.dumps({"amount_gathered": 2})),
+                ("A", 9, "gather", json.dumps({"amount_gathered": 1})),
+                ("A", 5, "gather", json.dumps({"gathering_range": 6})),
+                ("A", 6, "move", json.dumps({"amount_gathered": 99})),
+                ("A", 7, "gather", None),
+                # Dies at 6 and keeps what it gathered.
+                ("B", 5, "gather", json.dumps({"amount_gathered": 1})),
+            ],
+        )
+        con.execute("INSERT INTO agents VALUES ('A1', 7, NULL, 'A:1')")
+        con.execute("INSERT INTO agents VALUES ('A2', 12, NULL, 'A:2')")
+        con.commit()
+        con.close()
+
+    def tearDown(self):
+        self._tmp.cleanup()
+
+    def test_dead_newborns_are_counted(self):
+        data = _extract_run_early_life(self.db_path, warmup=2, ages=[5])
+        age5 = data["per_age"][5]
+        # A, B, A1 and A2 could all reach age 5: food 5, 1, 0 and 0.
+        self.assertEqual(age5["n_uncensored"], 4.0)
+        self.assertAlmostEqual(age5["food_by_age"], 6.0 / 4)
+        # Only A1 was born within A's first 5 steps.
+        self.assertAlmostEqual(age5["offspring_by_age"], 1.0 / 4)
+
+    def test_food_is_missing_without_action_details(self):
+        plain = Path(self._tmp.name) / "plain.db"
+        _build_db(plain)
+        data = _extract_run_early_life(plain, warmup=2, ages=[3])
+        self.assertTrue(math.isnan(data["per_age"][3]["food_by_age"]))
+        self.assertEqual(data["per_age"][3]["offspring_by_age"], 0.0)
+        self.assertEqual(food_offspring_pairs(plain), [])
+
+    def test_pairs_leave_out_newborns_the_run_was_too_short_for(self):
+        pairs = food_offspring_pairs(self.db_path, food_age=5, offspring_age=10)
+        # A and B, then A1 (born 7). A2 (born 12) and C (born 18) are too late.
+        self.assertEqual(sorted(pairs), [(0.0, 0.0), (1.0, 0.0), (5.0, 2.0)])
+        # The longer of the two ages decides, whichever it is.
+        swapped = food_offspring_pairs(self.db_path, food_age=10, offspring_age=5)
+        self.assertEqual(sorted(swapped), [(0.0, 0.0), (1.0, 0.0), (6.0, 1.0)])
 
 
 class TestMultiArmHelpers(unittest.TestCase):

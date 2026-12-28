@@ -42,9 +42,11 @@ from farm.core.policy_inheritance import (
     P3_REPLAY_BUFFER_LIMIT,
     P4_BLEND_ALPHA,
     P4_FITNESS_GATE_MIN_RESOURCES,
+    capture_birth_policy,
 )
 from farm.core.simulation import run_simulation
 from farm.provenance.preregistration import effective_environment_seed, record_preregistration
+from farm.runners.cohort_runner import CONTROL_ARM_NAMES, _apply_control_arm
 from farm.runners.gene_trajectory_logger import GeneTrajectoryLogger, VALID_SCALERS
 from farm.runners.intrinsic_evolution_checkpoint import (
     build_checkpoint_payload,
@@ -62,7 +64,10 @@ logger = get_logger(__name__)
 CoparentStrategy = Literal["nearest_alive_same_type", "random_alive_same_type"]
 SelectionPressurePreset = Literal["none", "low", "medium", "high"]
 InitialConditionsProfileName = Literal["stable", "stress", "exploratory", "legacy"]
-InheritanceMode = Literal["baldwinian", "lamarckian", "p2", "p3", "p4"]
+InheritanceMode = Literal["baldwinian", "lamarckian", "p2", "p3", "p4", "dose"]
+
+# One JSON row per birth, written when the policy sets ``log_births``.
+BIRTH_LOG_FILENAME = "births.jsonl"
 
 # ── Selection-pressure preset definitions ─────────────────────────────────────
 # Each preset maps to a ReproductionPressureConfig with sensible defaults that
@@ -506,6 +511,8 @@ class IntrinsicEvolutionPolicy:
             the parent, and weights are blended as
             ``θ_child = α·θ_parent + (1−α)·θ_init`` to bound local-niche
             lock-in.
+            ``"dose"`` starts the child from its parent's birth network plus
+            ``warmstart_dose`` of what the parent has learned since (#1330).
         warmstart_plasticity_damping: P2 damping factor in ``(0, 1]`` applied
             to the child's inherited learning rate and exploration rate.
         warmstart_replay_buffer_limit: P3 cap (>= 1) on the number of replay
@@ -521,6 +528,19 @@ class IntrinsicEvolutionPolicy:
             child's ``epsilon_decay`` and ``epsilon_min`` genes still apply
             from there. ``None`` (default) leaves each mode's own starting
             value. Founders are not affected.
+        warmstart_dose: Share of the parent's learning passed on in ``"dose"``
+            mode, in ``[0, 1]``. 0 gives the parent's birth network and 1 its
+            current one.
+        warmstart_scramble: In ``"dose"`` mode, shuffle the learned change
+            within each weight tensor before applying it. A control that moves
+            the child as far from the birth network without passing on what was
+            learned.
+        track_birth_policy: Keep a copy of every agent's birth network, and save
+            it in checkpoints. Always on in ``"dose"`` mode. Turn it on in other
+            modes when a later run will need the parents' birth networks. Costs
+            one network per living agent.
+        log_births: Write one row per birth to ``births.jsonl``: child, parent,
+            how the child started, and the parent's age and training updates.
     """
 
     enabled: bool = True
@@ -545,6 +565,10 @@ class IntrinsicEvolutionPolicy:
     warmstart_blend_alpha: float = P4_BLEND_ALPHA
     warmstart_fitness_gate_min_resources: float = P4_FITNESS_GATE_MIN_RESOURCES
     newborn_epsilon: Optional[float] = None
+    warmstart_dose: float = 1.0
+    warmstart_scramble: bool = False
+    track_birth_policy: bool = False
+    log_births: bool = False
     reproduction_pressure: ReproductionPressureConfig = field(
         default_factory=ReproductionPressureConfig
     )
@@ -571,9 +595,9 @@ class IntrinsicEvolutionPolicy:
             raise ValueError(
                 "coparent_strategy must be 'nearest_alive_same_type' or 'random_alive_same_type'."
             )
-        if self.inheritance_mode not in ("baldwinian", "lamarckian", "p2", "p3", "p4"):
+        if self.inheritance_mode not in ("baldwinian", "lamarckian", "p2", "p3", "p4", "dose"):
             raise ValueError(
-                "inheritance_mode must be one of 'baldwinian', 'lamarckian', 'p2', 'p3', 'p4'."
+                "inheritance_mode must be one of 'baldwinian', 'lamarckian', 'p2', 'p3', 'p4', 'dose'."
             )
         if not 0.0 < self.warmstart_plasticity_damping <= 1.0:
             raise ValueError(
@@ -589,10 +613,17 @@ class IntrinsicEvolutionPolicy:
             )
         if self.newborn_epsilon is not None and not 0.0 <= self.newborn_epsilon <= 1.0:
             raise ValueError("newborn_epsilon must be between 0 and 1 when set.")
+        if not 0.0 <= self.warmstart_dose <= 1.0:
+            raise ValueError("warmstart_dose must be between 0 and 1.")
         # Derive reproduction_pressure from the selection_pressure preset/scale when set.
         if self.selection_pressure is not None:
             derived = _preset_or_scale_to_pressure_config(self.selection_pressure)
             object.__setattr__(self, "reproduction_pressure", derived)
+
+    @property
+    def tracks_birth_policy(self) -> bool:
+        """Whether agents keep a copy of the network they started life with."""
+        return self.track_birth_policy or self.inheritance_mode == "dose"
 
 
 @dataclass(frozen=True)
@@ -651,6 +682,13 @@ class IntrinsicEvolutionExperimentConfig:
     gene-trajectory logger.  Defaults to ``enabled=False``; set
     ``SpeciationConfig(enabled=True, ...)`` to emit speciation indices and
     cluster-lineage records into the run's output directory.
+
+    ``keep_checkpoint`` saves a checkpoint of the last step and leaves it in
+    ``output_dir`` when the run finishes, so other runs can start from it. By
+    default the checkpoint is deleted on completion.
+
+    ``control_arm`` replaces every agent's policy with a control: ``"random"``
+    picks actions uniformly and ``"no_learning"`` never trains.
     """
 
     num_steps: int = 2000
@@ -665,8 +703,12 @@ class IntrinsicEvolutionExperimentConfig:
     output_dir: Optional[str] = None
     seed: Optional[int] = None
     resume: bool = False
+    keep_checkpoint: bool = False
+    control_arm: Optional[str] = None
 
     def __post_init__(self) -> None:
+        if self.control_arm is not None and self.control_arm not in CONTROL_ARM_NAMES:
+            raise ValueError(f"control_arm must be one of {list(CONTROL_ARM_NAMES)} or None; got {self.control_arm!r}.")
         if self.num_steps < 1:
             raise ValueError("num_steps must be at least 1.")
         if self.snapshot_interval < 1:
@@ -735,6 +777,7 @@ class IntrinsicEvolutionExperiment:
                 "install_default_initial_diversity": self.config.install_default_initial_diversity,
                 "policy": asdict(self.config.policy),
                 "initial_conditions": asdict(self.config.initial_conditions),
+                "control_arm": self.config.control_arm,
             },
         )
         rng = random.Random(seed)
@@ -842,6 +885,10 @@ class IntrinsicEvolutionExperiment:
                 fixed_genes=policy.fixed_genes,
             )
 
+        if policy.log_births and self.config.output_dir:
+            # Births after the checkpoint happen again in a resumed run.
+            _reset_birth_log(self.config.output_dir, keep_before_step=resume_start_step)
+
         latest_step = resume_start_step
         latest_population = 0
         latest_gene_statistics: Dict[str, Dict[str, float]] = {}
@@ -880,11 +927,18 @@ class IntrinsicEvolutionExperiment:
                 _agent_telemetry_key(a) for a in resume_environment.alive_agent_objects
             }
             latest_population = len(resume_environment.alive_agent_objects)
+            if self.config.control_arm is not None:
+                _install_control_arm(resume_environment, self.config.control_arm, simulation_seed or 0)
 
         def _write_checkpoint(environment: Any, logical_step: int) -> None:
             if not self.config.output_dir or logical_step <= 0:
                 return
-            if logical_step % checkpoint_interval != 0 and not stop_requested["value"]:
+            is_kept_final_step = self.config.keep_checkpoint and logical_step == total_sim_steps
+            if (
+                logical_step % checkpoint_interval != 0
+                and not stop_requested["value"]
+                and not is_kept_final_step
+            ):
                 return
             try:
                 gene_logger.flush()
@@ -1014,6 +1068,11 @@ class IntrinsicEvolutionExperiment:
             environment.intrinsic_evolution_policy = policy
             environment.intrinsic_evolution_rng = rng
             environment.inheritance_telemetry = InheritanceTelemetry()
+            if policy.tracks_birth_policy:
+                for agent in environment.alive_agent_objects:
+                    capture_birth_policy(agent)
+            if self.config.control_arm is not None:
+                _install_control_arm(environment, self.config.control_arm, simulation_seed or 0)
             # Initial diversity seeding now happens inside run_simulation
             # before this hook fires; capture the metrics so they can be
             # included in the persisted experiment metadata.
@@ -1032,6 +1091,8 @@ class IntrinsicEvolutionExperiment:
         def _on_step_end(environment: Any, step: int) -> None:
             nonlocal prev_agent_ids
             logical_step = step + 1
+            if policy.log_births and self.config.output_dir:
+                _append_births(self.config.output_dir, environment.inheritance_telemetry.drain_births())
             extra = _compute_step_telemetry(environment, prev_agent_ids)
             alive_agents = list(environment.alive_agent_objects)
             prev_agent_ids = {_agent_telemetry_key(a) for a in alive_agents}
@@ -1107,7 +1168,7 @@ class IntrinsicEvolutionExperiment:
             resolved_initial_conditions=resolved_ic,
             inheritance_metrics=latest_inheritance_metrics,
         )
-        if self.config.output_dir:
+        if self.config.output_dir and not self.config.keep_checkpoint:
             clear_checkpoint(self.config.output_dir)
         logger.info(
             "intrinsic_evolution_completed",
@@ -1154,9 +1215,52 @@ class IntrinsicEvolutionExperiment:
             ),
             "speciation": self.config.speciation.to_dict(),
             "seed": self.config.seed,
+            "control_arm": self.config.control_arm,
         }
         with open(metadata_path, "w", encoding="utf-8") as handle:
             json.dump(payload, handle, indent=2)
+
+
+def _install_control_arm(environment: Any, arm: str, seed: int) -> None:
+    """Put every agent under ``arm``, including each newborn as it joins.
+
+    The end of the step would be too late for a newborn. One that inherited its
+    parent's experience can train in the step it is born.
+    """
+    add_agent = environment.add_agent
+
+    def _add_controlled_agent(*args: Any, **kwargs: Any) -> None:
+        add_agent(*args, **kwargs)
+        _apply_control_arm(environment, arm, seed)
+
+    environment.add_agent = _add_controlled_agent
+    _apply_control_arm(environment, arm, seed)
+
+
+def _append_births(output_dir: str, rows: List[Dict[str, Any]]) -> None:
+    """Append birth rows to the run's birth log."""
+    if not rows:
+        return
+    with open(os.path.join(output_dir, BIRTH_LOG_FILENAME), "a", encoding="utf-8") as handle:
+        handle.writelines(json.dumps(row) + "\n" for row in rows)
+
+
+def _reset_birth_log(output_dir: str, *, keep_before_step: int) -> None:
+    """Drop logged births from ``keep_before_step`` onwards (all of them at 0)."""
+    path = os.path.join(output_dir, BIRTH_LOG_FILENAME)
+    kept: List[str] = []
+    if keep_before_step > 0 and os.path.isfile(path):
+        with open(path, encoding="utf-8") as handle:
+            for line in handle:
+                try:
+                    row = json.loads(line)
+                except json.JSONDecodeError:
+                    # The run stopped partway through writing this line.
+                    continue
+                if row["step"] < keep_before_step:
+                    kept.append(line)
+    with open(path, "w", encoding="utf-8") as handle:
+        handle.writelines(kept)
 
 
 def _serialize_policy(policy: IntrinsicEvolutionPolicy) -> Dict[str, Any]:

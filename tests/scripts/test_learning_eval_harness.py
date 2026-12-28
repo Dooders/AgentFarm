@@ -258,6 +258,17 @@ def test_failed_train_on_batch_does_not_count_as_learning():
         harness._ORIG_TRAIN_BATCH = original
 
 
+def test_installed_arm_puts_back_the_real_methods(monkeypatch):
+    names = ("store_experience", "train_on_batch")
+    before = [getattr(TianshouWrapper, name) for name in names]
+    monkeypatch.setattr(harness, "_ORIG_TRAIN_BATCH", lambda *_args, **_kwargs: {"loss": 0.0})
+
+    with installed_arm("learning", ArmRecorder(arm="learning")):
+        assert TianshouWrapper.train_on_batch is not before[1]
+
+    assert [getattr(TianshouWrapper, name) for name in names] == before
+
+
 def test_successful_train_on_batch_counts_gradient_step():
     recorder = ArmRecorder(arm="learning")
     original = harness._ORIG_TRAIN_BATCH

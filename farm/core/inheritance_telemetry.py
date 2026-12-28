@@ -14,7 +14,7 @@ from __future__ import annotations
 
 from collections import Counter
 from dataclasses import dataclass, field
-from typing import Any, Dict, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 from farm.core.policy_inheritance import WARMSTART_REASON_GATE_NOT_CLEARED
 
@@ -53,6 +53,10 @@ class InheritanceTelemetry:
     in total and by the Q-network rather than an exploration draw. Inherited
     weights can only affect the greedy ones. Every birth counts, including
     those during a runner's warmup.
+
+    ``births`` holds one row per birth until the runner collects it with
+    :meth:`drain_births`. It stays empty unless the run's policy sets
+    ``log_births``, and is not part of :meth:`to_dict`.
     """
 
     warmstart_applied: int = 0
@@ -63,6 +67,15 @@ class InheritanceTelemetry:
     decide_action_failure_reasons: Counter = field(default_factory=Counter)
     newborn_decisions: Counter = field(default_factory=Counter)
     newborn_greedy_decisions: Counter = field(default_factory=Counter)
+    births: List[Dict[str, Any]] = field(default_factory=list)
+
+    def record_birth(self, row: Dict[str, Any]) -> None:
+        self.births.append(row)
+
+    def drain_births(self) -> List[Dict[str, Any]]:
+        """Return the births recorded since the last call, and forget them."""
+        rows, self.births = self.births, []
+        return rows
 
     def record_applied(self) -> None:
         self.warmstart_applied += 1

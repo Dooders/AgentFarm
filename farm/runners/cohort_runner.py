@@ -703,6 +703,11 @@ def _disable_learning(agent: Any) -> None:
         decision_module, "_control_learning_disabled", False
     ):
         decision_module.train_if_ready = lambda: False
+        # An agent's last update, made as it dies, skips train_if_ready and
+        # checks this flag instead.
+        algorithm = getattr(decision_module, "algorithm", None)
+        if algorithm is not None:
+            algorithm.training_enabled = False
         decision_module._control_learning_disabled = True
 
 

@@ -35,6 +35,16 @@ This script touches two unrelated reward columns; do not conflate them.
   (the fraction of early actions that returned a positive value), which is a
   coarse "how often did an action avoid a negative outcome" readout.
 
+Both depend on each agent's reward genes, which mutate. Two arms can differ in
+reward because their genes drifted apart, with no difference in behavior.
+
+Food and offspring
+------------------
+``food_by_age`` and ``offspring_by_age`` do not depend on genes. They count every
+newborn that could have reached age N: one that died early keeps the food and the
+offspring it had. Food comes from the ``amount_gathered`` logged with each gather
+action, so it is reported as missing for databases without action details.
+
 Cohort caveat
 -------------
 The RL-reward readouts (``rl_reward_at_age``, ``resource_at_age``,
@@ -104,6 +114,8 @@ METRIC_LABELS: Dict[str, str] = {
     "rl_reward_at_age": "net RL reward at age N (resource+health+survival delta)",
     "decision_success_rate": "positive-reward action fraction (first N steps)",
     "resource_at_age": "resource level at age N",
+    "food_by_age": "food gathered by age N (all newborns)",
+    "offspring_by_age": "offspring by age N (all newborns)",
     "parent_reward_gap": "|offspring - parent| RL-reward gap (lower = closer)",
 }
 
@@ -301,6 +313,68 @@ def _parent_of(genome_id: Optional[str]) -> Optional[str]:
     return parsed.parent_ids[0]
 
 
+def _read_gathered_food(cur: sqlite3.Cursor) -> Optional[Dict[str, List[Tuple[int, float]]]]:
+    """Return each agent's ``(step, amount)`` gathers, or ``None`` if not logged."""
+    columns = {row[1] for row in cur.execute("PRAGMA table_info(agent_actions)")}
+    if not {"action_type", "details"} <= columns:
+        return None
+    gathered: Dict[str, List[Tuple[int, float]]] = defaultdict(list)
+    for agent_id, step, details in cur.execute(
+        "SELECT agent_id, step_number, details FROM agent_actions "
+        "WHERE action_type = 'gather' AND details IS NOT NULL"
+    ):
+        amount = json.loads(details).get("amount_gathered")
+        if amount:
+            gathered[agent_id].append((int(step), float(amount)))
+    return gathered
+
+
+def _food_by_age(gathers: Sequence[Tuple[int, float]], birth: int, age: int) -> float:
+    """Sum the food gathered in the first ``age`` steps of life.
+
+    An agent born during step ``birth`` first acts in the next one.
+    """
+    return sum(amount for step, amount in gathers if birth < step <= birth + age)
+
+
+def _offspring_by_age(child_births: Sequence[int], birth: int, age: int) -> float:
+    """Count the children born in the first ``age`` steps of life."""
+    return float(sum(1 for step in child_births if birth < step <= birth + age))
+
+
+def food_offspring_pairs(
+    db_path: Path, *, warmup: int = 0, food_age: int = 50, offspring_age: int = 300
+) -> List[Tuple[float, float]]:
+    """Pair each newborn's early food with its later number of offspring.
+
+    Includes every offspring born after ``warmup`` and early enough to reach both
+    ages before the run ended, whether or not it lived that long.
+    """
+    con = sqlite3.connect(str(db_path))
+    try:
+        cur = con.cursor()
+        last_step = cur.execute("SELECT MAX(step_number) FROM agent_states").fetchone()[0]
+        gathered = _read_gathered_food(cur)
+        agents = cur.execute("SELECT agent_id, birth_time, genome_id FROM agents").fetchall()
+    finally:
+        con.close()
+    if last_step is None or gathered is None:
+        return []
+    child_births: Dict[str, List[int]] = defaultdict(list)
+    for _, birth, genome_id in agents:
+        parent_id = _parent_of(genome_id)
+        if parent_id is not None:
+            child_births[parent_id].append(int(birth))
+    return [
+        (
+            _food_by_age(gathered.get(agent_id, ()), int(birth), food_age),
+            _offspring_by_age(child_births.get(agent_id, ()), int(birth), offspring_age),
+        )
+        for agent_id, birth, _ in agents
+        if int(birth) > warmup and int(birth) + max(food_age, offspring_age) <= int(last_step)
+    ]
+
+
 def _extract_run_early_life(
     db_path: Path, warmup: int, ages: Sequence[int]
 ) -> Optional[Dict[str, Any]]:
@@ -349,8 +423,15 @@ def _extract_run_early_life(
         ):
             if reward is not None:
                 actions[agent_id].append((int(step), float(reward)))
+
+        gathered = _read_gathered_food(cur)
     finally:
         con.close()
+
+    child_births: Dict[str, List[int]] = defaultdict(list)
+    for birth, _death, parent_id in agents.values():
+        if parent_id is not None:
+            child_births[parent_id].append(birth)
 
     per_age: Dict[int, Dict[str, float]] = {}
     reward_by_age: Dict[int, List[float]] = defaultdict(list)
@@ -361,6 +442,8 @@ def _extract_run_early_life(
         resource_vals: List[float] = []
         success_vals: List[float] = []
         parent_gap_vals: List[float] = []
+        food_vals: List[float] = []
+        offspring_vals: List[float] = []
 
         for aid, (birth, death, parent_id) in offspring.items():
             # Right-censoring: only count offspring that *could* reach age N
@@ -370,6 +453,9 @@ def _extract_run_early_life(
             lifespan = (death if death is not None else last_step) - birth
             reached = lifespan >= age
             survived.append(1.0 if reached else 0.0)
+            offspring_vals.append(_offspring_by_age(child_births.get(aid, ()), birth, age))
+            if gathered is not None:
+                food_vals.append(_food_by_age(gathered.get(aid, ()), birth, age))
 
             agent_states = states.get(aid, {})
             snap = agent_states.get(birth + age)
@@ -408,6 +494,8 @@ def _extract_run_early_life(
             "resource_at_age": _mean(resource_vals),
             "decision_success_rate": _mean(success_vals),
             "parent_reward_gap": _mean(parent_gap_vals),
+            "food_by_age": _mean(food_vals),
+            "offspring_by_age": _mean(offspring_vals),
         }
 
     # RL-reward-vs-age and survival-vs-age curves (pooled offspring) for the

@@ -1,5 +1,9 @@
 # Baldwinian vs Lamarckian A/B (Issue #849)
 
+> **Superseded.** The planned re-run of this protocol is replaced by the
+> [Inheritance dose ladder](inheritance_dose_ladder.md), which turns the arms into one
+> dose and scores food instead of training reward. The scripts below still work.
+
 This protocol runs matched intrinsic-evolution sweeps under two inheritance
 modes to quantify when Lamarckian warm-starting is worth potential stability
 costs.

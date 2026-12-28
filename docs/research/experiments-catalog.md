@@ -33,6 +33,7 @@ runs.
   - [Design and reference](experiments/intrinsic_evolution/intrinsic_evolution.md)
   - [10,000-step results](experiments/intrinsic_evolution/RESULTS.md)
   - [Stable profile comparison](experiments/intrinsic_evolution/stable_profile_comparison.md)
+  - [Inheritance dose ladder](experiments/intrinsic_evolution/inheritance_dose_ladder.md)
   - [Analysis summary](experiments/intrinsic_evolution/analysis/analysis_summary.md)
 
 ### Intrinsic Evolution Thresholds
