@@ -3,8 +3,10 @@
 When does a newborn do better by starting from what its parent learned?
 
 This protocol replaces the five-arm re-run in
-[Baldwinian vs Lamarckian A/B](inheritance_mode_ab.md). It is a design with working
-code. No runs have been made yet.
+[Baldwinian vs Lamarckian A/B](inheritance_mode_ab.md). The pilot ran on 2026-12-28, and
+its results are on
+[#1271](https://github.com/Dooders/AgentFarm/issues/1271#issuecomment-8165071112).
+Stage 1 has not started.
 
 Issues: [#1330](https://github.com/Dooders/AgentFarm/issues/1330) (the dose),
 [#1271](https://github.com/Dooders/AgentFarm/issues/1271) (the re-run it replaces)
@@ -88,11 +90,11 @@ skill hardly mattered. These values are a starting point, and the pilot may chan
    - food by age 50 ranks newborns by offspring at age 300, with an average rank
      correlation of at least 0.3 (`food-check`). Failing this one narrows what Stage 1 can
      claim but does not stop it (below).
-2. **Stage 1, matched newborns.** 24 seeds, 11 to 34. Restore one moment once per start
+2. **Stage 1, matched newborns.** 30 seeds, 11 to 40. Restore one moment once per start
    and follow the same newborn. Parents are the most and the least trained agents alive.
-   Each is tested at home and in the other world: 1,536 runs of 100 steps, with `dose_0`
-   and `dose_1` run on to 300. The three starts the primary tests need are then repeated
-   as many times as the pilot says, at 288 runs of 50 steps for each repeat.
+   Each is tested at home and in the other world: 1,920 runs of 100 steps, with `dose_0`
+   and `dose_1` run on to 300. The three pilot starts are then run 10 times each, at 360
+   runs of 50 steps for each repeat. [After the pilot](#after-the-pilot) says why.
 3. **Stage 2, living colonies.** Each birth draws its start at random. Needs code that
    does not exist yet.
 4. **Stage 3, evolved dose.** The dose becomes a gene. Needs code that does not exist
@@ -122,8 +124,8 @@ seeds. It fails in two cases:
   clear evidence (a one-sided 5% test). In simulations it wrongly failed 7% of pilots or
   fewer when 20 repeats were enough.
 
-If it passes, it says how many repeats each primary test needs. Stage 1 uses the larger
-number, up to 20.
+If it passes, it says how many repeats each primary test needs. The plan was for Stage 1 to
+use the larger number, up to 20. That changed [after the pilot](#after-the-pilot).
 
 This replaces a check that learning colonies gather more food than `random` and
 `no_learning` ones. A colony's food total cannot show skill here. Each world grows a fixed
@@ -141,6 +143,34 @@ The check may fail through noise alone. Development runs have had about half as 
 births since [#1356](https://github.com/Dooders/AgentFarm/pull/1356). Offspring by age 300
 does not become the primary measure instead, because the counts are probably too low to
 test on their own. It is still reported as a secondary measure.
+
+### After the pilot
+
+Decided on 2026-12-28, after seeing the pilot and before any Stage 1 run.
+
+- **30 seeds with 10 repeats, not 24 with 20.** Colonies differ far more than expected, and
+  repeats cannot average that out. Both plans take about 650,000 simulated steps, but more
+  seeds find slightly smaller differences:
+
+  | Primary test | 24 seeds, 20 repeats | 30 seeds, 10 repeats | Seen in the pilot |
+  | --- | ---: | ---: | ---: |
+  | 1. Full dose vs none, at home | 44% | 41% | 96% |
+  | 2. Gain at home vs in the other world | 57% | 54% | 29% |
+
+  These are the smallest differences each plan would usually find, as a share of a cold
+  newborn's food. They are estimates from six seeds.
+- **The first primary test is the main result.** The second is still run and reported, and
+  Holm correction still covers both. It will probably stay unclear, because finding a
+  difference the size of the pilot's would take about 100 seeds. If it does, the write-up
+  makes no claim about whether inherited learning depends on the world it came from.
+- **Stage 1 goes ahead with one pilot check unclear.** The pilot could not tell whether
+  newborns gain less from a parent from the other world. That was meant to pass first. It
+  is the second primary test, so it no longer decides whether Stage 1 runs.
+- **No small-effect claims.** Stage 1 is unlikely to find a 10% effect or to rule one out.
+  If the first test is unclear, it is reported as unclear.
+- **The size is fixed.** No seeds or repeats are added once Stage 1 results have been seen.
+- **The network stays as it is.** 4x4 pooling
+  ([#1327](https://github.com/Dooders/AgentFarm/issues/1327)) stays off.
 
 ## Measures
 
@@ -195,7 +225,7 @@ python scripts/run_inheritance_ladder.py analyze \
 
 Stage 1 has its own directory and seeds, and skips the two checks. Run `newborns` twice
 into the same directory: once with no options after `--seeds`, for every start and parent,
-then with the options above and the number of repeats from the pilot.
+then with the options above, including `--repeats 10`.
 
 Add `--dry-run` to list the runs first. `newborns` skips runs it has already recorded, so
 raising `--repeats` later adds only the new ones. Seeds can run side by side.
@@ -216,11 +246,16 @@ offspring and training updates at ages 10, 25, 50, 100 and 300.
 - Luck may still hide a small effect. One newborn gathers only about 7 or 8 food in 50
   steps, a few pieces at a time. If gathers arrive independently, 24 seeds tested once
   would usually find only a difference of about a third, and finding 10% would take about
-  9 to 12 repeats. That is an estimate, not a measurement. The pilot measures it.
+  9 to 12 repeats. That estimate was too hopeful. The pilot found that colonies differ far
+  more than it assumed, so more than 20 repeats would be needed.
 - Repeats only average out luck after birth. How much colonies and their parents differ
   can only be averaged out with more seeds.
 - Moving picks a random direction, so agents can learn when to move but not where. There
   may be little skill to pass on. The pilot is there to find out.
+- Agents act in the order they joined, so a newborn acts after everyone already alive and
+  gets a late pick of the food. This is the same for every start, so it does not favor one
+  over another, but it may lower what all of them gather.
+  [#1089](https://github.com/Dooders/AgentFarm/issues/1089) would make the order random.
 - Stage 1 adds one child to a settled colony. It does not show what happens when every
   child inherits.
 - Runs in a matched set share their random state at birth and drift apart once the
