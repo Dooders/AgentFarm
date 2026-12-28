@@ -17,11 +17,11 @@ from __future__ import annotations
 
 import argparse
 import copy
+import ctypes
 import gc
 import json
 import math
 import os
-import resource
 import sys
 import tempfile
 import time
@@ -30,6 +30,11 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
+
+try:
+    import resource
+except ImportError:  # Windows has no resource module
+    resource = None  # type: ignore[assignment]
 
 import numpy as np
 
@@ -109,6 +114,32 @@ def action_share(indices: Sequence[int], n_actions: int, names: Sequence[str]) -
     return {names[i]: float(counts[i] / total) for i in range(min(n_actions, len(names)))}
 
 
+def _windows_rss_mb() -> float:
+    """Return current Windows working-set size in MiB."""
+
+    class PROCESS_MEMORY_COUNTERS(ctypes.Structure):
+        _fields_ = [
+            ("cb", ctypes.c_ulong),
+            ("PageFaultCount", ctypes.c_ulong),
+            ("PeakWorkingSetSize", ctypes.c_size_t),
+            ("WorkingSetSize", ctypes.c_size_t),
+            ("QuotaPeakPagedPoolUsage", ctypes.c_size_t),
+            ("QuotaPagedPoolUsage", ctypes.c_size_t),
+            ("QuotaPeakNonPagedPoolUsage", ctypes.c_size_t),
+            ("QuotaNonPagedPoolUsage", ctypes.c_size_t),
+            ("PagefileUsage", ctypes.c_size_t),
+            ("PeakPagefileUsage", ctypes.c_size_t),
+        ]
+
+    counters = PROCESS_MEMORY_COUNTERS()
+    counters.cb = ctypes.sizeof(PROCESS_MEMORY_COUNTERS)
+    handle = ctypes.windll.kernel32.GetCurrentProcess()
+    ok = ctypes.windll.psapi.GetProcessMemoryInfo(handle, ctypes.byref(counters), counters.cb)
+    if not ok:
+        return 0.0
+    return float(counters.WorkingSetSize) / (1024.0 * 1024.0)
+
+
 def current_rss_mb() -> float:
     """Return current resident set size in MiB."""
     try:
@@ -118,11 +149,15 @@ def current_rss_mb() -> float:
                     return float(line.split()[1]) / 1024.0
     except OSError:
         pass
-    usage = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
-    # Linux reports KiB; macOS reports bytes.
-    if sys.platform == "darwin":
-        return float(usage) / (1024.0 * 1024.0)
-    return float(usage) / 1024.0
+    if resource is not None:
+        usage = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+        # Linux reports KiB; macOS reports bytes.
+        if sys.platform == "darwin":
+            return float(usage) / (1024.0 * 1024.0)
+        return float(usage) / 1024.0
+    if sys.platform == "win32":
+        return _windows_rss_mb()
+    return 0.0
 
 
 def _q_values(module: DecisionModule, state: Any) -> np.ndarray:
