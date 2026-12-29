@@ -37,6 +37,7 @@ can be stopped and restarted, and different seeds can run side by side. Raising
 from __future__ import annotations
 
 import argparse
+import gc
 import json
 import math
 import os
@@ -115,6 +116,8 @@ def run_colonies(args: argparse.Namespace) -> int:
             )
             result = run_donor_colony(settings, target)
             print(f"{target}: {result.final_population} agents after {result.num_steps_completed} steps")
+            # A finished world and its agents point at each other, so only a collection frees them.
+            gc.collect()
     return 1 if unfinished else 0
 
 
@@ -174,6 +177,7 @@ def run_newborns(args: argparse.Namespace) -> int:
             repeat=item["repeat"],
         )
         append_record(output, record)
+        gc.collect()  # Free this run's world before the next one is loaded.
         print(
             f"{output.name}: {item['donor_world']} parent in {item['host_world']}, "
             f"{item['start']}, repeat {item['repeat']}",

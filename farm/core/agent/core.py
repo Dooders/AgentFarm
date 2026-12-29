@@ -974,7 +974,9 @@ class AgentCore:
 
         fields: Dict[str, Any] = {
             "module_type": getattr(config, "algorithm_type", None),
-            "module_id": str(id(algorithm)),
+            # Each agent has its own learner. A memory address would be reused by
+            # later agents once this one is freed.
+            "module_id": self.agent_id,
             "action_taken_mapped": action.name,
         }
         if action_taken is not None:

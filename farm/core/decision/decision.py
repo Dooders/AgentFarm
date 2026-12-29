@@ -26,6 +26,7 @@ from farm.core.action import registry_action_index
 from farm.core.decision.config import DecisionConfig, refuse_unsupported_algorithm
 from farm.core.decision.shape_utils import batch_observation
 from farm.utils.logging import get_logger
+from farm.utils.weak_reference import weak_reference
 
 logger = get_logger(__name__)
 
@@ -146,6 +147,19 @@ class DecisionModule:
     # supplied it via ``algorithm_params``.  This activates the
     # Chromosome A ``ensemble_size`` gene end-to-end.
     _ENSEMBLE_ALGORITHM_TYPES = frozenset({"random_forest", "gradient_boost"})
+
+    @property
+    def agent(self) -> Optional["AgentCore"]:
+        """The agent this module decides for, or ``None`` once it has been freed.
+
+        Held weakly, for the same reason as ``AgentComponent.core``: the agent
+        owns this module.
+        """
+        return self._agent_ref()
+
+    @agent.setter
+    def agent(self, agent: "AgentCore") -> None:
+        self._agent_ref = weak_reference(agent)
 
     def _initialize_algorithm(self):
         """Initialize the decision algorithm based on configuration."""
@@ -676,7 +690,7 @@ class DecisionModule:
                                 action_type=action_type_for_log,
                                 reward=reward,
                                 module_type=self.config.algorithm_type,
-                                module_id=str(id(self.algorithm)),
+                                module_id=self.agent_id,
                                 action_taken=full_action_index,
                                 action_taken_mapped=action_taken_mapped,
                             )
