@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import ast
 import json
+import pkgutil
 from pathlib import Path
 
 import pytest
@@ -204,16 +205,22 @@ def test_the_report_says_when_runs_do_not_match(tmp_path):
     assert "The runs differ" in script.build_report(tmp_path)
 
 
+def _replaced_functions() -> dict[str, object]:
+    """Return every engine function the profiler swaps out while it watches."""
+    names = [f"{module}:{qualname}" for _part, module, qualname in script.BOUNDARIES]
+    names += ["farm.core.environment:Environment.begin_agent_step", f"{script.EXPERIMENT_MODULE}:run_simulation"]
+    names += [f"{script.LADDER_MODULE}:{name}" for name in ("run_simulation", *script.PHASES)]
+    return {name: pkgutil.resolve_name(name) for name in names}
+
+
 def test_watching_a_real_colony_changes_nothing(tmp_path, monkeypatch):
     pytest.importorskip("torch")
     pytest.importorskip("tianshou")
-    from farm.core.agent.core import AgentCore
-    from farm.core.environment import Environment
     from farm.runners import inheritance_ladder as ladder
 
     # Well-fed founders breed within a few steps, so a short colony has births.
     monkeypatch.setattr(ladder, "FOUNDER_FOOD", 40)
-    before = [dict(vars(owner)) for owner in (AgentCore, Environment, ladder)]
+    before = _replaced_functions()
     out, colony = tmp_path / "out", tmp_path / "colony"
     grow = ["colony", "--world", "patchy", "--seed", "11", "--steps", "48", "--environment", "testing"]
     grow += ["--founders", "6", "--max-population", "10", "--out", str(out)]
@@ -234,7 +241,7 @@ def test_watching_a_real_colony_changes_nothing(tmp_path, monkeypatch):
     assert sum(map(sum, split["parts"].values())) == pytest.approx(sum(split["step_seconds"]), rel=1e-3)
     assert len(newborn["step_seconds"]) == 3
     assert set(newborn["phases"]) == set(script.PHASES)
-    assert before == [dict(vars(owner)) for owner in (AgentCore, Environment, ladder)]
+    assert _replaced_functions() == before
     assert "### Newborn, patchy, seed 11" in script.build_report(out)
 
 
