@@ -84,6 +84,20 @@ def test_a_newborns_food_counts_from_the_step_after_its_birth(tmp_path):
     assert (record["births"], record["world"], record["seed"]) == ("mixed", "patchy", 7)
     assert [record["food_gathered"][step] for step in (99, 100, 101, 399)] == [0.0, 50.0, 1.0, 8.0]
     assert record["food_left"][:2] == [100.0, 101.0]
+    assert record["reached_cap"] is False
+
+
+def test_a_cap_blocked_birth_is_kept_after_the_population_falls(tmp_path):
+    folder = _colony(tmp_path / "colony", [_birth("a", "founder", 5)], population=[5] * STEPS)
+    con = sqlite3.connect(str(folder / "simulation_sim_1.db"))
+    details = json.dumps({"current_population": 48, "max_population": 48})
+    con.execute("INSERT INTO agent_actions VALUES ('founder', 20, 'reproduce', ?)", (details,))
+    con.commit()
+    con.close()
+
+    record = score_colony(folder)
+    assert max(record["population"]) < record["max_population"]
+    assert record["reached_cap"] is True
 
 
 def test_births_in_a_row_restart_after_a_cold_one(tmp_path):
@@ -367,6 +381,17 @@ def test_a_good_trial_passes_and_reports_what_the_main_run_needs():
     assert "| 30 | 65% |" in report
     assert "| 40 | 84% |" in report
     assert "| patchy | 83% | the colony gains nothing |" in report
+
+
+def test_dead_cold_colonies_do_not_lower_the_gathering_share():
+    records = _trial_run()
+    for record in records:
+        if record["births"] == "cold" and record["world"] == "patchy" and record["seed"] == 8:
+            record["population"] = [0] * record["num_steps"]
+            record["food_gathered"] = [0.0] * record["num_steps"]
+    passed, report = analysis.check_trial(records)
+    assert passed
+    assert "| patchy | 83% | the colony gains nothing |" in report
     assert "| mixed patchy seed 7 | 2 | 2 | 1 |" in report
 
 
@@ -396,6 +421,11 @@ def test_each_trial_check_can_fail():
     def _reaches_the_cap(records):
         _pick(records, "full")["population"][50] = 96
 
+    def _hits_the_cap_within_a_step(records):
+        colony = _pick(records, "full")
+        colony["population"][50] = 95
+        colony["reached_cap"] = True
+
     def _food_piles_up(records):
         for seed in (7, 8):
             _pick(records, "copied", "spread", seed)["food_left"][-500:] = [175.0] * 500
@@ -406,6 +436,7 @@ def test_each_trial_check_can_fail():
     assert _failures(_all_inherit) == "**Failed: Coin flip.**"
     assert _failures(_one_kind) == "**Failed: Births.**"
     assert _failures(_reaches_the_cap) == "**Failed: Cap.**"
+    assert _failures(_hits_the_cap_within_a_step) == "**Failed: Cap.**"
     assert _failures(_food_piles_up) == "**Failed: Food left in the world.**"
     assert _failures(_one_is_missing) == "**Failed: Every colony is here.**"
     assert analysis.check_trial([]) == (False, "No colonies to check.")

@@ -115,7 +115,7 @@ export OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 NUMEXPR_NUM_TH
 WORK="${WORK:-/opt/ladder}"
 REPO="$WORK/AgentFarm"
 OUT="$WORK/out"
-mkdir -p "$OUT/logs" "$OUT/newborns" "$OUT/colonies/patchy" "$OUT/colonies/spread" "$WORK/colonies"
+mkdir -p "$OUT/logs" "$OUT/newborns" "$OUT/colonies/patchy" "$OUT/colonies/spread" "$WORK/colonies" "$WORK/stage1_match"
 
 say() { echo "$(date -u +%H:%M:%S) $*" | tee -a "$OUT/status.txt"; }
 upload() { gcloud storage rsync "$OUT" "$STORE" --recursive >/dev/null 2>&1; }
@@ -196,8 +196,10 @@ run_colony() {  # run_colony BIRTHS WORLD SEED: grow it, score it, then free its
   rm -rf "$folder"
 }
 match_stage_1() {  # match_stage_1 WORLD SEED: does this commit still grow Stage 1's colony?
-  local folder="$WORK/colonies/cold/$1/seed_$2" theirs="$WORK/stage1_$1_$2.jsonl" result
-  grow cold "$1" "$2" 3000 48 || return 1
+  # Keep this colony out of colonies/cold, which a trial seed override can also use.
+  local folder="$WORK/stage1_match/$1/seed_$2" theirs="$WORK/stage1_$1_$2.jsonl" result
+  "$PY" "$LADDER" colonies --births cold --output-dir "$WORK/stage1_match" --worlds "$1" --seeds "$2" \
+    --num-steps 3000 --max-population 48 --no-checkpoint --restart-unfinished || return 1
   if ! gcloud storage cp "$STAGE_1/colonies/$1/seed_$2/births.jsonl" "$theirs" >/dev/null 2>&1; then
     result="not compared, because Stage 1's birth log could not be read"
   elif cmp -s "$folder/births.jsonl" "$theirs"; then
@@ -276,7 +278,9 @@ warnings=$(cat "$OUT"/logs/*.log | grep -c "Training failed")
 [ "$warnings" -gt 0 ] && say "WARNING $warnings training steps failed. See the logs"
 if [ "$RUN" = stage2-trial ]; then
   cat "$OUT"/stage1_match_*.txt >"$OUT/stage1_match.txt" 2>/dev/null
-  grep -qE "DIFFERENT|not compared" "$OUT/stage1_match.txt" && say "WARNING no match with Stage 1. See stage1_match.txt"
+  if grep -qE "DIFFERENT|not compared" "$OUT/stage1_match.txt"; then
+    finish "FAILED Stage 1 birth logs did not match. See stage1_match.txt"
+  fi
 fi
 # No results until everything is in, so nobody sees them before a re-run.
 [ -n "$bad" ] && finish "FAILED $unit $bad. Not analyzed. See their logs"
@@ -315,8 +319,20 @@ start() {
   if [[ "$RUN" == stage2 ]]; then
     echo "What the trial found:"
     # Only the checks, which come before the first heading.
-    if ! gcloud storage cat "$TRIAL/trial_check.txt" 2>/dev/null | awk '/^## / { rest = 1 } !rest' | grep .; then
+    local trial_checks stage1_match
+    trial_checks="$(gcloud storage cat "$TRIAL/trial_check.txt" 2>/dev/null | awk '/^## / { rest = 1 } !rest' || true)"
+    stage1_match="$(gcloud storage cat "$TRIAL/stage1_match.txt" 2>/dev/null || true)"
+    if [[ -z "$trial_checks" ]]; then
       echo "Nothing yet. Run stage2-trial first, because it decides whether this run can go ahead."
+      return 1
+    fi
+    echo "$trial_checks"
+    if ! grep -q '^\*\*All checks pass\.\*\*' <<<"$trial_checks"; then
+      echo "The trial did not pass, so the main run cannot go ahead."
+      return 1
+    fi
+    if [[ "$(grep -c 'the same births as in Stage 1' <<<"$stage1_match")" -ne 2 ]]; then
+      echo "Stage 1 birth logs did not match, so the main run cannot go ahead."
       return 1
     fi
   fi
