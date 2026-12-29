@@ -36,6 +36,21 @@ Baseline packaged release at `0.1.0`. Detailed history is captured in the dated 
 
 ### 2026-12-29
 
+#### Added
+
+- **Dose ladder Stage 2 can run** — `scripts/run_inheritance_ladder.py colonies`
+  takes `--births cold|mixed|full|copied`, `score` turns a finished colony into
+  one small file, `trial-check` judges the trial and `analyze-colonies` runs the
+  protocol's tests. `scripts/ladder_cpu_run.sh` has two new runs for Google Cloud,
+  `stage2-trial` and `stage2` (#1384). Default runs are unchanged.
+
+#### Fixed
+
+- **The ladder's cloud script used one CPU** — it asked `nproc` how many seeds to
+  run together, and `nproc` follows `OMP_NUM_THREADS=1`. It now uses
+  `nproc --all`. The large runs also default to `n2-standard-32`, because the
+  project's C4 quota is too small for the old default.
+
 #### Docs
 
 - **July inheritance ladder superseded** — Stage 1 of the inheritance dose

@@ -5,14 +5,19 @@ from __future__ import annotations
 import json
 import random
 import shutil
+from dataclasses import replace
+from itertools import combinations
 from pathlib import Path
 
+import numpy as np
 import pytest
 import torch
 
 from farm.core.decision.decision import TIANSHOU_AVAILABLE
+from farm.core.policy_inheritance import draws_cold_birth
 from farm.runners import inheritance_ladder as ladder
 from farm.runners.inheritance_ladder import (
+    BIRTH_RULES,
     LADDER_WORLDS,
     LEAST_TRAINED,
     MOST_TRAINED,
@@ -29,10 +34,12 @@ from farm.runners.inheritance_ladder import (
     select_donors,
     write_colony_config,
 )
+from farm.runners.inheritance_ladder_colonies import score_colony
 from farm.runners.intrinsic_evolution_checkpoint import load_checkpoint_payload, restore_environment_from_checkpoint
 from farm.runners.intrinsic_evolution_experiment import (
     BIRTH_LOG_FILENAME,
     IntrinsicEvolutionExperimentConfig,
+    IntrinsicEvolutionPolicy,
     _append_births,
     _reset_birth_log,
 )
@@ -166,6 +173,38 @@ def test_settings_reject_unknown_worlds_and_impossible_sizes():
         _settings("patchy", founders=11)
     with pytest.raises(ValueError, match="control_arm must be one of"):
         IntrinsicEvolutionExperimentConfig(control_arm="asleep")
+    with pytest.raises(ValueError, match="births must be one of"):
+        _settings("patchy", births="warm")
+
+
+def test_cold_colonies_keep_the_policy_that_stage_1_ran_with():
+    assert ColonySettings("patchy", 11).build_policy() == IntrinsicEvolutionPolicy(
+        mutation_rate=0.0,
+        mutation_scale=0.0,
+        selection_pressure="none",
+        inheritance_mode="baldwinian",
+        newborn_epsilon=0.2,
+        track_birth_policy=True,
+        log_births=True,
+        seed=11,
+    )
+
+
+def test_a_colony_saved_before_birth_rules_is_a_cold_one(tmp_path):
+    _settings("patchy").write(tmp_path)
+    path = tmp_path / ladder.COLONY_FILENAME
+    saved = json.loads(path.read_text(encoding="utf-8"))
+    del saved["births"]
+    path.write_text(json.dumps(saved), encoding="utf-8")
+
+    assert ColonySettings.read(tmp_path).births == "cold"
+
+
+def test_newborns_are_not_tested_in_colonies_that_inherit(monkeypatch, tmp_path):
+    monkeypatch.setattr(ladder, "_load_colony", lambda _folder: (_settings("patchy", births="mixed"), {}))
+
+    with pytest.raises(ValueError, match="every other birth starts cold"):
+        run_newborn(tmp_path, tmp_path, MOST_TRAINED, "cold")
 
 
 def _record(agent_id: str, updates: int, *, birth_policy: bool = True) -> dict:
@@ -524,3 +563,127 @@ def test_a_start_that_cannot_be_applied_is_an_error(monkeypatch, colonies):
     monkeypatch.setattr(ladder, "build_agent_from_record", _forget_the_birth_network)
     with pytest.raises(RuntimeError, match="no_birth_policy"):
         run_newborn(colonies["patchy"], colonies["patchy"], MOST_TRAINED, "dose_1", steps=1)
+
+
+def _give_birth(colony: Path, births: str, scratch: Path) -> dict:
+    """Restore a colony under a birth rule and have its most trained agent breed once."""
+    settings = replace(ColonySettings.read(colony), births=births)
+    payload = load_checkpoint_payload(str(colony))
+    config = read_colony_config(colony)
+    config.population.max_population = 50  # Leave room for the child.
+    environment = restore_environment_from_checkpoint(
+        payload, config=config, path=str(scratch), policy=settings.build_policy(), policy_rng=random.Random(SEED)
+    )
+    parent_id = select_donors(payload)[MOST_TRAINED]["agent_id"]
+    parent = next(agent for agent in environment.alive_agent_objects if agent.agent_id == parent_id)
+    parent.get_component("resource").add(100)
+    # Not the colony's own seed: that would build its first founder's network again.
+    ladder._seed_everything(SEED + 1)
+
+    assert parent.reproduce() is True
+
+    (birth,) = environment.inheritance_telemetry.drain_births()
+    child = next(agent for agent in environment.alive_agent_objects if agent.agent_id == birth["child_id"])
+    return {
+        "birth": birth,
+        "child": _online_weights(child),
+        "parent_now": _online_weights(parent),
+        "parent_at_birth": parent.birth_policy_state,
+        "child_at_birth": child.birth_policy_state,
+        "luck": (
+            random.getstate(),
+            np.random.get_state()[1].tolist(),
+            torch.get_rng_state().tolist(),
+            environment.intrinsic_evolution_rng.getstate(),
+        ),
+    }
+
+
+def _same(first: dict[str, torch.Tensor], second: dict[str, torch.Tensor]) -> bool:
+    return all(torch.equal(first[key], second[key]) for key in second)
+
+
+@requires_tianshou
+@pytest.mark.ml
+def test_every_agent_of_a_cold_colony_starts_with_a_network_of_its_own(colonies):
+    for colony in colonies.values():
+        networks = [agent["birth_policy_state"] for agent in load_checkpoint_payload(str(colony))["agents"]]
+
+        assert len(networks) > 1
+        assert not any(_same(first, second) for first, second in combinations(networks, 2))
+
+
+@requires_tianshou
+@pytest.mark.ml
+def test_each_birth_rule_gives_the_network_it_names(colonies, tmp_path):
+    born = {rule: _give_birth(colonies["patchy"], rule, tmp_path / rule) for rule in BIRTH_RULES}
+
+    for case in born.values():
+        assert not _same(case["parent_now"], case["parent_at_birth"]), "the parent must have learned something"
+        assert _same(case["child"], case["child_at_birth"])
+    assert _same(born["full"]["child"], born["full"]["parent_now"])
+    assert _same(born["copied"]["child"], born["copied"]["parent_at_birth"])
+    assert not _same(born["cold"]["child"], born["cold"]["parent_now"])
+    assert not _same(born["cold"]["child"], born["cold"]["parent_at_birth"])
+
+    # The log holds the start each child got, not the colony's setting.
+    logged = {rule: tuple(case["birth"][name] for name in ("mode", "dose", "outcome")) for rule, case in born.items()}
+    assert logged["cold"] == ("baldwinian", None, "cold")
+    assert logged["full"] == ("dose", 1.0, "applied")
+    assert logged["copied"] == ("dose", 0.0, "applied")
+    drew = "cold" if draws_cold_birth(0.5, SEED, born["mixed"]["birth"]["child_id"]) else "full"
+    assert logged["mixed"] == logged[drew]
+    assert _same(born["mixed"]["child"], born[drew]["child"])
+
+
+@requires_tianshou
+@pytest.mark.ml
+def test_every_birth_rule_uses_up_the_same_random_numbers(colonies, tmp_path):
+    luck = [_give_birth(colonies["patchy"], rule, tmp_path / rule)["luck"] for rule in BIRTH_RULES]
+
+    assert all(state == luck[0] for state in luck)
+
+
+@requires_tianshou
+@pytest.mark.ml
+def test_a_mixed_colony_repeats_exactly_and_is_scored_as_it_was_lived(monkeypatch, tmp_path):
+    from farm.runners import intrinsic_evolution_experiment as experiment_module
+
+    monkeypatch.setattr(ladder, "FOUNDER_FOOD", 40)
+    run_simulation = experiment_module.run_simulation
+    lived = {}
+
+    def _watch(*args, **kwargs):
+        on_step_end = kwargs["on_step_end"]
+        population, food_left, food_at_10 = [], [], {}
+        lived.update(population=population, food_left=food_left, food_at_10=food_at_10)
+
+        def _on_step_end(environment, step):
+            on_step_end(environment, step)
+            alive = list(environment.alive_agent_objects)
+            population.append(len(alive))
+            food_left.append(sum(node.amount for node in environment.resources))
+            for agent in alive:
+                if step == agent.birth_time + 10:
+                    food_at_10[agent.agent_id] = agent.food_gathered
+
+        return run_simulation(*args, **{**kwargs, "on_step_end": _on_step_end})
+
+    monkeypatch.setattr(experiment_module, "run_simulation", _watch)
+    settings = _settings("spread", births="mixed", max_population=30)
+    records = []
+    for name in ("first", "second"):
+        run_donor_colony(settings, tmp_path / name)
+        records.append(score_colony(tmp_path / name))
+
+    record = records[0]
+    assert record == records[1]
+    assert record["births"] == "mixed"
+    assert record["newborns"], "well-fed founders should have bred"
+    for newborn in record["newborns"]:
+        assert newborn["start"] == ("cold" if draws_cold_birth(0.5, SEED, newborn["id"]) else "full")
+    assert record["population"] == lived["population"]
+    assert record["food_left"] == pytest.approx(lived["food_left"], abs=1e-3)
+    followed = {row["id"]: row["food"]["10"] for row in record["newborns"] if row["id"] in lived["food_at_10"]}
+    assert followed, "some newborns should have lived to age 10"
+    assert followed == pytest.approx({child: lived["food_at_10"][child] for child in followed}, abs=1e-3)

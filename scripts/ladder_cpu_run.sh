@@ -2,7 +2,7 @@
 # Run the inheritance dose ladder on one CPU-only machine in Google Cloud.
 #
 # Use it from Cloud Shell, which is already signed in. It needs no other file from the
-# repository. RUN is stage1 or pilot:
+# repository. RUN is stage2-trial, stage2, stage1 or pilot:
 #
 #   bash ladder_cpu_run.sh check RUN     # is there enough CPU quota? Costs nothing
 #   bash ladder_cpu_run.sh start RUN     # asks first, then starts the machine
@@ -10,8 +10,16 @@
 #   bash ladder_cpu_run.sh results RUN   # download everything, then delete the machine
 #   bash ladder_cpu_run.sh stop RUN      # delete the machine now
 #
-#   stage1   seeds 11 to 40, every start and parent, plus 10 repeats of the pilot starts
-#   pilot    seeds 1 to 6, 10 repeats. Already done once, on commit 96ff357
+#   stage2-trial   seeds 7 to 10 under all four birth rules. Has to pass before stage2
+#   stage2         seeds 41 to 80 under all four birth rules
+#   stage1         seeds 11 to 40, every start and parent, plus 10 repeats of the pilot
+#                  starts. Already done once, on commit 565c957
+#   pilot          seeds 1 to 6, 10 repeats. Already done once, on commit 96ff357
+#
+# Both Stage 2 runs need COMMIT, the full commit recorded on #1384. What the trial decides
+# can be set the same way, with SEEDS, STEPS, CAP and MAX_HOURS. For example:
+#
+#   COMMIT=0123... STEPS=6000 bash ladder_cpu_run.sh start stage2-trial
 #
 # Guide: docs/guides/gcp-spot-vm-sweep.md
 # Protocol: docs/research/experiments/intrinsic_evolution/inheritance_dose_ladder.md
@@ -24,24 +32,33 @@ set -euo pipefail
 
 ACTION="${1:-}"
 RUN="${2:-}"
-usage() { sed -n '2,17p' "$0"; exit 1; }
+usage() { sed -n '2,/^# Guide/p' "$0" | sed '$d'; exit 1; }
+# The project may use only 24 C4 CPUs, so the large runs use an N2. Stage 1 ran on one too.
 case "$RUN" in
-  stage1) SEEDS="$(seq -s ' ' 11 40)"; default_machine=c4-standard-32; default_hours=8; DISK=200GB; PER_SEED=184 ;;
+  stage2-trial) SEEDS="${SEEDS:-7 8 9 10}"; default_machine=n2-standard-32; default_hours=5; DISK=200GB ;;
+  stage2) SEEDS="${SEEDS:-$(seq -s ' ' 41 80)}"; default_machine=n2-standard-32; default_hours=12; DISK=200GB ;;
+  stage1) SEEDS="$(seq -s ' ' 11 40)"; default_machine=n2-standard-32; default_hours=8; DISK=200GB; PER_SEED=184 ;;
   pilot) SEEDS="1 2 3 4 5 6"; default_machine=c4-standard-8; default_hours=4; DISK=100GB; PER_SEED=120 ;;
   *) usage ;;
 esac
+STEPS="${STEPS:-4000}"   # Stage 2 only, like CAP
+CAP="${CAP:-96}"
 
 PROJECT="${PROJECT:-agent-farm-experiments}"
 ZONE="${ZONE:-us-central1-a}"
 MACHINE="${MACHINE:-$default_machine}"
 MAX_HOURS="${MAX_HOURS:-$default_hours}"
-COMMIT="${COMMIT:-565c9574473fe6d1c0acf9acb0a100ac10f0c871}"   # recorded for Stage 1 on #1271
+case "$RUN" in
+  stage2*) COMMIT="${COMMIT:-}" ;;   # recorded on #1384 before each run, so there is no default
+  *) COMMIT="${COMMIT:-565c9574473fe6d1c0acf9acb0a100ac10f0c871}" ;;   # recorded for Stage 1 on #1271
+esac
 
 REGION="${ZONE%-*}"
 VCPUS="${MACHINE##*-}"
 VM="ladder-cpu-$RUN"
 BUCKET="gs://${PROJECT}-ladder-cpu"
 STORE="$BUCKET/$RUN"
+TRIAL="$BUCKET/stage2-trial"
 # C4 machines only take the newer Hyperdisk. Older series such as N2 use the usual disk.
 case "$MACHINE" in c4*) DISK_TYPE=hyperdisk-balanced ;; *) DISK_TYPE=pd-balanced ;; esac
 
@@ -82,9 +99,13 @@ write_startup_script() {  # everything below runs on the machine, as root
 #!/usr/bin/env bash
 RUN="$RUN"
 STORE="$STORE"
+TRIAL="$TRIAL"
+STAGE_1="$BUCKET/stage1"
 COMMIT="$COMMIT"
 SEEDS="$SEEDS"
-PER_SEED="$PER_SEED"
+PER_SEED="${PER_SEED:-}"
+STEPS="$STEPS"
+CAP="$CAP"
 EOF
   cat <<'EOF'
 set -uo pipefail
@@ -142,6 +163,13 @@ cd "$REPO" || finish "FAILED no repository"
 for _ in $(seq 20); do upload && break; sleep "${RETRY:-30}"; done
 upload || finish "FAILED cannot write to $STORE"
 
+if [ "$RUN" = stage2 ]; then
+  # The analysis reads the trial to tell whether colonies had room to gain. Get it now, so that
+  # a problem with it stops the run at the start and not after the last colony.
+  mkdir -p "$WORK/trial"
+  gcloud storage cp "$TRIAL/scores/*.json" "$WORK/trial/" >/dev/null 2>&1 || finish "FAILED cannot read $TRIAL/scores"
+fi
+
 PY="$WORK/venv/bin/python"
 LADDER="$REPO/scripts/run_inheritance_ladder.py"
 { git rev-parse HEAD; lscpu; free -g; "$PY" -m pip freeze; } >"$OUT/environment.txt" 2>&1
@@ -154,60 +182,147 @@ run_seed() {
   if [ "$RUN" = stage1 ]; then newborns "$1" || return 1; fi
   newborns "$1" --starts cold dose_0 dose_1 --donors most_trained --steps 50 --long-starts --repeats 10
 }
-total=$(( PER_SEED * $(wc -w <<<"$SEEDS") ))
+grow() {  # grow BIRTHS WORLD SEED STEPS CAP: one Stage 2 colony, in its birth rule's own directory
+  "$PY" "$LADDER" colonies --births "$1" --output-dir "$WORK/colonies/$1" --worlds "$2" --seeds "$3" \
+    --num-steps "$4" --max-population "$5" --no-checkpoint --restart-unfinished
+}
+run_colony() {  # run_colony BIRTHS WORLD SEED: grow it, score it, then free its disk space
+  local folder="$WORK/colonies/$1/$2/seed_$3" saved="$OUT/colonies/$1/$2/seed_$3"
+  grow "$1" "$2" "$3" "$STEPS" "$CAP" || return 1
+  mkdir -p "$saved" && cp "$folder"/{ladder_colony.json,ladder_config.json,births.jsonl} "$saved/" || return 1
+  "$PY" "$LADDER" score --colonies "$folder" --output-dir "$OUT/scores" || return 1
+  # Hundreds of databases might not fit on the disk. A colony that could not be scored is
+  # kept, so the retry only has to score it.
+  rm -rf "$folder"
+}
+match_stage_1() {  # match_stage_1 WORLD SEED: does this commit still grow Stage 1's colony?
+  local folder="$WORK/colonies/cold/$1/seed_$2" theirs="$WORK/stage1_$1_$2.jsonl" result
+  grow cold "$1" "$2" 3000 48 || return 1
+  if ! gcloud storage cp "$STAGE_1/colonies/$1/seed_$2/births.jsonl" "$theirs" >/dev/null 2>&1; then
+    result="not compared, because Stage 1's birth log could not be read"
+  elif cmp -s "$folder/births.jsonl" "$theirs"; then
+    result="the same births as in Stage 1"
+  else
+    # The same seed also grows another colony on another type of CPU, so rule that out first.
+    result="DIFFERENT births from Stage 1. Compare the CPU in both environment.txt files"
+  fi
+  echo "$1 seed $2: $result" >"$OUT/stage1_match_$1.txt"
+  rm -rf "$folder"
+}
+# What runs side by side: whole seeds, or in Stage 2 single colonies named BIRTHS-WORLD-SEED.
+case "$RUN" in
+  stage2*)
+    unit=colonies; counted=colonies; tasks=""
+    for seed in $SEEDS; do for world in patchy spread; do for births in cold mixed full copied; do
+      tasks+="$births-$world-$seed "
+    done; done; done
+    total=$(wc -w <<<"$tasks")
+    # Seed 11 is from Stage 1. With Stage 1's settings it has to grow the same colony again.
+    [ "$RUN" = stage2-trial ] && tasks+="match-patchy-11 match-spread-11"
+    finished() { ls "$OUT"/scores/*.json 2>/dev/null | wc -l; } ;;
+  *)
+    unit=seeds; counted="newborn runs"; tasks="$SEEDS"
+    total=$(( PER_SEED * $(wc -w <<<"$SEEDS") ))
+    finished() { cat "$OUT"/newborns/seed_*.jsonl 2>/dev/null | wc -l; } ;;
+esac
+run_task() {
+  local births world seed
+  IFS=- read -r births world seed <<<"$1"
+  case "$1" in
+    match-*) match_stage_1 "$world" "$seed" ;;
+    *-*) run_colony "$births" "$world" "$seed" ;;
+    *) run_seed "$1" ;;
+  esac
+}
+most_memory=0
 report() {
-  echo "$(date -u +%H:%M:%S) newborn runs finished: $(cat "$OUT"/newborns/seed_*.jsonl 2>/dev/null | wc -l) of $total." \
-    "Memory: $(free -g | awk '/^Mem/ { print $3 " of " $2 " GB used" }')" >"$OUT/progress.txt"
+  local used all
+  read -r used all < <(free -g | awk '/^Mem/ { print $3, $2 }')
+  [ "$used" -gt "$most_memory" ] && most_memory="$used"
+  echo "$(date -u +%H:%M:%S) $counted finished: $(finished) of $total." \
+    "Memory: $used of $all GB used, $most_memory at most" >"$OUT/progress.txt"
   upload || true
 }
-run_batch() {  # run_batch LIMIT SEED...: up to LIMIT seeds side by side
-  local limit="$1" seed; shift
-  for seed in "$@"; do
+run_batch() {  # run_batch LIMIT TASK...: up to LIMIT tasks side by side
+  local limit="$1" task; shift
+  for task in "$@"; do
     while [ "$(jobs -rp | wc -l)" -ge "$limit" ]; do sleep "${POLL:-60}"; report; done
-    ( run_seed "$seed" >>"$OUT/logs/seed_$seed.log" 2>&1; echo "$?" >"$OUT/logs/seed_$seed.exit" ) &
+    ( run_task "$task" >>"$OUT/logs/$task.log" 2>&1; echo "$?" >"$OUT/logs/$task.exit" ) &
   done
   while [ -n "$(jobs -rp)" ]; do sleep "${POLL:-60}"; report; done
   wait
 }
-failed_seeds() { for seed in $SEEDS; do [ "$(cat "$OUT/logs/seed_$seed.exit" 2>/dev/null)" = 0 ] || echo "$seed"; done; }
+failed_tasks() { for task in $tasks; do [ "$(cat "$OUT/logs/$task.exit" 2>/dev/null)" = 0 ] || echo "$task"; done; }
 
-# One vCPU stays free, or the machine stops answering.
-limit=$(( $(nproc) > 1 ? $(nproc) - 1 : 1 ))
-say "RUN $RUN: $(wc -w <<<"$SEEDS") seeds, up to $limit side by side"
+# One vCPU stays free, or the machine stops answering. Without --all, nproc follows
+# OMP_NUM_THREADS, which is 1 here, and only one task would run at a time.
+cpus=$(nproc --all)
+limit=$(( cpus > 1 ? cpus - 1 : 1 ))
+say "RUN $RUN: $(wc -w <<<"$tasks") $unit, up to $limit side by side"
 begin=$(date +%s)
-run_batch "$limit" $SEEDS
-bad="$(failed_seeds | xargs)"
+run_batch "$limit" $tasks
+bad="$(failed_tasks | xargs)"
 if [ -n "$bad" ]; then
   # The protocol allows a crashed seed to be re-run on the same commit. Fewer at once, in case
   # memory ran out. Newborns that were already recorded are kept.
-  say "RETRY seeds $bad"
+  say "RETRY $unit $bad"
   run_batch 4 $bad
-  bad="$(failed_seeds | xargs)"
+  bad="$(failed_tasks | xargs)"
 fi
 report
-say "RUN took $(( ($(date +%s) - begin) / 60 )) minutes"
+say "RUN took $(( ($(date +%s) - begin) / 60 )) minutes and at most $most_memory GB of memory"
 
-warnings=$(cat "$OUT"/logs/seed_*.log | grep -c "Training failed")
-[ "$warnings" -gt 0 ] && say "WARNING $warnings training steps failed. See the seed logs"
-# No results until every seed is in, so nobody sees them before a re-run.
-[ -n "$bad" ] && finish "FAILED seeds $bad. Not analyzed. See their logs"
+warnings=$(cat "$OUT"/logs/*.log | grep -c "Training failed")
+[ "$warnings" -gt 0 ] && say "WARNING $warnings training steps failed. See the logs"
+if [ "$RUN" = stage2-trial ]; then
+  cat "$OUT"/stage1_match_*.txt >"$OUT/stage1_match.txt" 2>/dev/null
+  grep -qE "DIFFERENT|not compared" "$OUT/stage1_match.txt" && say "WARNING no match with Stage 1. See stage1_match.txt"
+fi
+# No results until everything is in, so nobody sees them before a re-run.
+[ -n "$bad" ] && finish "FAILED $unit $bad. Not analyzed. See their logs"
 
+case "$RUN" in
+  stage2-trial)
+    # This exits with 1 when a check fails, which is a result and not a crash.
+    "$PY" "$LADDER" trial-check --scores "$OUT/scores" >"$OUT/trial_check.txt" 2>&1
+    finish "DONE all $unit finished" ;;
+  stage2)
+    "$PY" "$LADDER" analyze-colonies --scores "$OUT/scores" --trial "$WORK/trial" --output "$OUT/results.json" \
+      >"$OUT/analyze.txt" 2>&1 || finish "FAILED analysis. The records are saved. See analyze.txt"
+    finish "DONE all $unit finished" ;;
+esac
 if [ "$RUN" = pilot ]; then
   "$PY" "$LADDER" food-check --colonies "$WORK/colonies" >"$OUT/food_check.txt" 2>&1
   "$PY" "$LADDER" pilot-check --newborns "$OUT/newborns" >"$OUT/pilot_check.txt" 2>&1
 fi
 "$PY" "$LADDER" analyze --newborns "$OUT/newborns" --output "$OUT/results.json" >"$OUT/analyze.txt" 2>&1 ||
   finish "FAILED analysis. The records are saved. See analyze.txt"
-finish "DONE all seeds finished"
+finish "DONE all $unit finished"
 EOF
 }
 
 start() {
+  if [[ "$RUN" == stage2* && ! "$COMMIT" =~ ^[0-9a-f]{40}$ ]]; then
+    echo "Set COMMIT to the full 40-character commit recorded on #1384 for this run."
+    return 1
+  fi
   check_quota
   if [[ -n "$(vm_state)" ]]; then echo "$VM already exists. Use status, results or stop."; return 1; fi
   if gcloud storage ls "$STORE/**" >/dev/null 2>&1; then
     echo "$STORE already holds results. Move or delete them first, so two runs are not mixed."
     return 1
+  fi
+  if [[ "$RUN" == stage2 ]]; then
+    echo "What the trial found:"
+    # Only the checks, which come before the first heading.
+    if ! gcloud storage cat "$TRIAL/trial_check.txt" 2>/dev/null | awk '/^## / { rest = 1 } !rest' | grep .; then
+      echo "Nothing yet. Run stage2-trial first, because it decides whether this run can go ahead."
+      return 1
+    fi
+  fi
+  if [[ "$RUN" == stage2* ]]; then
+    echo "$(( $(wc -w <<<"$SEEDS") * 8 )) colonies of $STEPS steps, population cap $CAP, commit $COMMIT."
+    echo "Seeds: $SEEDS"
   fi
   echo "This starts $RUN on one $MACHINE in $ZONE (project $PROJECT), for at most $MAX_HOURS hours."
   read -r -p "Type yes to start it: " answer
@@ -262,7 +377,7 @@ results() {
   gcloud storage cp --recursive "$STORE/*" "$folder/"
   delete_vm
   echo "Saved in $folder/"
-  cat "$folder/status.txt" "$folder/analyze.txt" 2>/dev/null || true
+  cat "$folder"/{status,stage1_match,trial_check,analyze}.txt 2>/dev/null || true
 }
 
 case "$ACTION" in

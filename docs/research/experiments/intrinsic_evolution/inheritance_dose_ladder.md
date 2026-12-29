@@ -98,8 +98,8 @@ skill hardly mattered. These values are a starting point, and the pilot may chan
    and `dose_1` run on to 300. The three pilot starts are then run 10 times each, at 360
    runs of 50 steps for each repeat. [After the pilot](#after-the-pilot) says why.
 3. **Stage 2, living colonies.** Whole colonies grow under four birth rules, including one
-   where each birth draws its start at random. The [plan](#stage-2-plan) is below. Needs
-   code that does not exist yet.
+   where each birth draws its start at random. The [plan](#stage-2-plan) is below, and so
+   are the [commands](#run-stage-2).
 4. **Stage 3, evolved dose.** The dose becomes a gene. Needs code that does not exist
    yet.
 
@@ -258,8 +258,7 @@ offspring and training updates at ages 10, 25, 50, 100 and 300.
 
 ## Stage 2 plan
 
-Decided on 2026-12-29, after seeing Stage 1 and before any Stage 2 run. The code it needs
-is listed on [#1384](https://github.com/Dooders/AgentFarm/issues/1384). Anything not
+Decided on 2026-12-29, after seeing Stage 1 and before any Stage 2 run. Anything not
 mentioned here stays as it was in Stage 1.
 
 **Question.** Does inheriting what a parent learned help the whole colony, or only the
@@ -307,7 +306,9 @@ not compared in it. It has to pass four checks before the main run:
 | Births | Every mixed colony has both cold and inheriting newborns | Revise the design before the main run |
 
 One agent eats 75 food in 500 steps, so a smaller change could not support even one extra
-agent.
+agent. A colony that dies out is left out of the food check, because its food is no longer
+simulated. The births check counts only newborns that can be followed to age 50, as the
+first test does.
 
 The trial also reports, for the sections below:
 
@@ -320,7 +321,8 @@ The trial also reports, for the sections below:
 
 40 seeds, so 320 colonies and 1,280,000 steps. That is about 8 hours on an
 `n2-standard-32` at Stage 1's speed, and larger colonies would run slower. At 6,000 steps
-it would take nearly 12, so the machine's time limit is set after the trial.
+it would take nearly 12, so the machine's time limit is set after the trial. It is 12 hours
+unless changed.
 
 The first plan was 30 seeds. Finding that the colony gains nothing needs the whole 95%
 interval inside ±10%. If that were true, 30 seeds would show it about 47% to 65% of the
@@ -355,6 +357,12 @@ Test 1 can't rule out a small effect.
 - The gain in mixed colonies grows with the parent's training, and with the number of
   births in a row that inherited.
 - Inheritors have more offspring by age 300.
+
+"Grows with" is measured by splitting each mixed colony's newborns in two: by whether their
+parent had trained more than the colony's middle parent, and by whether their parent had
+inherited too. The own gain (below) of one group is compared with that of the other. Cold
+newborns are split the same way, so a parent that is simply better placed does not count as
+a gain from inheriting.
 
 The food results are reported in three parts, all by age 50:
 
@@ -401,6 +409,53 @@ alone is not enough to settle it.
   compared at the same chain length.
 - **The 4,000 steps come from a small stand-in model**, not from AgentFarm. It was fitted
   to the pilot and Stage 1. The trial has to confirm that colonies have settled by then.
+
+### Run Stage 2
+
+`scripts/ladder_cpu_run.sh` runs the trial and then the main run on one machine in Google
+Cloud. See the
+[GCP guide](../../../guides/gcp-spot-vm-sweep.md#inheritance-ladder-one-command-cpu-only).
+Record the commit on [#1384](https://github.com/Dooders/AgentFarm/issues/1384) before each.
+The main run does not start until the trial has saved its checks.
+
+The trial also grows seed 11 again with every birth cold, 3,000 steps and a cap of 48. Its
+birth log has to match Stage 1's, which shows that the engine has not changed underneath
+Stage 2. The same seed grows a different colony on another type of CPU, so if the logs
+differ, compare the CPUs first.
+
+By hand, each birth rule needs its own directory:
+
+```bash
+ROOT=experiments/inheritance_dose_ladder/stage_2_trial
+
+for BIRTHS in cold mixed full copied; do
+  PYTHONHASHSEED=0 python scripts/run_inheritance_ladder.py colonies \
+    --births $BIRTHS --output-dir $ROOT/colonies/$BIRTHS --seeds 7 8 9 10 \
+    --num-steps 4000 --max-population 96 --no-checkpoint
+done
+
+python scripts/run_inheritance_ladder.py score \
+  --colonies $ROOT/colonies --output-dir $ROOT/scores
+
+python scripts/run_inheritance_ladder.py trial-check --scores $ROOT/scores
+```
+
+For the main run, use another directory and its own seeds, then:
+
+```bash
+python scripts/run_inheritance_ladder.py analyze-colonies \
+  --scores $MAIN/scores --trial $ROOT/scores --output $MAIN/results.json
+```
+
+`score` writes one small file per colony, so its database can be deleted afterwards. The file
+holds the population, the food left and the food gathered at every step, and one row per
+newborn: its start, its food and offspring by ages 10, 25, 50, 100 and 300, when it died, its
+parent's training, and how many births in a row inherited.
+
+In code, the coin flip is `cold_birth_share` on `IntrinsicEvolutionPolicy`, which is off by
+default. Each draw comes from the run's seed and the child's ID, so it repeats exactly and
+uses none of the simulation's random numbers. `mode` in `births.jsonl` is the start that child
+got.
 
 ## Limits
 
