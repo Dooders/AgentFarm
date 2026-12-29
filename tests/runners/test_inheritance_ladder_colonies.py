@@ -400,11 +400,14 @@ def test_each_trial_check_can_fail():
         for seed in (7, 8):
             _pick(records, "copied", "spread", seed)["food_left"][-500:] = [175.0] * 500
 
+    def _one_is_missing(records):
+        del records[-1]
+
     assert _failures(_all_inherit) == "**Failed: Coin flip.**"
     assert _failures(_one_kind) == "**Failed: Births.**"
     assert _failures(_reaches_the_cap) == "**Failed: Cap.**"
     assert _failures(_food_piles_up) == "**Failed: Food left in the world.**"
-    assert _failures(lambda records: records.pop()) == "**Failed: Every colony is here.**"
+    assert _failures(_one_is_missing) == "**Failed: Every colony is here.**"
     assert analysis.check_trial([]) == (False, "No colonies to check.")
 
 

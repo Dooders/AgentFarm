@@ -6,6 +6,7 @@ import json
 import random
 import shutil
 from dataclasses import replace
+from itertools import combinations
 from pathlib import Path
 
 import numpy as np
@@ -576,7 +577,8 @@ def _give_birth(colony: Path, births: str, scratch: Path) -> dict:
     parent_id = select_donors(payload)[MOST_TRAINED]["agent_id"]
     parent = next(agent for agent in environment.alive_agent_objects if agent.agent_id == parent_id)
     parent.get_component("resource").add(100)
-    ladder._seed_everything(SEED)
+    # Not the colony's own seed: that would build its first founder's network again.
+    ladder._seed_everything(SEED + 1)
 
     assert parent.reproduce() is True
 
@@ -599,6 +601,16 @@ def _give_birth(colony: Path, births: str, scratch: Path) -> dict:
 
 def _same(first: dict[str, torch.Tensor], second: dict[str, torch.Tensor]) -> bool:
     return all(torch.equal(first[key], second[key]) for key in second)
+
+
+@requires_tianshou
+@pytest.mark.ml
+def test_every_agent_of_a_cold_colony_starts_with_a_network_of_its_own(colonies):
+    for colony in colonies.values():
+        networks = [agent["birth_policy_state"] for agent in load_checkpoint_payload(str(colony))["agents"]]
+
+        assert len(networks) > 1
+        assert not any(_same(first, second) for first, second in combinations(networks, 2))
 
 
 @requires_tianshou
