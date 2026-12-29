@@ -231,6 +231,47 @@ gcloud compute instances list
 gcloud compute disks list
 ```
 
+### Inheritance ladder: one command, CPU only
+
+[`scripts/ladder_cpu_run.sh`](../../scripts/ladder_cpu_run.sh)
+does steps 1 to 7 for the
+[inheritance dose ladder](../research/experiments/intrinsic_evolution/inheritance_dose_ladder.md).
+It needs no SSH and no other file from the repository, so it can run from Cloud Shell:
+
+```bash
+curl -LO https://raw.githubusercontent.com/Dooders/AgentFarm/dev/scripts/ladder_cpu_run.sh
+bash ladder_cpu_run.sh check stage1     # is there enough CPU quota?
+bash ladder_cpu_run.sh start stage1     # asks first, then starts the machine
+bash ladder_cpu_run.sh status stage1    # counts only, no results
+bash ladder_cpu_run.sh results stage1   # download, then delete the machine
+```
+
+Use `pilot` instead of `stage1` to repeat the pilot.
+
+| Run | Machine | Deleted after | Seeds side by side |
+| --- | --- | ---: | ---: |
+| `stage1` | `c4-standard-32` | 8 hours | 30 |
+| `pilot` | `c4-standard-8` | 4 hours | 6 |
+
+- **On demand, not Spot.** A colony cannot be resumed partway, so a preempted machine would lose
+  its colonies.
+- **No GPU.** Only the small per-agent networks would use one. The rest of each step is Python on
+  the CPU, and GPU learning is a different engine
+  ([engine changes](../research/engine-changes.md), #1182).
+- **One commit.** The machine checks out the commit recorded for Stage 1 on
+  [#1271](https://github.com/Dooders/AgentFarm/issues/1271), whatever `dev` is on. Set `COMMIT` to
+  change it.
+- **Crashed seeds** are retried once on the same commit. Nothing is analyzed until every seed has
+  finished.
+- **What is kept:** newborn records, birth logs, colony settings, logs and the analysis, in the
+  bucket `PROJECT-ladder-cpu`. Checkpoints and databases are deleted with the machine.
+- **Access:** the project's default service account gets write access to that bucket.
+- **Quota:** if C4 is refused, put `MACHINE=n2-standard-32` in front of `check` and `start`.
+
+`tests/scripts/test_ladder_cpu_run.py` rehearses the script with stand-ins for Google Cloud and the
+simulation. It has not been run on Google Cloud yet, and memory per seed is an estimate, so check
+the memory figure in `status` early on.
+
 ### Gotchas
 
 - **SSH under load is unreliable:** do not use SSH as the primary status channel.
