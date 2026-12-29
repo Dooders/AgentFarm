@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import gc
 import json
 import sqlite3
+import weakref
 from itertools import product
 from pathlib import Path
 
@@ -118,6 +120,60 @@ def test_finished_newborns_are_skipped_on_a_second_run(tmp_path, monkeypatch):
     calls.clear()
     script.main(_newborn_args(tmp_path, *base, "--starts", "cold", "--repeats", "3"))
     assert calls == ["cold/1", "cold/2"]
+
+
+class _World:
+    """Points at itself, as a simulated world and its agents do."""
+
+    def __init__(self) -> None:
+        self.itself = self
+
+
+@pytest.fixture
+def worlds_in_memory():
+    """Build a world per call, and list how many earlier ones were still in memory."""
+    built: list[weakref.ref] = []
+    left_over: list[int] = []
+
+    def _build() -> None:
+        left_over.append(sum(world() is not None for world in built))
+        built.append(weakref.ref(_World()))
+
+    gc.collect()
+    gc.disable()
+    try:
+        yield _build, left_over
+    finally:
+        gc.enable()
+
+
+def test_each_newborn_world_is_freed_before_the_next(tmp_path, monkeypatch, worlds_in_memory):
+    _colony(tmp_path / "colonies")
+    build_world, left_over = worlds_in_memory
+
+    def _fake_run(host, donor, role, start, *, steps, newborn_epsilon, repeat):
+        build_world()
+        return {"start": start, "repeat": repeat}
+
+    monkeypatch.setattr(script, "run_newborn", _fake_run)
+    monkeypatch.setattr(script, "record_key", lambda record: (record["start"], record["repeat"]))
+    base = ["--seeds", "1", "--worlds", "patchy", "--donors", "most_trained", "--starts", "cold"]
+
+    assert script.main(_newborn_args(tmp_path, *base, "--repeats", "3")) == 0
+    assert left_over == [0, 0, 0]
+
+
+def test_each_colony_is_freed_before_the_next(tmp_path, monkeypatch, worlds_in_memory):
+    build_world, left_over = worlds_in_memory
+
+    class _Result:
+        final_population = 5
+        num_steps_completed = 10
+
+    monkeypatch.setattr(script, "run_donor_colony", lambda settings, path: build_world() or _Result())
+
+    assert script.main(["colonies", "--output-dir", str(tmp_path), "--worlds", "patchy", "--seeds", "1", "2"]) == 0
+    assert left_over == [0, 0]
 
 
 def test_newborns_skip_colonies_that_cannot_be_used(tmp_path, monkeypatch, capsys):

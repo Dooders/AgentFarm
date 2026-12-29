@@ -671,6 +671,7 @@ class TestHealthIncidentLoggingFailures:
         core = Mock()
         core.agent_id = "agent-1"
         component.attach(core)
+        component.kept_core = core  # A component does not keep its core alive.
         return component
 
     def test_take_damage_warns_when_health_log_fails(self):

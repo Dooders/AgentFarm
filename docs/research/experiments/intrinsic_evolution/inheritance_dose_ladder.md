@@ -6,7 +6,8 @@ This protocol replaces the five-arm re-run in
 [Baldwinian vs Lamarckian A/B](inheritance_mode_ab.md). The pilot ran on 2026-12-28, and
 its results are on
 [#1271](https://github.com/Dooders/AgentFarm/issues/1271#issuecomment-8165071112).
-Stage 1 has not started.
+Stage 1 finished on 2026-12-29. See [Stage 1 results](inheritance_dose_ladder_results.md).
+Stages 2 and 3 have not started.
 
 Issues: [#1330](https://github.com/Dooders/AgentFarm/issues/1330) (the dose),
 [#1271](https://github.com/Dooders/AgentFarm/issues/1271) (the re-run it replaces)

@@ -1,3 +1,11 @@
+> **Superseded, 2026-12-29.** The main conclusions of this post do not hold. In the version of the simulation it used, agents could not move and saw almost no food. We fixed that and asked the question again in a new way.
+>
+> - **The "fullest handoff" was really the smallest.** We described it as skill plus extra learning state. It was only half the parent's skill, mixed with half a random start.
+> - **"More inheritance, more harm" does not hold up.** In the new runs, children gathered more food the more of their parent's learning they started with.
+> - **Starting fresh is not always better.** Children that got a full copy of their parent's skill gathered 6.93 food in their first 50 steps. Those that started fresh gathered 3.73.
+>
+> The new runs add one child at a time to a settled colony. We have not yet tested a colony where every child inherits. The original post follows unchanged. The new numbers are in the [results]({{ '/research/experiments/intrinsic_evolution/inheritance_dose_ladder_results/' | relative_url }}).
+
 The previous gate found a small real prize: a trained policy forages a little better than its own fresh start. This post asks whether richer ways of handing that skill to a child actually help. It compares five inheritance styles, from a fresh-start child up to a child that receives a blend of the parent's skill plus extra learning state.
 
 The answer is sharp and negative. No richer style beats a fresh-start child. Every reliable early-life effect is a loss, and the richer the handoff, the bigger the loss. Warm-start does not merely fail to help. It pins offspring to a low reward path that ignores how rich the world is.

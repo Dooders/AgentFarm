@@ -1,8 +1,28 @@
 ---
 layout: page
-title: "The inheritance ladder doesn't climb: warm-start clamps offspring reward"
+title: "The inheritance ladder doesn't climb: warm-start clamps offspring reward (superseded)"
 plain_version: 2026-07-08-inheritance-ladder-warm-start-clamps-offspring.plain.md
 ---
+
+> **Superseded, 2026-12-29.** The main conclusions of this post do not hold. Its runs used an
+> engine in which agents could not move and saw almost no food. The question has been asked
+> again on the current engine, with a new design
+> ([#1271](https://github.com/Dooders/AgentFarm/issues/1271)). See
+> [Inheritance dose ladder: Stage 1 results](../experiments/intrinsic_evolution/inheritance_dose_ladder_results.md).
+>
+> - **P4 was not the richest payload.** This post says it carried optimizer state and
+>   replay. It carried only weights, averaged 50/50 with the child's own random network, so
+>   it passed on the least. P3 passed on the most.
+> - **"More payload, more harm" does not hold up.** It relied on that wrong order. In the
+>   new runs, newborns gathered more food the more of their parent's learning they started
+>   with.
+> - **"No payload beats Baldwinian cold-start" does not hold for a full copy of the
+>   parent's network.** Newborns that got one gathered 6.93 food by age 50, against 3.73
+>   from a cold start.
+>
+> The new runs add one newborn at a time to a settled colony. P2, P4 and colonies where
+> every child inherits have not been re-run. The original post follows unchanged, including
+> its figure.
 
 The [06-20 transferable-signal gate](2026-06-20-transferable-signal-budget.md)
 cleared the precondition for [#904](https://github.com/Dooders/AgentFarm/issues/904):

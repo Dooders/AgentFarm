@@ -1,8 +1,27 @@
 ---
 layout: page
-title: "Sparse ecology doesn't save the ladder: warm-start still loses"
+title: "Sparse ecology doesn't save the ladder: warm-start still loses (superseded)"
 plain_version: 2026-07-09-lowchurn-inheritance-still-loses.plain.md
 ---
+
+> **Superseded, 2026-12-29.** The main conclusions of this post do not hold. Its runs used the
+> same broken engine as the
+> [07-08 post](2026-07-08-inheritance-ladder-warm-start-clamps-offspring.md): agents could
+> not move and saw almost no food. The question has been asked again on the current engine,
+> with a new design ([#1271](https://github.com/Dooders/AgentFarm/issues/1271)). See
+> [Inheritance dose ladder: Stage 1 results](../experiments/intrinsic_evolution/inheritance_dose_ladder_results.md).
+>
+> - **P4 was not the richest payload.** It carried only weights, averaged 50/50 with the
+>   child's own random network, so it passed on the least. P3 passed on the most.
+> - **"The richer the payload, the larger the loss" does not hold up.** It relied on that
+>   wrong order. In the new runs, newborns gathered more food the more of their parent's
+>   learning they started with.
+> - **Warm-start does not always lose.** Newborns that got a full copy of their parent's
+>   network gathered 6.93 food by age 50, against 3.73 from a cold start.
+>
+> The new runs add one newborn at a time to a settled colony. They do not repeat this
+> post's comparison of crowded and sparse colonies, and P2 and P4 have not been re-run. The
+> original post follows unchanged.
 
 The [07-08 saturated A/B](2026-07-08-inheritance-ladder-warm-start-clamps-offspring.md)
 left one confound open: every arm ran at full population saturation (final count

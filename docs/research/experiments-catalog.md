@@ -33,8 +33,30 @@ runs.
   - [Design and reference](experiments/intrinsic_evolution/intrinsic_evolution.md)
   - [10,000-step results](experiments/intrinsic_evolution/RESULTS.md)
   - [Stable profile comparison](experiments/intrinsic_evolution/stable_profile_comparison.md)
-  - [Inheritance dose ladder](experiments/intrinsic_evolution/inheritance_dose_ladder.md)
   - [Analysis summary](experiments/intrinsic_evolution/analysis/analysis_summary.md)
+
+### Inheritance Dose Ladder
+
+Asks when a newborn does better by starting from what its parent learned.
+The same newborn, in the same moment of the same colony, is run once per
+start: a new random network, or its parent's birth network plus a share of
+what the parent learned since. In Stage 1, newborns gathered more early
+food the more of that learning they started with.
+
+- **Status:** Stage 1 finished on 2026-12-29
+  ([#1271](https://github.com/Dooders/AgentFarm/issues/1271)). It replaces
+  the July 2026 inheritance ladder. Stage 2 (living colonies where each
+  birth draws its start at random) and Stage 3 (the dose as a gene) need new
+  code.
+- **Runner:** [`farm/runners/inheritance_ladder.py`](../../farm/runners/inheritance_ladder.py)
+- **CLI:** [`scripts/run_inheritance_ladder.py`](../../scripts/run_inheritance_ladder.py)
+- **Docs:** [Protocol](experiments/intrinsic_evolution/inheritance_dose_ladder.md),
+  [Stage 1 results](experiments/intrinsic_evolution/inheritance_dose_ladder_results.md)
+- **Superseded record:** the devlogs of
+  [2026-07-08](devlog/2026-07-08-inheritance-ladder-warm-start-clamps-offspring.md) and
+  [2026-07-09](devlog/2026-07-09-lowchurn-inheritance-still-loses.md), and the
+  [Baldwinian vs Lamarckian A/B](experiments/intrinsic_evolution/inheritance_mode_ab.md)
+  protocol
 
 ### Intrinsic Evolution Thresholds
 
