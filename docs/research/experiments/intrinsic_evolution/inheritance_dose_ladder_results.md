@@ -127,10 +127,10 @@ to 7.70 in `spread`.
 ## What this does not show
 
 - **Living colonies.** Each run adds one child to a colony where every other birth started
-  cold. When many newborns inherit, they compete with each other. Stage 2 of the protocol
-  tests that by drawing each birth's start at random, and it needs new code.
-  Comparing whole colonies where every child inherits is a separate test. `baldwinian`
-  stays the default for now.
+  cold. When many newborns inherit, they compete with each other.
+  [Stage 2](inheritance_dose_ladder.md#stage-2-plan) tests that, both inside colonies where
+  each birth draws its start at random and across colonies where every child inherits. It
+  needs new code. `baldwinian` stays the default for now.
 - **Skill apart from survival.** A newborn that dies keeps the food it had. By age 50, 72%
   were alive after a full dose and 47% after none, so part of the gain may come from living
   longer. The report does not separate the two.
