@@ -416,7 +416,7 @@ alone is not enough to settle it.
 Cloud. See the
 [GCP guide](../../../guides/gcp-spot-vm-sweep.md#inheritance-ladder-one-command-cpu-only).
 Record the commit on [#1384](https://github.com/Dooders/AgentFarm/issues/1384) before each.
-The main run does not start until the trial has saved its checks.
+The main run does not start until the trial checks pass and seed 11's birth logs match Stage 1.
 
 The trial also grows seed 11 again with every birth cold, 3,000 steps and a cap of 48. Its
 birth log has to match Stage 1's, which shows that the engine has not changed underneath

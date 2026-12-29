@@ -36,6 +36,7 @@ case "$*" in
   *"storage ls"*"/saved") [ -e "$FAKE/bucket/saved" ] ;;
   *"storage ls"*) exit 1 ;;
   *"storage cat"*"/stage2-trial/trial_check.txt") cat "$FAKE/trial_check.txt" ;;
+  *"storage cat"*"/stage2-trial/stage1_match.txt") cat "$FAKE/stage1_match.txt" ;;
   *"storage cp"*"/stage2-trial/scores/"*) [ -e "$FAKE/trial_check.txt" ] && echo '{}' > "${@: -1}/a_trial_score.json" ;;
   *"storage cp"*"/stage1/colonies/"*) cp "$FAKE/stage1_births.jsonl" "${@: -1}" ;;
   *"storage rsync"*)
@@ -223,11 +224,22 @@ def _start_stage_2(cloud, tmp_path, run, **extra):
     """Start a Stage 2 run, after a trial that passed if it is the main one."""
     if run == "stage2":
         (tmp_path / "trial_check.txt").write_text("**All checks pass.**\n\n## Births and parents\n", encoding="utf-8")
+        (tmp_path / "stage1_match.txt").write_text(
+            "patchy seed 11: the same births as in Stage 1\n"
+            "spread seed 11: the same births as in Stage 1\n",
+            encoding="utf-8",
+        )
     return cloud(SCRIPT, "start", run, answer="yes\n", COMMIT=COMMIT, **extra)
+
+
+def _matching_stage_1(tmp_path):
+    (tmp_path / "stage1_births.jsonl").write_text("{}\n", encoding="utf-8")
 
 
 @pytest.mark.parametrize(("run", "seeds"), [("stage2-trial", range(7, 11)), ("stage2", range(41, 81))])
 def test_stage_2_grows_and_scores_every_colony(cloud, tmp_path, run, seeds):
+    if run == "stage2-trial":
+        _matching_stage_1(tmp_path)
     started = _start_stage_2(cloud, tmp_path, run)
     assert started.returncode == 0, started.stderr
     log = cloud(tmp_path / "startup.sh").stdout
@@ -276,8 +288,11 @@ def test_the_trial_first_grows_a_stage_1_colony_again(cloud, tmp_path, stage_1, 
         ("cold", "spread", 11, 48),
     ]
     assert (tmp_path / "bucket" / "stage1_match.txt").read_text(encoding="utf-8").count(words) == 2
-    assert ("WARNING no match with Stage 1" in log) is warned
-    assert "DONE all colonies finished" in log
+    if warned:
+        assert "FAILED Stage 1 birth logs did not match" in log
+        assert "DONE all colonies finished" not in log
+    else:
+        assert "DONE all colonies finished" in log
 
 
 def test_what_the_trial_decides_can_be_changed(cloud, tmp_path):
@@ -292,6 +307,7 @@ def test_what_the_trial_decides_can_be_changed(cloud, tmp_path):
 
 
 def test_a_colony_that_could_not_be_scored_is_tried_again(cloud, tmp_path):
+    _matching_stage_1(tmp_path)
     _start_stage_2(cloud, tmp_path, "stage2-trial")
     log = cloud(tmp_path / "startup.sh", CRASH_SCORE="full/spread/seed_9").stdout
     assert "RETRY colonies full-spread-9" in log
@@ -299,6 +315,7 @@ def test_a_colony_that_could_not_be_scored_is_tried_again(cloud, tmp_path):
 
 
 def test_no_trial_result_while_a_colony_is_missing(cloud, tmp_path):
+    _matching_stage_1(tmp_path)
     _start_stage_2(cloud, tmp_path, "stage2-trial")
     log = cloud(tmp_path / "startup.sh", CRASH_SCORE="full/spread/seed_9", CRASH_ALWAYS="1").stdout
     assert "FAILED colonies full-spread-9. Not analyzed" in log
@@ -319,3 +336,19 @@ def test_stage_2_needs_a_commit_and_the_main_run_needs_the_trial(cloud, tmp_path
     started = _start_stage_2(cloud, tmp_path, "stage2")
     assert "**All checks pass.**" in started.stdout
     assert "Births and parents" not in started.stdout
+
+    (tmp_path / "trial_check.txt").write_text("**Failed: Cap.**\n\n## Births and parents\n", encoding="utf-8")
+    refused = cloud(SCRIPT, "start", "stage2", answer="yes\n", COMMIT=COMMIT)
+    assert refused.returncode == 1
+    assert "did not pass" in refused.stdout
+    assert refused.returncode == 1
+
+    (tmp_path / "trial_check.txt").write_text("**All checks pass.**\n\n## Births and parents\n", encoding="utf-8")
+    (tmp_path / "stage1_match.txt").write_text(
+        "patchy seed 11: DIFFERENT births from Stage 1\n"
+        "spread seed 11: the same births as in Stage 1\n",
+        encoding="utf-8",
+    )
+    refused = cloud(SCRIPT, "start", "stage2", answer="yes\n", COMMIT=COMMIT)
+    assert refused.returncode == 1
+    assert "Stage 1 birth logs did not match" in refused.stdout

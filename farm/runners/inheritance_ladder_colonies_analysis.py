@@ -267,7 +267,11 @@ def cold_gathering_share(seeds: dict[int, SeedColonies], world: str) -> float:
 
     def _gathered(colonies: SeedColonies, world: str) -> float | None:
         colony = colonies.get(("cold", world))
-        return fmean(colony["food_gathered"][-SCORED_STEPS:]) if colony else None
+        # Dead colonies gather nothing after they die, which would hide the
+        # share of food that the colonies still alive actually ate.
+        if colony is None or colony["population"][-1] == 0:
+            return None
+        return fmean(colony["food_gathered"][-SCORED_STEPS:])
 
     return _average(seeds, _gathered, [world]) / food_supply(world)
 
@@ -390,7 +394,7 @@ def _at_the_cap(seeds: dict[int, SeedColonies]) -> list[str]:
         describe_colony(colony)
         for colonies in seeds.values()
         for colony in colonies.values()
-        if max(colony["population"]) >= colony["max_population"]
+        if colony.get("reached_cap") or max(colony["population"]) >= colony["max_population"]
     ]
 
 
