@@ -45,8 +45,10 @@ food the more of that learning they started with.
 
 - **Status:** Stage 1 finished on 2026-12-29
   ([#1271](https://github.com/Dooders/AgentFarm/issues/1271)). It replaces
-  the July 2026 inheritance ladder. Stage 2 (colonies where every child can
-  inherit) and Stage 3 (the dose as a gene) need new code.
+  the July 2026 inheritance ladder. Stage 2 (living colonies where each
+  birth draws its start at random,
+  [#1383](https://github.com/Dooders/AgentFarm/issues/1383)) and Stage 3 (the
+  dose as a gene) need new code.
 - **Runner:** [`farm/runners/inheritance_ladder.py`](../../farm/runners/inheritance_ladder.py)
 - **CLI:** [`scripts/run_inheritance_ladder.py`](../../scripts/run_inheritance_ladder.py)
 - **Docs:** [Protocol](experiments/intrinsic_evolution/inheritance_dose_ladder.md),
