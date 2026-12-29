@@ -7,10 +7,11 @@ This protocol replaces the five-arm re-run in
 its results are on
 [#1271](https://github.com/Dooders/AgentFarm/issues/1271#issuecomment-8165071112).
 Stage 1 finished on 2026-12-29. See [Stage 1 results](inheritance_dose_ladder_results.md).
-Stages 2 and 3 have not started.
+Stage 2 is [planned](#stage-2-plan) but has not started, and neither has Stage 3.
 
 Issues: [#1330](https://github.com/Dooders/AgentFarm/issues/1330) (the dose),
-[#1271](https://github.com/Dooders/AgentFarm/issues/1271) (the re-run it replaces)
+[#1271](https://github.com/Dooders/AgentFarm/issues/1271) (the re-run it replaces),
+[#1384](https://github.com/Dooders/AgentFarm/issues/1384) (Stage 2)
 
 ## Why the July ladder is not repeated
 
@@ -96,8 +97,9 @@ skill hardly mattered. These values are a starting point, and the pilot may chan
    Each is tested at home and in the other world: 1,920 runs of 100 steps, with `dose_0`
    and `dose_1` run on to 300. The three pilot starts are then run 10 times each, at 360
    runs of 50 steps for each repeat. [After the pilot](#after-the-pilot) says why.
-3. **Stage 2, living colonies.** Each birth draws its start at random. Needs code that
-   does not exist yet.
+3. **Stage 2, living colonies.** Whole colonies grow under four birth rules, including one
+   where each birth draws its start at random. The [plan](#stage-2-plan) is below. Needs
+   code that does not exist yet.
 4. **Stage 3, evolved dose.** The dose becomes a gene. Needs code that does not exist
    yet.
 
@@ -253,6 +255,152 @@ Each colony directory holds:
 
 Each line in `newborns/seed_N.jsonl` is one newborn, with its food, reward, survival,
 offspring and training updates at ages 10, 25, 50, 100 and 300.
+
+## Stage 2 plan
+
+Decided on 2026-12-29, after seeing Stage 1 and before any Stage 2 run. The code it needs
+is listed on [#1384](https://github.com/Dooders/AgentFarm/issues/1384). Anything not
+mentioned here stays as it was in Stage 1.
+
+**Question.** Does inheriting what a parent learned help the whole colony, or only the
+child that gets it? Stage 1 added one child at a time to a settled colony, and only the
+most trained parents gave a clear gain. When every birth inherits, parents are ordinary,
+children compete for the same food, and learning can build up over generations.
+
+### Colonies
+
+Four birth rules, in both worlds:
+
+| Colony | What each newborn gets | What it is for |
+| --- | --- | --- |
+| All cold | A new random network | Baseline |
+| Mixed | A coin flip: `cold` or `dose_1` | Compares the two side by side |
+| All full | Its parent's current network (`dose_1`) | Shows what happens when everyone inherits |
+| All copied | The network its parent was born with (`dose_0`) | Separates passing on learning from copying a lucky founder's network |
+
+- **Mixed colonies have two starts, not three.** Nothing in Stage 1 clearly beat a full
+  dose, and a third start would cut the births per start by a third.
+- **All-copied colonies stay in.** Without them, a colony gain could not be credited to
+  learning.
+- **`cold` is the baseline, not `dose_0`.** In a mixed colony, a `dose_0` child of an
+  inheritor still gets what its grandparent learned.
+- **All-cold colonies are grown again.** Stage 1's databases and checkpoints were not kept.
+
+These settings change:
+
+| Setting | Stage 1 | Stage 2 | Why |
+| --- | --- | --- | --- |
+| Colony length | 3,000 steps | 4,000 steps | Unvisited food piles up to 30 per node, and better foragers can live off it for a while. Only the last 1,000 steps are scored for population |
+| Population cap | 48 | 96, for all four rules | Food should limit the colony. Cold colonies already reached 39, so a cap of 48 could hide a gain |
+| Seeds | 11 to 40 | 41 to 80 | Stage 1 shaped these hypotheses, so they need fresh seeds |
+
+### The trial
+
+Seeds 7 to 10, which are not used again: 32 colonies, about 1.5 hours. The birth rules are
+not compared in it. It has to pass four checks before the main run:
+
+| Check | Pass | If it fails |
+| --- | --- | --- |
+| Coin flip | 45% to 55% of births in mixed colonies inherit, all pooled | Treat it as a bug |
+| Cap | No colony reaches 96 | Raise it for all four rules and repeat the trial |
+| Food left in the world | Its average changes by less than 75 between steps 3,001 to 3,500 and 3,501 to 4,000, for each world and birth rule | Repeat the trial at 6,000 steps |
+| Births | Every mixed colony has both cold and inheriting newborns | Revise the design before the main run |
+
+One agent eats 75 food in 500 steps, so a smaller change could not support even one extra
+agent.
+
+The trial also reports, for the sections below:
+
+- the births and different parents in each colony,
+- the average population of all-cold colonies over the last 1,000 steps,
+- the food all-cold colonies gather over the last 1,000 steps, as a share of the 4.8 per
+  step that can grow, for each world.
+
+### Size
+
+40 seeds, so 320 colonies and 1,280,000 steps. That is about 8 hours on an
+`n2-standard-32` at Stage 1's speed, and larger colonies would run slower. At 6,000 steps
+it would take nearly 12, so the machine's time limit is set after the trial.
+
+The first plan was 30 seeds. Finding that the colony gains nothing needs the whole 95%
+interval inside ±10%. If that were true, 30 seeds would show it about 47% to 65% of the
+time, and 40 seeds about 71% to 84%. This assumes the worst case in the table below and
+about 25 agents in a cold colony. Smaller colonies would lower the odds, so this is checked
+again with the trial's all-cold population. The number of seeds is then fixed before the
+main run, and none are added once results have been seen.
+
+| Primary test | Smallest difference 40 seeds usually find | For scale |
+| --- | ---: | --- |
+| 1. The child | About 0.8 to 1.5 food | Full beat cold by 3.2 in Stage 1 |
+| 2. The colony | About 2.3 agents at worst | Cold colonies ended with 13 to 39 |
+
+These are estimates from how much Stage 1's colonies differed. The first depends on how
+many different parents the births come from: six per colony gives 0.8, and one gives 1.5.
+Test 1 can't rule out a small effect.
+
+### Tests
+
+**Primary**, as paired t-tests with Holm correction across the two:
+
+1. **Inheriting helps the child.** In mixed colonies, newborns that inherit gather more
+   food by age 50 than cold ones. This counts every newborn born at least 50 steps before
+   the end. One that dies keeps the total it had.
+2. **Inheriting helps the colony.** Over the last 1,000 steps, all-full colonies hold more
+   agents than all-cold ones.
+
+**Secondary**, reported without correction:
+
+- Cold newborns do worse in mixed colonies than in all-cold ones.
+- All-full colonies hold more agents than all-copied ones.
+- The gain in mixed colonies grows with the parent's training, and with the number of
+  births in a row that inherited.
+- Inheritors have more offspring by age 300.
+
+The food results are reported in three parts, all by age 50:
+
+- **Own gain:** full minus cold newborns, inside mixed colonies.
+- **Shared gain:** newborns in all-full colonies minus newborns in all-cold ones.
+- **Neighbor cost:** cold newborns in mixed colonies minus cold newborns in all-cold ones.
+
+**Unit:** the seed. Each gives one number per test, averaged over both worlds. Each world
+is also reported alone.
+
+**Smallest effect that matters:** 10% of the all-cold value. "No effect" is claimed only
+when the whole 95% interval is inside ±10%.
+
+**Colonies that die out** count as zero agents from then on. They are not left out, because
+that would hide the harm if a birth rule kills colonies. Their newborns still count in the
+first test.
+
+### What each result would mean
+
+| Child | Colony | Conclusion |
+| --- | --- | --- |
+| Better | Larger | Inheriting learning pays at both scales |
+| Better | Within ±10% | Inheritors win food from others. The colony gains nothing, unless there was no room to show a gain (below) |
+| Better | Smaller | What is good for each child harms the colony |
+| Unclear | Larger | The gain may need several generations to build up. Check it against unbroken inheritance |
+| Better | Unclear | Claim the child's gain only |
+| Unclear | Unclear | No claim. Check whether the gain follows the parent's training |
+
+**No room to show a gain.** At most 4.8 food grows per step, enough for about 32 agents.
+Cold `spread` colonies ended Stage 1 with 21 to 39, so they may already eat nearly all of
+it. If all-cold colonies in a world gather more than 90% of the 4.8 in the trial, a flat
+result there is reported as "no room to show a gain", not "the colony gains nothing". The
+primary test does not change.
+
+Whether `baldwinian` stays the default is decided after the main run. A gain for the child
+alone is not enough to settle it.
+
+### Limits of Stage 2
+
+- **Few generations.** Only 48 of 1,118 pilot newborns had a child within 300 steps, so
+  build-up may be hard to see.
+- **Shared gain includes build-up.** Chains of inheritance break about half the time in
+  mixed colonies and never in all-full ones. Own and shared gain are therefore also
+  compared at the same chain length.
+- **The 4,000 steps come from a small stand-in model**, not from AgentFarm. It was fitted
+  to the pilot and Stage 1. The trial has to confirm that colonies have settled by then.
 
 ## Limits
 
