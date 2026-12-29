@@ -10,6 +10,8 @@
 > [Engine changes](../../engine-changes.md).
 > The M1-A classification of every post-refactor finding is in
 > [the audit matrix](audit-matrix.md).
+> The step loop was profiled again in December 2026, on the dose ladder's settings:
+> [step profile](step_profile_ladder_2026-12.md).
 
 Repository: `AgentFarm`, branch `dev`, commit `952c6b14`
 Review environment: 4 x Intel Xeon vCPU, 15 GB RAM, no GPU, Linux 6.12, Python 3.12.3, torch 2.15.0 (CPU), tianshou (as pinned in `requirements-lock.txt`)
