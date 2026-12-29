@@ -12,13 +12,16 @@ import shlex
 import shutil
 import subprocess
 import sys
+from itertools import product
 from pathlib import Path
 
 import pytest
 
+from farm.runners.inheritance_ladder import BIRTH_RULES, LADDER_WORLDS
 from scripts.run_inheritance_ladder import build_parser, plan_newborns
 
 SCRIPT = Path(__file__).resolve().parents[2] / "scripts" / "ladder_cpu_run.sh"
+COMMIT = "0123456789abcdef0123456789abcdef01234567"
 
 pytestmark = [
     pytest.mark.unit,
@@ -32,6 +35,9 @@ case "$*" in
   *"instances list"*) echo "${VM_STATE:-}" ;;
   *"storage ls"*"/saved") [ -e "$FAKE/bucket/saved" ] ;;
   *"storage ls"*) exit 1 ;;
+  *"storage cat"*"/stage2-trial/trial_check.txt") cat "$FAKE/trial_check.txt" ;;
+  *"storage cp"*"/stage2-trial/scores/"*) [ -e "$FAKE/trial_check.txt" ] && echo '{}' > "${@: -1}/a_trial_score.json" ;;
+  *"storage cp"*"/stage1/colonies/"*) cp "$FAKE/stage1_births.jsonl" "${@: -1}" ;;
   *"storage rsync"*)
     if [ -n "${LAST_UPLOAD_FAILS:-}" ] && grep -q DONE "$3/status.txt"; then exit 1; fi
     cp -r "$3"/. "$FAKE/bucket/" ;;
@@ -42,22 +48,31 @@ esac
 """
 
 # Each newborn command adds one line. CRASH_SEED fails once, or every time with CRASH_ALWAYS.
+# CRASH_SCORE does the same for scoring the one colony whose directory it names.
 PYTHON = r"""
 case "$*" in *run_inheritance_ladder.py*) echo "$*" >> "$FAKE/python.log" ;; *) exit 0 ;; esac
 [ -z "$CUDA_VISIBLE_DEVICES" ] || exit 9
 seed="$(sed -n 's/.*--seeds \([0-9]*\).*/\1/p' <<<"$*")"
 out="$(sed -n 's/.*--output-dir \([^ ]*\).*/\1/p' <<<"$*")"
+crash_once() { [ -n "${CRASH_ALWAYS:-}" ] || [ ! -e "$FAKE/crashed" ] && touch "$FAKE/crashed"; }
 case "$*" in
   *" colonies "*)
-    for world in patchy spread; do
-      mkdir -p "$out/$world/seed_$seed"
-      echo '{}' > "$out/$world/seed_$seed/births.jsonl"
-      echo large > "$out/$world/seed_$seed/simulation.db"
+    worlds="$(sed -n 's/.*--worlds \([a-z]*\).*/\1/p' <<<"$*")"
+    for world in ${worlds:-patchy spread}; do
+      folder="$out/$world/seed_$seed"
+      mkdir -p "$folder"
+      echo '{}' > "$folder/births.jsonl"
+      echo large > "$folder/simulation.db"
+      case "$*" in *" --births "*) echo '{}' | tee "$folder/ladder_colony.json" > "$folder/ladder_config.json" ;; esac
     done ;;
+  *" score "*)
+    folder="$(sed -n 's/.*--colonies \([^ ]*\).*/\1/p' <<<"$*")"
+    [ -e "$folder/simulation.db" ] || exit 8
+    case "$folder" in *"${CRASH_SCORE:-no crash}") crash_once && exit 137 ;; esac
+    mkdir -p "$out" && echo '{}' > "$out/$(tr / _ <<<"${folder#*/work/colonies/}").json" ;;
+  *" trial-check "*) echo "**All checks pass.**"; exit 1 ;;
   *" newborns "*)
-    if [ "$seed" = "${CRASH_SEED:-}" ] && { [ -n "${CRASH_ALWAYS:-}" ] || [ ! -e "$FAKE/crashed" ]; }; then
-      touch "$FAKE/crashed"; exit 137
-    fi
+    if [ "$seed" = "${CRASH_SEED:-}" ] && crash_once; then exit 137; fi
     echo '{}' >> "$out/seed_$seed.jsonl" ;;
 esac
 """
@@ -73,6 +88,8 @@ def cloud(tmp_path):
         "git": '[ "$1" != clone ] || mkdir -p "${@: -1}"',
         "python-stub": PYTHON,
         "python312": VENV,
+        # The real one also follows OMP_NUM_THREADS, which the machine sets to 1.
+        "nproc": '[ "$1" = --all ] && echo 8 || echo 1',
         **dict.fromkeys(("apt-get", "curl", "shutdown", "snap", "true-stub"), "exit 0"),
     }
     (tmp_path / "bin").mkdir()
@@ -123,6 +140,7 @@ def test_machine_runs_the_whole_protocol(cloud, tmp_path, run, seeds, newborns):
     log = cloud(tmp_path / "startup.sh").stdout
 
     assert "DONE all seeds finished" in log
+    assert "up to 7 side by side" in log
     commands = _ladder_commands(tmp_path)
     assert sorted(seed for c in commands if c.command == "colonies" for seed in c.seeds) == seeds
     assert all(c.num_steps == 3000 for c in commands if c.command == "colonies")
@@ -199,3 +217,105 @@ def test_results_wait_for_a_running_machine(cloud, tmp_path):
     assert result.returncode == 1
     assert "still running" in result.stdout
     assert "instances delete" not in (tmp_path / "gcloud.log").read_text(encoding="utf-8")
+
+
+def _start_stage_2(cloud, tmp_path, run, **extra):
+    """Start a Stage 2 run, after a trial that passed if it is the main one."""
+    if run == "stage2":
+        (tmp_path / "trial_check.txt").write_text("**All checks pass.**\n\n## Births and parents\n", encoding="utf-8")
+    return cloud(SCRIPT, "start", run, answer="yes\n", COMMIT=COMMIT, **extra)
+
+
+@pytest.mark.parametrize(("run", "seeds"), [("stage2-trial", range(7, 11)), ("stage2", range(41, 81))])
+def test_stage_2_grows_and_scores_every_colony(cloud, tmp_path, run, seeds):
+    started = _start_stage_2(cloud, tmp_path, run)
+    assert started.returncode == 0, started.stderr
+    log = cloud(tmp_path / "startup.sh").stdout
+
+    assert "DONE all colonies finished" in log
+    commands = _ladder_commands(tmp_path)
+    grown = [c for c in commands if c.command == "colonies" and c.num_steps == 4000]
+    planned = list(product(BIRTH_RULES, LADDER_WORLDS, seeds))
+    assert sorted((c.births, *c.worlds, *c.seeds) for c in grown) == sorted(planned)
+    assert all((c.max_population, c.keep_checkpoint) == (96, False) for c in grown)
+    # Each rule has its own directory, or its colonies would be taken for another rule's.
+    assert all(Path(c.output_dir).name == c.births for c in grown)
+
+    bucket = tmp_path / "bucket"
+    assert len(list((bucket / "scores").glob("*.json"))) == len(planned)
+    progress = (bucket / "progress.txt").read_text(encoding="utf-8")
+    assert f"colonies finished: {len(planned)} of {len(planned)}. " in progress
+    assert sum(path.name == "births.jsonl" for path in (bucket / "colonies").rglob("*")) == len(planned)
+    # No database is saved, and none is left to fill the machine's disk.
+    assert not [path for folder in (bucket, tmp_path / "work") for path in folder.rglob("*.db")]
+
+    last = commands[-1]
+    assert Path(last.scores).name == "scores"
+    if run == "stage2":
+        assert last.command == "analyze-colonies"
+        assert [path.name for path in Path(last.trial).iterdir()] == ["a_trial_score.json"]
+    else:
+        assert last.command == "trial-check"
+        # A failed check is a result, so it is saved like any other.
+        assert "All checks pass" in (bucket / "trial_check.txt").read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize(
+    ("stage_1", "words", "warned"),
+    [("{}\n", "the same births", False), ("{}\n{}\n", "DIFFERENT births", True), (None, "not compared", True)],
+)
+def test_the_trial_first_grows_a_stage_1_colony_again(cloud, tmp_path, stage_1, words, warned):
+    if stage_1 is not None:
+        (tmp_path / "stage1_births.jsonl").write_text(stage_1, encoding="utf-8")
+    _start_stage_2(cloud, tmp_path, "stage2-trial")
+    log = cloud(tmp_path / "startup.sh").stdout
+
+    again = [c for c in _ladder_commands(tmp_path) if c.command == "colonies" and c.num_steps == 3000]
+    assert sorted((c.births, *c.worlds, *c.seeds, c.max_population) for c in again) == [
+        ("cold", "patchy", 11, 48),
+        ("cold", "spread", 11, 48),
+    ]
+    assert (tmp_path / "bucket" / "stage1_match.txt").read_text(encoding="utf-8").count(words) == 2
+    assert ("WARNING no match with Stage 1" in log) is warned
+    assert "DONE all colonies finished" in log
+
+
+def test_what_the_trial_decides_can_be_changed(cloud, tmp_path):
+    started = _start_stage_2(cloud, tmp_path, "stage2", SEEDS="41 42", STEPS="6000", CAP="128", MAX_HOURS="16")
+    assert f"16 colonies of 6000 steps, population cap 128, commit {COMMIT}" in started.stdout
+    assert "--max-run-duration=16h" in (tmp_path / "gcloud.log").read_text(encoding="utf-8")
+    cloud(tmp_path / "startup.sh")
+
+    grown = [c for c in _ladder_commands(tmp_path) if c.command == "colonies"]
+    assert len(grown) == 16
+    assert {(c.num_steps, c.max_population) for c in grown} == {(6000, 128)}
+
+
+def test_a_colony_that_could_not_be_scored_is_tried_again(cloud, tmp_path):
+    _start_stage_2(cloud, tmp_path, "stage2-trial")
+    log = cloud(tmp_path / "startup.sh", CRASH_SCORE="full/spread/seed_9").stdout
+    assert "RETRY colonies full-spread-9" in log
+    assert "DONE all colonies finished" in log
+
+
+def test_no_trial_result_while_a_colony_is_missing(cloud, tmp_path):
+    _start_stage_2(cloud, tmp_path, "stage2-trial")
+    log = cloud(tmp_path / "startup.sh", CRASH_SCORE="full/spread/seed_9", CRASH_ALWAYS="1").stdout
+    assert "FAILED colonies full-spread-9. Not analyzed" in log
+    assert "trial-check" not in {c.command for c in _ladder_commands(tmp_path)}
+
+
+def test_stage_2_needs_a_commit_and_the_main_run_needs_the_trial(cloud, tmp_path):
+    for commit in ("", "0123abc"):
+        refused = cloud(SCRIPT, "start", "stage2-trial", answer="yes\n", COMMIT=commit)
+        assert refused.returncode == 1
+        assert "Set COMMIT" in refused.stdout
+    refused = cloud(SCRIPT, "start", "stage2", answer="yes\n", COMMIT=COMMIT)
+    assert refused.returncode == 1
+    assert "Run stage2-trial first" in refused.stdout
+    assert "instances create" not in (tmp_path / "gcloud.log").read_text(encoding="utf-8")
+
+    # Before asking, it shows the trial's checks and leaves out the tables below them.
+    started = _start_stage_2(cloud, tmp_path, "stage2")
+    assert "**All checks pass.**" in started.stdout
+    assert "Births and parents" not in started.stdout

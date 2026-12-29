@@ -30,6 +30,8 @@ An agent's *birth network* is the network it started life with, and the
 difference from its current network is what it has learned. A child gets the
 birth network plus a dose of the learning. :func:`capture_birth_policy` keeps
 the birth network; it only runs when the run's policy asks for it.
+:func:`draws_cold_birth` lets a run start some of its births cold, by a coin flip
+that never touches the simulation's random state.
 
 Of P1–P4, only P2 changes the child's exploration rate. The others leave it at
 the child's own ``epsilon_start`` gene, so arms that copy the same weights can
@@ -40,6 +42,7 @@ still differ in how often a newborn uses them.
 from __future__ import annotations
 
 import copy
+import hashlib
 import inspect
 import zlib
 from typing import Any, Callable, Dict, Optional, Tuple
@@ -667,6 +670,17 @@ def apply_dosed_policy_warmstart(
         )
         return WARMSTART_REASON_LOAD_FAILED
     return None
+
+
+def draws_cold_birth(share: float, seed: Optional[int], child_id: Any) -> bool:
+    """Flip one birth's coin: whether the child starts cold instead of inheriting.
+
+    ``share`` is the chance of a cold start. The draw depends only on the run's
+    seed and the child's ID, so a rerun makes the same draws and the simulation's
+    own random numbers are never used up.
+    """
+    digest = hashlib.sha256(f"{seed}:{child_id}".encode("utf-8")).digest()
+    return int.from_bytes(digest[:6], "big") / 2**48 < share
 
 
 def apply_newborn_epsilon(offspring: Any, epsilon: float) -> bool:

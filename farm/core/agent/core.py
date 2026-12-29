@@ -48,6 +48,7 @@ from farm.core.policy_inheritance import (
     apply_p3_policy_warmstart,
     apply_p4_policy_warmstart,
     capture_birth_policy,
+    draws_cold_birth,
     training_updates,
 )
 from farm.core.state import AgentState, AgentStateManager
@@ -1827,6 +1828,9 @@ class AgentCore:
         - ``"p4"``: gated/blended transfer (fitness gate + weight blend).
         - ``"dose"``: parent's birth network plus a dose of what it learned.
 
+        With a ``cold_birth_share``, that share of births skips the warm start
+        and begins cold, as in ``"baldwinian"`` mode.
+
         A configured ``newborn_epsilon`` is applied last and in every mode, so
         it also replaces P2's damped ε and covers children whose warm-start was
         skipped.
@@ -1862,7 +1866,9 @@ class AgentCore:
         telemetry = getattr(self.environment, "inheritance_telemetry", None)
         if getattr(policy, "log_births", False) is not True or not isinstance(telemetry, InheritanceTelemetry):
             return
-        mode = policy.inheritance_mode
+        # The start this child got, which can differ from the run's mode: a run with a
+        # ``cold_birth_share`` draws one for each birth.
+        mode = "baldwinian" if outcome == "cold" else policy.inheritance_mode
         algorithm = getattr(getattr(offspring.behavior, "decision_module", None), "algorithm", None)
         telemetry.record_birth(
             {
@@ -1887,6 +1893,11 @@ class AgentCore:
         if warmstart_hook is None:
             # ``baldwinian`` (cold start) and any unrecognized mode are no-ops.
             return "cold"
+        cold_share = getattr(policy, "cold_birth_share", 0.0)
+        # The type check keeps stand-in policies without the setting switched off.
+        if isinstance(cold_share, (int, float)) and cold_share > 0:
+            if draws_cold_birth(cold_share, policy.seed, offspring.agent_id):
+                return "cold"
 
         warmstart_kwargs = _warmstart_kwargs_for_mode(inheritance_mode, policy)
         skip_reason = warmstart_hook(self, offspring, **warmstart_kwargs)

@@ -535,12 +535,19 @@ class IntrinsicEvolutionPolicy:
             within each weight tensor before applying it. A control that moves
             the child as far from the birth network without passing on what was
             learned.
+        cold_birth_share: Share of births in ``[0, 1]`` that start cold, whatever
+            ``inheritance_mode`` says. Each birth is drawn from ``seed`` and the
+            child's ID, so the draws repeat exactly and use none of the
+            simulation's random numbers. A share between 0 and 1 therefore needs a
+            ``seed``. 0 (default) lets every birth follow ``inheritance_mode``.
         track_birth_policy: Keep a copy of every agent's birth network, and save
             it in checkpoints. Always on in ``"dose"`` mode. Turn it on in other
             modes when a later run will need the parents' birth networks. Costs
             one network per living agent.
         log_births: Write one row per birth to ``births.jsonl``: child, parent,
             how the child started, and the parent's age and training updates.
+            ``mode`` is the start that child got, so it is ``"baldwinian"`` for one
+            that drew a cold start.
     """
 
     enabled: bool = True
@@ -567,6 +574,7 @@ class IntrinsicEvolutionPolicy:
     newborn_epsilon: Optional[float] = None
     warmstart_dose: float = 1.0
     warmstart_scramble: bool = False
+    cold_birth_share: float = 0.0
     track_birth_policy: bool = False
     log_births: bool = False
     reproduction_pressure: ReproductionPressureConfig = field(
@@ -615,6 +623,10 @@ class IntrinsicEvolutionPolicy:
             raise ValueError("newborn_epsilon must be between 0 and 1 when set.")
         if not 0.0 <= self.warmstart_dose <= 1.0:
             raise ValueError("warmstart_dose must be between 0 and 1.")
+        if not 0.0 <= self.cold_birth_share <= 1.0:
+            raise ValueError("cold_birth_share must be between 0 and 1.")
+        if 0.0 < self.cold_birth_share < 1.0 and self.seed is None:
+            raise ValueError("cold_birth_share draws each birth from the policy's seed, so set one.")
         # Derive reproduction_pressure from the selection_pressure preset/scale when set.
         if self.selection_pressure is not None:
             derived = _preset_or_scale_to_pressure_config(self.selection_pressure)
