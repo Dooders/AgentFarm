@@ -1,0 +1,60 @@
+name: profile-1367-report (temporary)
+on:
+  push:
+    branches: [tmp/1367-profile]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  report:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Merge the four jobs' results and print them
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh run download 52437232365 -D art
+          mkdir merged && cp art/*/profiles/*.json art/*/profiles/*.stacks.txt art/*/profiles/*.prof merged/
+          echo "##REPORT"; python -m scripts.profile_ladder report --results merged
+          echo "##RUNS"
+          python - <<'PY'
+          import json, statistics
+          from pathlib import Path
+          pops = {}
+          for path in sorted(Path("merged").glob("*.json")):
+              r = json.loads(path.read_text())
+              runs = r["runs"]
+              same = len({tuple(x["population"]) for x in runs}) == 1
+              p = runs[0]["population"]
+              pops[path.stem] = p
+              print(path.stem, "|", r["metadata"]["cpu"], "| runs", len(runs), "same population", same,
+                    "| wall", [round(x["wall_seconds"], 1) for x in runs], "| after", round(runs[0]["after_seconds"], 1),
+                    "| peak", max(p), "at", p.index(max(p)), "| every 250:", p[::250])
+          for world in ("patchy", "spread"):
+              a = pops[f"colony_{world}_time"]
+              for mode in ("parts", "sample", "cprofile"):
+                  b = pops[f"colony_{world}_{mode}"]
+                  first = next((i for i, (x, y) in enumerate(zip(a, b)) if x != y), None)
+                  print(world, "time vs", mode, "| first step where living agents differ:", first)
+          PY
+          echo "##SAMPLES"
+          python - <<'PY'
+          from pathlib import Path
+          from scripts.profile_ladder import PARTS, count_samples
+          for path in sorted(Path("merged").glob("*.stacks.txt")):
+              c = count_samples([path]); n = sum(c.values())
+              print(path.stem, n, {k: f"{c.get(k, 0) / n:.1%}" for k in PARTS if c.get(k)})
+          PY
+          echo "##SETUP"
+          python - <<'PY'
+          import pstats
+          from scripts.profile_step_loop import print_top
+          for world in ("patchy", "spread"):
+              s = pstats.Stats(f"merged/newborn_{world}_cprofile_run2_setup.prof")
+              print("==", world); print_top(s, "cumulative", 30, sum(v[2] for v in s.stats.values()))
+          PY
