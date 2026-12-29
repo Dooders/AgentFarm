@@ -1,0 +1,65 @@
+name: profile-1367 (temporary)
+on:
+  push:
+    branches: [tmp/1367-profile]
+permissions:
+  contents: read
+jobs:
+  profile:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    strategy:
+      fail-fast: false
+      matrix:
+        world: [patchy, spread]
+        # Headline times and the timers' overhead are compared, so they share a machine.
+        job: [time, look-inside]
+    env:
+      PYTHONHASHSEED: "0"
+      CUDA_VISIBLE_DEVICES: ""
+      OMP_NUM_THREADS: "1"
+      MKL_NUM_THREADS: "1"
+      OPENBLAS_NUM_THREADS: "1"
+      NUMEXPR_NUM_THREADS: "1"
+      WORLD: ${{ matrix.world }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements-lock.txt
+      - name: Install
+        run: |
+          python -m pip install -q --upgrade pip
+          pip install -q -r requirements-lock.txt
+          pip install -q -e . --no-deps
+          pip install -q py-spy
+          git rev-parse HEAD; lscpu | grep "Model name"; nproc --all; py-spy --version
+      - name: Test the profiler on the real engine
+        run: python -m pytest -ra tests/scripts/test_profile_ladder.py
+      - name: Headline times and shares
+        if: matrix.job == 'time'
+        run: |
+          python -m scripts.profile_ladder colony --world $WORLD --seed 1 --mode time --repeats 5 --out profiles --keep-colony colony > time.log 2>&1 || { tail -50 time.log; exit 1; }
+          python -m scripts.profile_ladder colony --world $WORLD --seed 1 --mode parts --out profiles > parts.log 2>&1 || { tail -50 parts.log; exit 1; }
+          for mode in time parts sample cprofile; do
+            python -m scripts.profile_ladder newborn --colony colony --mode $mode --repeats 5 --out profiles > newborn_$mode.log 2>&1 || { tail -50 newborn_$mode.log; exit 1; }
+          done
+      - name: Sampled stacks and call profile
+        if: matrix.job == 'look-inside'
+        run: |
+          for mode in sample cprofile; do
+            python -m scripts.profile_ladder colony --world $WORLD --seed 1 --mode $mode --out profiles > $mode.log 2>&1 || { tail -50 $mode.log; exit 1; }
+          done
+          sed -n '/^=== /,$p' cprofile.log
+      - name: Tables
+        run: python -m scripts.profile_ladder report --results profiles
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with:
+          name: profile-${{ matrix.world }}-${{ matrix.job }}
+          retention-days: 90
+          path: |
+            profiles/
+            *.log
