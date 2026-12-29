@@ -19,6 +19,7 @@ from farm.core.policy_inheritance import (
     apply_p3_policy_warmstart,
     capture_birth_policy,
     dosed_policy_state,
+    draws_cold_birth,
     training_updates,
 )
 from farm.runners.intrinsic_evolution_experiment import IntrinsicEvolutionPolicy
@@ -258,3 +259,23 @@ def test_food_counter_adds_up_successful_gathers_only():
         agent._record_food_gathered(result)
 
     assert agent.food_gathered == 4.5
+
+
+def test_cold_births_are_drawn_from_the_seed_and_the_childs_id():
+    children = [f"agent_{number}" for number in range(4000)]
+    draws = [draws_cold_birth(0.5, 11, child) for child in children]
+
+    assert draws == [draws_cold_birth(0.5, 11, child) for child in children]
+    assert draws != [draws_cold_birth(0.5, 12, child) for child in children]
+    assert 0.47 < sum(draws) / len(draws) < 0.53
+    assert not any(draws_cold_birth(0.0, 11, child) for child in children)
+    assert all(draws_cold_birth(1.0, 11, child) for child in children)
+
+
+def test_a_share_of_cold_births_must_be_a_share_and_needs_a_seed():
+    assert IntrinsicEvolutionPolicy().cold_birth_share == 0.0
+    assert IntrinsicEvolutionPolicy(cold_birth_share=1.0).seed is None
+    with pytest.raises(ValueError, match="cold_birth_share must be between 0 and 1"):
+        IntrinsicEvolutionPolicy(cold_birth_share=1.5, seed=1)
+    with pytest.raises(ValueError, match="so set one"):
+        IntrinsicEvolutionPolicy(cold_birth_share=0.5)

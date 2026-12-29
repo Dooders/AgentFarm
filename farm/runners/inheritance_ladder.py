@@ -14,7 +14,13 @@ It is tested in two steps:
    Each matched set can be repeated with different luck, to average it out.
 
 The parent can come from another colony, which tests learning in a world it does
-not fit. Protocol: ``docs/research/experiments/intrinsic_evolution/inheritance_dose_ladder.md``.
+not fit.
+
+Stage 2 asks about whole colonies instead. :func:`run_donor_colony` also grows
+colonies under the other :data:`BIRTH_RULES`, and
+:mod:`farm.runners.inheritance_ladder_colonies` scores them.
+
+Protocol: ``docs/research/experiments/intrinsic_evolution/inheritance_dose_ladder.md``.
 """
 
 from __future__ import annotations
@@ -71,6 +77,18 @@ MOST_TRAINED = "most_trained"
 LEAST_TRAINED = "least_trained"
 DONOR_ROLES: tuple[str, ...] = (MOST_TRAINED, LEAST_TRAINED)
 
+# What the newborns of a colony get, as settings for the ordinary reproduction code.
+BIRTH_RULES: dict[str, dict[str, Any]] = {
+    # A new random network. The only rule whose colonies can take tested newborns.
+    "cold": {"inheritance_mode": "baldwinian"},
+    # A coin flip for each birth: cold, or everything the parent has learned.
+    "mixed": {"inheritance_mode": "dose", "warmstart_dose": 1.0, "cold_birth_share": 0.5},
+    # Everything the parent has learned.
+    "full": {"inheritance_mode": "dose", "warmstart_dose": 1.0},
+    # The network the parent was born with, and nothing it learned.
+    "copied": {"inheritance_mode": "dose", "warmstart_dose": 0.0},
+}
+
 
 @dataclass(frozen=True)
 class ColonySettings:
@@ -88,10 +106,13 @@ class ColonySettings:
     newborn_epsilon: float = 0.2
     environment: str = "development"
     control_arm: str | None = None
+    births: str = "cold"
 
     def __post_init__(self) -> None:
         if self.world not in LADDER_WORLDS:
             raise ValueError(f"world must be one of {sorted(LADDER_WORLDS)}; got {self.world!r}.")
+        if self.births not in BIRTH_RULES:
+            raise ValueError(f"births must be one of {list(BIRTH_RULES)}; got {self.births!r}.")
         if self.founders < 1 or self.max_population < self.founders:
             raise ValueError("founders must be at least 1 and no more than max_population.")
 
@@ -119,16 +140,16 @@ class ColonySettings:
         return config
 
     def build_policy(self) -> IntrinsicEvolutionPolicy:
-        """Return the colony's policy: cold births, fixed genes, birth networks kept."""
+        """Return the colony's policy: its birth rule, fixed genes, birth networks kept."""
         return IntrinsicEvolutionPolicy(
             mutation_rate=0.0,
             mutation_scale=0.0,
             selection_pressure="none",
-            inheritance_mode="baldwinian",
             newborn_epsilon=self.newborn_epsilon,
             track_birth_policy=True,
             log_births=True,
             seed=self.seed,
+            **BIRTH_RULES[self.births],
         )
 
 
@@ -194,8 +215,13 @@ def _check_same_settings(host_dir: str | Path, donor_dir: str | Path) -> None:
         raise ValueError(f"The two colonies grew with different settings: {', '.join(differing)}.")
 
 
-def run_donor_colony(settings: ColonySettings, output_dir: str | Path) -> IntrinsicEvolutionResult:
-    """Grow one colony in which every birth starts cold, and keep its last checkpoint.
+def run_donor_colony(
+    settings: ColonySettings, output_dir: str | Path, *, keep_checkpoint: bool = True
+) -> IntrinsicEvolutionResult:
+    """Grow one colony under its birth rule, and keep its last checkpoint.
+
+    The checkpoint holds every living agent's networks and replay. Without it a colony
+    can still be scored, but no newborn can be tested in it.
 
     A colony is run in one go. Resuming from a mid-run checkpoint would drop the
     action log that food and offspring counts are read from.
@@ -212,13 +238,15 @@ def run_donor_colony(settings: ColonySettings, output_dir: str | Path) -> Intrin
         IntrinsicEvolutionExperimentConfig(
             num_steps=settings.num_steps,
             snapshot_interval=settings.num_steps,
+            # A checkpoint due after the last step is never written.
+            checkpoint_interval=None if keep_checkpoint else settings.num_steps + 1,
             install_default_initial_diversity=False,
             # The world is already in the config, so no preset may overwrite it.
             initial_conditions=InitialConditionsConfig(profile="legacy"),
             policy=settings.build_policy(),
             output_dir=str(output_dir),
             seed=settings.seed,
-            keep_checkpoint=True,
+            keep_checkpoint=keep_checkpoint,
             control_arm=settings.control_arm,
         ),
     ).run(primary_endpoint="food gathered by age 50")
@@ -340,6 +368,8 @@ def run_newborn(
     host, payload = _load_colony(host_dir)
     at_home = Path(host_dir).resolve() == Path(donor_dir).resolve()
     donor_colony, donor_payload = (host, payload) if at_home else _load_colony(donor_dir)
+    if host.births != "cold" or donor_colony.births != "cold":
+        raise ValueError("Newborns are only tested in colonies where every other birth starts cold.")
     config = read_colony_config(host_dir)
     if not at_home:
         _check_same_settings(host_dir, donor_dir)

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run the inheritance ladder: grow donor colonies, then test newborns in them.
+"""Run the inheritance ladder: grow colonies, then test newborns in them or score them whole.
 
 Protocol: docs/research/experiments/intrinsic_evolution/inheritance_dose_ladder.md
 
@@ -32,6 +32,17 @@ Protocol: docs/research/experiments/intrinsic_evolution/inheritance_dose_ladder.
 ``newborns`` writes one file per seed and skips runs that are already in it, so it
 can be stopped and restarted, and different seeds can run side by side. Raising
 ``--repeats`` later adds only the new ones.
+
+Stage 2 compares whole colonies that grew under four birth rules. Give each rule its own
+directory, score the finished colonies, then check the trial or run the tests::
+
+    PYTHONHASHSEED=0 python scripts/run_inheritance_ladder.py colonies --births mixed \\
+        --output-dir experiments/stage_2/colonies/mixed --seeds 7 8 9 10 \\
+        --num-steps 4000 --max-population 96 --no-checkpoint
+    python scripts/run_inheritance_ladder.py score \\
+        --colonies experiments/stage_2/colonies --output-dir experiments/stage_2/scores
+    python scripts/run_inheritance_ladder.py trial-check --scores experiments/stage_2/scores
+    python scripts/run_inheritance_ladder.py analyze-colonies --scores MAIN --trial TRIAL
 """
 
 from __future__ import annotations
@@ -59,6 +70,7 @@ if str(_repo_root) not in sys.path:
 from scipy.stats import spearmanr  # noqa: E402
 
 from farm.runners.inheritance_ladder import (  # noqa: E402
+    BIRTH_RULES,
     COLONY_FILENAME,
     DONOR_ROLES,
     LADDER_WORLDS,
@@ -76,6 +88,12 @@ from farm.runners.inheritance_ladder_analysis import (  # noqa: E402
     analyze,
     format_report,
     pilot_report,
+)
+from farm.runners.inheritance_ladder_colonies import score_colony  # noqa: E402
+from farm.runners.inheritance_ladder_colonies_analysis import (  # noqa: E402
+    analyze_colonies,
+    check_trial,
+    format_colonies_report,
 )
 from scripts.analyze_early_life_fitness import _find_db, food_offspring_pairs  # noqa: E402
 
@@ -95,6 +113,11 @@ def run_colonies(args: argparse.Namespace) -> int:
                 print(f"colony {target}")
                 continue
             status = colony_status(target)
+            grown_with = args.births if status == "missing" else ColonySettings.read(target).births
+            if grown_with != args.births:
+                print(f"{target} has --births {grown_with}. Use another --output-dir for this rule.", file=sys.stderr)
+                unfinished += 1
+                continue
             if status in ("ready", "died_out", "control"):
                 print(f"done already ({status}): {target}")
                 continue
@@ -113,8 +136,9 @@ def run_colonies(args: argparse.Namespace) -> int:
                 newborn_epsilon=args.newborn_epsilon,
                 environment=args.environment,
                 control_arm=args.control_arm,
+                births=args.births,
             )
-            result = run_donor_colony(settings, target)
+            result = run_donor_colony(settings, target, keep_checkpoint=args.keep_checkpoint)
             print(f"{target}: {result.final_population} agents after {result.num_steps_completed} steps")
             # A finished world and its agents point at each other, so only a collection frees them.
             gc.collect()
@@ -231,10 +255,63 @@ def run_analysis(args: argparse.Namespace) -> int:
     result = analyze(records, args.newborn_epsilon)
     print(format_report(result))
     if args.output:
-        # JSON has no NaN, so a missing number is saved as null.
-        clean = json.loads(json.dumps(result), parse_constant=lambda _: None)
-        Path(args.output).parent.mkdir(parents=True, exist_ok=True)
-        Path(args.output).write_text(json.dumps(clean, indent=2) + "\n", encoding="utf-8")
+        _save_json(result, args.output)
+    return 0
+
+
+def _save_json(result: dict[str, Any], path: str | Path) -> None:
+    # JSON has no NaN, so a missing number is saved as null.
+    clean = json.loads(json.dumps(result), parse_constant=lambda _: None)
+    Path(path).parent.mkdir(parents=True, exist_ok=True)
+    Path(path).write_text(json.dumps(clean, indent=2) + "\n", encoding="utf-8")
+
+
+def score_colonies(args: argparse.Namespace) -> int:
+    """Save one small record for each finished colony under a directory."""
+    folders = sorted(path.parent for path in Path(args.colonies).rglob(COLONY_FILENAME))
+    if not folders:
+        print(f"No colonies in {args.colonies}.", file=sys.stderr)
+        return 1
+    failed = 0
+    for folder in folders:
+        try:
+            record = score_colony(folder)
+        except ValueError as error:
+            print(f"not scored: {folder}: {error}", file=sys.stderr)
+            failed += 1
+            continue
+        target = Path(args.output_dir) / f"{record['births']}_{record['world']}_seed_{record['seed']}.json"
+        target.parent.mkdir(parents=True, exist_ok=True)
+        # Written under another name first, so a file with this name is always complete.
+        partial = target.with_suffix(".tmp")
+        partial.write_text(json.dumps(record), encoding="utf-8")
+        partial.replace(target)
+        print(f"{target.name}: {len(record['newborns'])} newborns", flush=True)
+    return 1 if failed else 0
+
+
+def _scores(folder: str | Path) -> list[dict[str, Any]]:
+    return [json.loads(path.read_text(encoding="utf-8")) for path in sorted(Path(folder).glob("*_seed_*.json"))]
+
+
+def trial_check(args: argparse.Namespace) -> int:
+    """Print whether the Stage 2 trial passes the protocol's checks."""
+    passed, report = check_trial(_scores(args.scores))
+    print(report)
+    return 0 if passed else 1
+
+
+def run_colony_analysis(args: argparse.Namespace) -> int:
+    """Print the Stage 2 tests, and save them with every seed's numbers."""
+    records = _scores(args.scores)
+    trial = _scores(args.trial) if args.trial else None
+    if not records or trial == []:
+        print(f"No scored colonies in {args.trial if records else args.scores}.", file=sys.stderr)
+        return 1
+    result = analyze_colonies(records, trial)
+    print(format_colonies_report(result))
+    if args.output:
+        _save_json(result, args.output)
     return 0
 
 
@@ -255,9 +332,16 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     commands = parser.add_subparsers(dest="command", required=True)
 
-    colonies = commands.add_parser("colonies", help="Grow donor colonies.")
+    colonies = commands.add_parser("colonies", help="Grow colonies.")
     _add_matrix_arguments(colonies)
     colonies.add_argument("--output-dir", required=True)
+    colonies.add_argument(
+        "--births",
+        default="cold",
+        choices=list(BIRTH_RULES),
+        help="What every newborn gets: a new network, a coin flip between that and the parent's network, "
+        "the parent's network, or the one its parent was born with. Newborns are only tested in cold colonies.",
+    )
     colonies.add_argument("--num-steps", type=int, default=3000)
     colonies.add_argument("--founders", type=int, default=24)
     colonies.add_argument("--max-population", type=int, default=48)
@@ -270,6 +354,12 @@ def build_parser() -> argparse.ArgumentParser:
     )
     colonies.add_argument(
         "--restart-unfinished", action="store_true", help="Delete and rerun colonies stopped before they ended."
+    )
+    colonies.add_argument(
+        "--no-checkpoint",
+        dest="keep_checkpoint",
+        action="store_false",
+        help="Save memory and disk space. The colony can be scored, but takes no newborns.",
     )
     colonies.set_defaults(run=run_colonies)
 
@@ -302,6 +392,22 @@ def build_parser() -> argparse.ArgumentParser:
     analysis = commands.add_parser("analyze", help="Run the protocol's tests on finished newborns.")
     analysis.add_argument("--output", help="Also save the results as JSON.")
     analysis.set_defaults(run=run_analysis)
+
+    score = commands.add_parser("score", help="Reduce finished colonies to one small record each.")
+    score.add_argument("--colonies", required=True, help="Directory that holds finished colonies, at any depth.")
+    score.add_argument("--output-dir", required=True)
+    score.set_defaults(run=score_colonies)
+
+    trial = commands.add_parser("trial-check", help="Check that the Stage 2 trial allows the main run.")
+    trial.set_defaults(run=trial_check)
+
+    colony_analysis = commands.add_parser("analyze-colonies", help="Run the Stage 2 tests on scored colonies.")
+    colony_analysis.add_argument("--trial", help="The trial's scores, to tell whether colonies had room to gain.")
+    colony_analysis.add_argument("--output", help="Also save the results as JSON.")
+    colony_analysis.set_defaults(run=run_colony_analysis)
+
+    for command in (trial, colony_analysis):
+        command.add_argument("--scores", required=True, help="--output-dir of the score command.")
 
     for command in (pilot, analysis):
         command.add_argument("--newborns", required=True, help="--output-dir of the newborns command.")

@@ -170,7 +170,7 @@ def test_each_colony_is_freed_before_the_next(tmp_path, monkeypatch, worlds_in_m
         final_population = 5
         num_steps_completed = 10
 
-    monkeypatch.setattr(script, "run_donor_colony", lambda settings, path: build_world() or _Result())
+    monkeypatch.setattr(script, "run_donor_colony", lambda settings, path, **_: build_world() or _Result())
 
     assert script.main(["colonies", "--output-dir", str(tmp_path), "--worlds", "patchy", "--seeds", "1", "2"]) == 0
     assert left_over == [0, 0]
@@ -205,7 +205,7 @@ def test_unfinished_colony_is_kept_unless_asked_to_restart(tmp_path, monkeypatch
         final_population = 5
         num_steps_completed = 10
 
-    monkeypatch.setattr(script, "run_donor_colony", lambda settings, path: started.append(path) or _Result())
+    monkeypatch.setattr(script, "run_donor_colony", lambda settings, path, **_: started.append(path) or _Result())
     base = ["colonies", "--output-dir", str(tmp_path), "--worlds", "patchy", "--seeds", "1", "2"]
 
     # The unfinished colony is left alone, and the other seed still runs.
@@ -327,3 +327,111 @@ def test_analyze_prints_the_tests_and_saves_them(tmp_path, capsys):
 def test_analyze_without_records_fails(tmp_path, capsys):
     assert script.main(["analyze", "--newborns", str(tmp_path)]) == 1
     assert "No newborn records" in capsys.readouterr().err
+
+
+def test_colonies_pass_on_their_birth_rule_and_whether_to_keep_a_checkpoint(tmp_path, monkeypatch):
+    grown = []
+
+    class _Result:
+        final_population = 5
+        num_steps_completed = 10
+
+    def _fake_run(settings, path, *, keep_checkpoint):
+        grown.append((settings.births, settings.num_steps, settings.max_population, keep_checkpoint))
+        return _Result()
+
+    monkeypatch.setattr(script, "run_donor_colony", _fake_run)
+    base = ["colonies", "--output-dir", str(tmp_path), "--worlds", "patchy", "--seeds", "1"]
+
+    assert script.main(base) == 0
+    stage_2 = ["--births", "copied", "--num-steps", "4000", "--max-population", "96", "--no-checkpoint"]
+    assert script.main([*base, *stage_2]) == 0
+    assert grown == [("cold", 3000, 48, True), ("copied", 4000, 96, False)]
+
+
+def test_a_colony_grown_under_another_birth_rule_is_not_taken_for_this_one(tmp_path, monkeypatch, capsys):
+    target = _colony(tmp_path, survivors=None)
+    monkeypatch.setattr(script, "run_donor_colony", pytest.fail)
+    base = ["colonies", "--output-dir", str(tmp_path), "--worlds", "patchy", "--seeds", "1", "--births", "full"]
+
+    # Not even to delete and grow it again.
+    assert script.main([*base, "--restart-unfinished"]) == 1
+    assert "has --births cold" in capsys.readouterr().err
+    assert (target / COLONY_FILENAME).exists()
+
+
+def test_score_saves_one_record_per_colony_and_names_the_ones_it_cannot(tmp_path, monkeypatch, capsys):
+    colonies, scores = tmp_path / "colonies", tmp_path / "scores"
+    for seed in (1, 2):
+        _colony(colonies / "cold", seed=seed)
+
+    def _fake_score(folder):
+        settings = ColonySettings.read(folder)
+        if settings.seed == 2:
+            raise ValueError("steps are missing")
+        return {"births": settings.births, "world": settings.world, "seed": settings.seed, "newborns": [{}, {}]}
+
+    monkeypatch.setattr(script, "score_colony", _fake_score)
+
+    assert script.main(["score", "--colonies", str(colonies), "--output-dir", str(scores)]) == 1
+    printed = capsys.readouterr()
+    assert "2 newborns" in printed.out
+    assert "seed_2: steps are missing" in printed.err
+    assert [path.name for path in scores.iterdir()] == ["cold_patchy_seed_1.json"]
+    assert script.main(["score", "--colonies", str(tmp_path / "none"), "--output-dir", str(scores)]) == 1
+
+
+def _score_files(folder: Path, seeds: list[int], *, gain: float = 3.0) -> Path:
+    """Write every colony of each seed, with newborns that gain by inheriting in mixed ones."""
+    folder.mkdir()
+    for births, world, seed in product(("cold", "mixed", "full", "copied"), ("patchy", "spread"), seeds):
+        starts = {"mixed": ("cold", "full")}.get(births, (births,))
+        record = {
+            "births": births,
+            "world": world,
+            "seed": seed,
+            "num_steps": 1000,
+            "max_population": 96,
+            "population": [25 + (seed % 3 + 5 if births == "full" else 0)] * 1000,
+            "food_left": [100.0] * 1000,
+            "food_gathered": [4.0] * 1000,
+            "newborns": [
+                {
+                    "parent_id": "founder",
+                    "start": start,
+                    "inherited_in_a_row": int(start != "cold"),
+                    "parent_inherited_in_a_row": 0,
+                    "parent_training_updates": 5,
+                    "food": {"50": 4.0 + (gain + seed % 3 if start == "full" else 0.0), "300": None},
+                    "offspring": {"50": 0.0, "300": None},
+                }
+                for start in starts
+            ],
+        }
+        (folder / f"{births}_{world}_seed_{seed}.json").write_text(json.dumps(record), encoding="utf-8")
+    return folder
+
+
+def test_trial_check_says_whether_the_main_run_can_go_ahead(tmp_path, capsys):
+    scores = _score_files(tmp_path / "trial", [7, 8])
+    assert script.main(["trial-check", "--scores", str(scores)]) == 0
+    assert "All checks pass" in capsys.readouterr().out
+
+    (scores / "cold_patchy_seed_7.json").unlink()
+    assert script.main(["trial-check", "--scores", str(scores)]) == 1
+    assert "missing: cold patchy seed 7" in capsys.readouterr().out
+
+
+def test_analyze_colonies_prints_the_tests_and_saves_them(tmp_path, capsys):
+    scores, trial = _score_files(tmp_path / "main", [41, 42, 43, 44]), _score_files(tmp_path / "trial", [7])
+    saved = tmp_path / "results" / "stage_2.json"
+    command = ["analyze-colonies", "--scores", str(scores), "--trial", str(trial), "--output", str(saved)]
+
+    assert script.main(command) == 0
+    assert "Inheriting learning pays at both scales." in capsys.readouterr().out
+    result = json.loads(saved.read_text(encoding="utf-8"), parse_constant=pytest.fail)
+    assert (result["seeds"], result["no_room"]) == ([41, 42, 43, 44], [])
+
+    (tmp_path / "empty").mkdir()
+    assert script.main(["analyze-colonies", "--scores", str(scores), "--trial", str(tmp_path / "empty")]) == 1
+    assert "No scored colonies" in capsys.readouterr().err
