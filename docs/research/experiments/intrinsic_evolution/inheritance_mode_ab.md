@@ -2,7 +2,8 @@
 
 > **Superseded.** The planned re-run of this protocol is replaced by the
 > [Inheritance dose ladder](inheritance_dose_ladder.md), which turns the arms into one
-> dose and scores food instead of training reward. The scripts below still work.
+> dose and scores food instead of training reward. Its first results are in
+> [Stage 1 results](inheritance_dose_ladder_results.md). The scripts below still work.
 
 This protocol runs matched intrinsic-evolution sweeps under two inheritance
 modes to quantify when Lamarckian warm-starting is worth potential stability

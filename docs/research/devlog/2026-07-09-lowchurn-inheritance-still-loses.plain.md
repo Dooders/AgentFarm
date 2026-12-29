@@ -1,3 +1,11 @@
+> **Superseded, 2026-12-29.** The main conclusions of this post do not hold. In the version of the simulation it used, agents could not move and saw almost no food. We fixed that and asked the question again in a new way.
+>
+> - **The "richest handoff" was really the smallest.** It was only half the parent's skill, mixed with half a random start.
+> - **"Richer handoffs make it worse" does not hold up.** In the new runs, children gathered more food the more of their parent's learning they started with.
+> - **Inheriting does not always lose.** Children that got a full copy of their parent's skill gathered 6.93 food in their first 50 steps. Those that started fresh gathered 3.73.
+>
+> The new runs add one child at a time to a settled colony. They do not compare crowded and sparse colonies again. The original post follows unchanged. The new numbers are in the [results]({{ '/research/experiments/intrinsic_evolution/inheritance_dose_ladder_results/' | relative_url }}).
+
 The previous inheritance-ladder post left one doubt open. Every run filled the colony to its cap, while the earlier "is there skill worth inheriting?" test used a sparse world. Maybe warm-start only failed because children were born into a crowd.
 
 This post reruns the same comparison with the colony capped at eight agents, matching that earlier sparse test.

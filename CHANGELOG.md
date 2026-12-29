@@ -34,6 +34,20 @@ Baseline packaged release at `0.1.0`. Detailed history is captured in the dated 
 
 ## Entries
 
+### 2026-12-29
+
+#### Docs
+
+- **July inheritance ladder superseded** — Stage 1 of the inheritance dose
+  ladder is written up in
+  [`inheritance_dose_ladder_results.md`](docs/research/experiments/intrinsic_evolution/inheritance_dose_ladder_results.md).
+  Newborns gathered more early food the more of their parent's learning they
+  started with, so "more payload, more harm" does not hold up. The 2026-07-08
+  and 2026-07-09 posts are marked superseded, with a correction that `p4` carried
+  the smallest payload, not the richest. Devlog index, catalog and audit status
+  are updated.
+  ([#1271](https://github.com/Dooders/AgentFarm/issues/1271))
+
 ### 2026-12-28
 
 #### Added

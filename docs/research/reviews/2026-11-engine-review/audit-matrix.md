@@ -94,14 +94,20 @@ the main engine, so the M0 defects never applied. Its recorded runs predate a
 correction to its own defection rule. It was repeated on 2026-12-26
 ([#1272](https://github.com/Dooders/AgentFarm/issues/1272)).
 
+The two July inheritance-ladder posts are marked done under
+[#1271](https://github.com/Dooders/AgentFarm/issues/1271). They were replaced by a new
+design, not repeated with the original seeds and arms. The
+[Stage 1 results](../../experiments/intrinsic_evolution/inheritance_dose_ladder_results.md)
+finished on 2026-12-29 and reverse their main finding.
+
 ## Called-out entries from #1069
 
 | Date | Entry | Status | Why |
 | --- | --- | --- | --- |
 | 2026-05-16 | [Is the DQN actually learning?](../../devlog/2026-05-16-is-the-dqn-actually-learning.md) | `re-run` | Review 4.4: late-vs-early decision quality barely above zero is the expected outcome of findings 1–4 (no movement, blind RESOURCES, ignored YAML ranges, malformed terminal/reward signal). The four DQN wiring bugs and their unit tests are code facts; the learning-gain and lifespan claims are engine claims. |
 | 2026-06-04 | [Are we measuring at the wrong level?](../../devlog/2026-06-04-are-we-measuring-at-the-wrong-level.md) | `re-run` | Warm-start losses were scored on net early `agent_states.total_reward` and `agent_actions.reward` from the same 36-run A/B. Review 4.4: inherited Q-functions trained on the malformed signal would transfer noise. [#1062](https://github.com/Dooders/AgentFarm/issues/1062) also means the logged `total_reward` was not the training reward. |
-| 2026-07-08 | [The inheritance ladder doesn't climb](../../devlog/2026-07-08-inheritance-ladder-warm-start-clamps-offspring.md) | `re-run` | Same malformed-signal argument as 2026-06-04, on the 90-run P0–P4 ladder graded on early-life RL reward. |
-| 2026-07-09 | [Sparse ecology doesn't save the ladder](../../devlog/2026-07-09-lowchurn-inheritance-still-loses.md) | `re-run` | Identical ladder under `--low-churn`. Ranking claims stay unvalidated until the M0 engine re-run. |
+| 2026-07-08 | [The inheritance ladder doesn't climb](../../devlog/2026-07-08-inheritance-ladder-warm-start-clamps-offspring.md) | `re-run` (done, #1271) | Same malformed-signal argument as 2026-06-04, on the 90-run P0–P4 ladder graded on early-life RL reward. Superseded: the direction reversed in the [dose ladder](../../experiments/intrinsic_evolution/inheritance_dose_ladder_results.md). |
+| 2026-07-09 | [Sparse ecology doesn't save the ladder](../../devlog/2026-07-09-lowchurn-inheritance-still-loses.md) | `re-run` (done, #1271) | Identical ladder under `--low-churn`. Superseded with 2026-07-08. The crowded and sparse settings were not compared again. |
 | 2026-06-09 | [When every agent has a different goal](../../devlog/2026-06-09-every-agent-a-different-goal.md) | `re-run` | Population and gather-share deltas are foraging outcomes. `reward_death_penalty` was sampled on [0, 50] while terminal transitions were never stored ([#1059](https://github.com/Dooders/AgentFarm/issues/1059)), so that gene had no Q-target gradient. |
 
 ## Devlog matrix
@@ -120,8 +126,8 @@ All paths are relative to this file.
 | DL-2026-06-04 | 2026-06-04 | Are we measuring at the wrong level? | [devlog](../../devlog/2026-06-04-are-we-measuring-at-the-wrong-level.md) | Y | Y | Y | Y | N | Same 36-run seeds as 2026-05-21 | Same two inheritance arms; scored at ages 10/25/50 | `re-run` |
 | DL-2026-06-09 | 2026-06-09 | When every agent has a different goal | [devlog](../../devlog/2026-06-09-every-agent-a-different-goal.md) | Y | Y | Y | Y | N | Base seed `42`, 20 paired replicates (`seed + r` in the runner) | `uniform`, `unique` | `re-run` |
 | DL-2026-06-20 | 2026-06-20 | The transferable-signal gate | [devlog](../../devlog/2026-06-20-transferable-signal-budget.md) | Y | Y | Y | N | N | `{42, 7, 19, 101, 137, 256}` | 3 stable profiles; eval policy `weighted` (gate) vs `greedy` (rejected baseline) | `re-run` |
-| DL-2026-07-08 | 2026-07-08 | Inheritance ladder, saturated | [devlog](../../devlog/2026-07-08-inheritance-ladder-warm-start-clamps-offspring.md) | Y | Y | Y | Y | N | `42 7 19 101 137 256` | `baldwinian`, `lamarckian`, `p2`, `p3`, `p4` | `re-run` |
-| DL-2026-07-09 | 2026-07-09 | Inheritance ladder, low-churn | [devlog](../../devlog/2026-07-09-lowchurn-inheritance-still-loses.md) | Y | Y | Y | Y | N | `42 7 19 101 137 256` | Same five arms, `max_population=8` | `re-run` |
+| DL-2026-07-08 | 2026-07-08 | Inheritance ladder, saturated | [devlog](../../devlog/2026-07-08-inheritance-ladder-warm-start-clamps-offspring.md) | Y | Y | Y | Y | N | `42 7 19 101 137 256` | `baldwinian`, `lamarckian`, `p2`, `p3`, `p4` | `re-run` (done, #1271) |
+| DL-2026-07-09 | 2026-07-09 | Inheritance ladder, low-churn | [devlog](../../devlog/2026-07-09-lowchurn-inheritance-still-loses.md) | Y | Y | Y | Y | N | `42 7 19 101 137 256` | Same five arms, `max_population=8` | `re-run` (done, #1271) |
 | DL-2026-07-29 | 2026-07-29 | Does selection pressure purge maladaptive goals? | [devlog](../../devlog/2026-07-29-selection-pressure-and-intrinsic-goals.md) | Y | Y | Y | Y | N | Base seed `42`, 20 paired replicates per pressure | `uniform`, `shared`, `unique` × `low`/`medium`/`high` | `re-run` |
 | DL-2026-09-12 | 2026-09-12 | The veil ceiling | [devlog](../../devlog/2026-09-12-veil-ceiling-observation-collapse.md) | N | N | N | N | N | `1`–`30` (manifest); bootstrap seed `20260911` | 13 conditions × Baldwinian/Lamarckian | `re-run` (done, #1272) |
 | DL-2026-12-24 | 2026-12-24 | Scarce ecology crosses a persistence floor | [devlog](../../devlog/2026-12-24-intrinsic-thresholds-under-scarce-ecology.md) | Y | Y | Y | N | N | `42, 7, 19, 3, 11` | Productivity, fragmentation, founding size, community mix; hysteresis restore arms | `unaffected` |
@@ -184,7 +190,17 @@ greedy +566 budget; the modest +15–30 budget is the re-run target.
 
 **DL-2026-07-08 / DL-2026-07-09.** Named in #1069 as the 2026-07
 inheritance ladder. Early-life reward ranking, ecology-blind clamp, and
-dose-response were all measured on the malformed signal.
+dose-response were all measured on the malformed signal. The
+[dose ladder](../../experiments/intrinsic_evolution/inheritance_dose_ladder_results.md)
+replaced both on the M0 engine, with 30 new seeds and food by age 50 as the
+measure. A newborn with a full copy of its parent's network gathered more
+food than one from a cold start, and food rose with the share of learning
+passed on. The July order was also wrong: `p4` was written up as the
+richest payload but passes on the least. `p2`, `p4` and the two July
+population caps were not re-run. The queue below asks for DL-2026-06-20
+before a new ladder is interpreted. That has not been re-run either. The
+dose ladder does not use its budget: it compares newborns with and without
+the parent's learning directly.
 
 **DL-2026-07-29.** Follow-up to 2026-06-09. Suppression, gather-share,
 and the `shared`/`unique` decomposition are the same foraging engine.
@@ -289,10 +305,10 @@ actions. Official stamp: seed `0`, 250×400×8.
 | [2026-06-09 plain](../../devlog/2026-06-09-every-agent-a-different-goal.plain.md) | Companion | inherits `re-run` |
 | [2026-06-20 technical](../../devlog/2026-06-20-transferable-signal-budget.md) | Finding | `re-run` |
 | [2026-06-20 plain](../../devlog/2026-06-20-transferable-signal-budget.plain.md) | Companion | inherits `re-run` |
-| [2026-07-08 technical](../../devlog/2026-07-08-inheritance-ladder-warm-start-clamps-offspring.md) | Finding | `re-run` |
-| [2026-07-08 plain](../../devlog/2026-07-08-inheritance-ladder-warm-start-clamps-offspring.plain.md) | Companion | inherits `re-run` |
-| [2026-07-09 technical](../../devlog/2026-07-09-lowchurn-inheritance-still-loses.md) | Finding | `re-run` |
-| [2026-07-09 plain](../../devlog/2026-07-09-lowchurn-inheritance-still-loses.plain.md) | Companion | inherits `re-run` |
+| [2026-07-08 technical](../../devlog/2026-07-08-inheritance-ladder-warm-start-clamps-offspring.md) | Finding | `re-run` (done, #1271) |
+| [2026-07-08 plain](../../devlog/2026-07-08-inheritance-ladder-warm-start-clamps-offspring.plain.md) | Companion | inherits `re-run` (done, #1271) |
+| [2026-07-09 technical](../../devlog/2026-07-09-lowchurn-inheritance-still-loses.md) | Finding | `re-run` (done, #1271) |
+| [2026-07-09 plain](../../devlog/2026-07-09-lowchurn-inheritance-still-loses.plain.md) | Companion | inherits `re-run` (done, #1271) |
 | [2026-07-29 technical](../../devlog/2026-07-29-selection-pressure-and-intrinsic-goals.md) | Finding | `re-run` |
 | [2026-07-29 plain](../../devlog/2026-07-29-selection-pressure-and-intrinsic-goals.plain.md) | Companion | inherits `re-run` |
 | [2026-09-12 technical](../../devlog/2026-09-12-veil-ceiling-observation-collapse.md) | Finding | `re-run` (done, #1272) |
@@ -305,7 +321,9 @@ Figures under `devlog/figures/` are assets, not findings.
 
 ### Catalog items
 
-All nine catalog headings are classified in the catalog matrix above.
+All nine headings in the catalog at the time of the audit are classified in
+the catalog matrix above. The inheritance dose ladder was added later, as the
+re-run of DL-2026-07-08 and DL-2026-07-09.
 
 ## Prioritized re-run queue
 
@@ -325,7 +343,7 @@ re-run as a new recorded protocol.
 | --- | --- | --- | --- |
 | P0 | DL-2026-05-16 | Default-config diagnostic; recover seed from the run record | Named in #1069; learning-gain claim is the review's corroborating exhibit |
 | P0 | DL-2026-06-04, DL-2026-05-21 | Seeds `42, 7, 19, 101, 137, 256`; Baldwinian vs Lamarckian; 3 profiles | Named warm-start losses on the malformed signal |
-| P0 | DL-2026-07-08, DL-2026-07-09 | Same six seeds; five arms; saturated then `max_population=8` | Named 2026-07 ladder |
+| Done | DL-2026-07-08, DL-2026-07-09 | Replaced by the dose ladder, seeds 11–40 (#1271) | Named 2026-07 ladder |
 | P0 | DL-2026-06-09, DL-2026-07-29 | Base seed `42`, 20 paired replicates; `uniform`/`unique`, then + `shared` × 3 pressures | Named foraging / gather-share finding |
 | P1 | DL-2026-06-20 | Seeds `{42, 7, 19, 101, 137, 256}`; 3 profiles; weighted eval | Precondition for the ladder; re-run before interpreting a new ladder |
 | P1 | DL-2026-05-12, DL-2026-05-18, DL-2026-05-04 | Six-seed list; 3 profiles; crossover off, then `uniform`/`blend` | Multi-seed ecology claims the project already treats as the baseline |
