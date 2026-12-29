@@ -152,7 +152,7 @@ class TestGetPerceptionNoSpatialService:
         core.environment = None  # No environment for this test
         component.attach(core)
 
-        return component
+        yield component  # Not return: only this frame keeps the core alive.
     
     def test_get_perception_no_spatial_service(self, component_with_core):
         """Test getting perception when spatial service is None."""
@@ -198,7 +198,7 @@ class TestGetPerceptionWithEntities:
         core.environment = None  # No environment for this test
         component.attach(core)
 
-        return component
+        yield component  # Not return: only this frame keeps the core alive.
     
     def test_get_perception_with_resources(self, component_with_services):
         """Test perception with nearby resources."""
@@ -312,7 +312,7 @@ class TestPositionDiscretization:
         core.environment = None  # No environment for this test
         component.attach(core)
 
-        return component
+        yield component  # Not return: only this frame keeps the core alive.
     
     @pytest.fixture
     def component_ceil(self):
@@ -330,7 +330,7 @@ class TestPositionDiscretization:
         core.environment = None  # No environment for this test
         component.attach(core)
 
-        return component
+        yield component  # Not return: only this frame keeps the core alive.
     
     @pytest.fixture
     def component_round(self):
@@ -348,7 +348,7 @@ class TestPositionDiscretization:
         core.environment = None  # No environment for this test
         component.attach(core)
 
-        return component
+        yield component  # Not return: only this frame keeps the core alive.
     
     def test_floor_discretization(self, component_floor):
         """Test floor discretization method."""
@@ -421,7 +421,7 @@ class TestBoundaryMarking:
         core.environment = None  # No environment for this test
         component.attach(core)
 
-        return component
+        yield component  # Not return: only this frame keeps the core alive.
     
     def test_boundary_marking_valid_positions(self, component_with_validation):
         """Test boundary marking with all valid positions."""
@@ -492,7 +492,7 @@ class TestObservationTensor:
         core.environment = None  # No environment for basic tests
         component.attach(core)
 
-        return component
+        yield component  # Not return: only this frame keeps the core alive.
     
     def test_observation_tensor_no_core(self):
         """Test observation tensor when no core is attached."""
@@ -889,7 +889,7 @@ class TestConsolidatedObservationSystem:
         core.environment = env
 
         component.attach(core)
-        return component
+        yield component  # Not return: only this frame keeps the core alive.
     
     def test_agent_observation_initialization(self, component_with_environment):
         """Test that AgentObservation is properly initialized from environment config."""
@@ -1195,6 +1195,7 @@ class TestRadiusConsistency:
         core.orientation = 0.0
         core.environment = env
         component.attach(core)
+        component.kept_core = core  # A component does not keep its core alive.
         return component
 
     def test_world_layers_follow_observation_window(self):

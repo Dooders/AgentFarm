@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING, Optional
 
 from farm.core.agent.interfaces import IAgentComponent
 from farm.core.agent.services import AgentServices
+from farm.utils.weak_reference import weak_reference
 
 if TYPE_CHECKING:
     from farm.core.agent.core import AgentCore
@@ -35,7 +36,21 @@ class AgentComponent(IAgentComponent):
         """
         self.services = services
         self.name = name or self.__class__.__name__
-        self.core: Optional["AgentCore"] = None
+        self.core = None
+    
+    @property
+    def core(self) -> Optional["AgentCore"]:
+        """The agent this component belongs to, or ``None`` if it has none.
+
+        Held weakly. The agent owns its components, so a strong reference back
+        would keep a dead agent and its networks in memory until the next full
+        garbage collection.
+        """
+        return self._core_ref()
+    
+    @core.setter
+    def core(self, core: Optional["AgentCore"]) -> None:
+        self._core_ref = weak_reference(core)
     
     def attach(self, core: "AgentCore") -> None:
         """Store reference to agent core."""

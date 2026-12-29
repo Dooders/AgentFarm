@@ -171,7 +171,7 @@ class TestReproduce:
         core.state.generation = 5
         component.attach(core)
         
-        return component
+        yield component  # Not return: only this frame keeps the core alive.
     
     def test_reproduce_success(self, component_with_core):
         """Test successful reproduction."""
