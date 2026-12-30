@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import json
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -10,6 +12,7 @@ import numpy as np
 import pytest
 import torch
 
+from farm.config import SimulationConfig
 from farm.core.agent.core import AgentCore
 from farm.core.decision.config import DecisionConfig
 from farm.core.decision.decision import TIANSHOU_AVAILABLE, DecisionModule
@@ -22,7 +25,13 @@ from farm.core.policy_inheritance import (
     draws_cold_birth,
     training_updates,
 )
-from farm.runners.intrinsic_evolution_experiment import IntrinsicEvolutionPolicy
+from farm.runners.intrinsic_evolution_experiment import (
+    BIRTH_LOG_FILENAME,
+    InitialConditionsConfig,
+    IntrinsicEvolutionExperiment,
+    IntrinsicEvolutionExperimentConfig,
+    IntrinsicEvolutionPolicy,
+)
 
 STATE_DIM = 8
 N_ACTIONS = 4
@@ -279,3 +288,72 @@ def test_a_share_of_cold_births_must_be_a_share_and_needs_a_seed():
         IntrinsicEvolutionPolicy(cold_birth_share=1.5, seed=1)
     with pytest.raises(ValueError, match="so set one"):
         IntrinsicEvolutionPolicy(cold_birth_share=0.5)
+
+
+def _read_jsonl(path: Path) -> list[dict]:
+    if not path.is_file():
+        return []
+    rows = []
+    with path.open(encoding="utf-8") as handle:
+        for line in handle:
+            line = line.strip()
+            if line:
+                rows.append(json.loads(line))
+    return rows
+
+
+def _breeding_config(seed: int) -> SimulationConfig:
+    """A small testing world whose well-fed founders breed within a few steps."""
+    config = SimulationConfig.from_centralized_config(environment="testing")
+    config.debug = False
+    config.verbose_logging = False
+    config.seed = seed
+    population = config.population
+    for agent_type in ("system_agents", "control_agents", "order_agents", "chaos_agents"):
+        setattr(population, agent_type, 0)
+    population.independent_agents = 6
+    population.max_population = 10
+    config.agent_behavior.initial_resource_level = 40
+    config.database.use_in_memory_db = True
+    return config
+
+
+@requires_tianshou
+@pytest.mark.ml
+def test_all_cold_births_in_dose_mode_skip_the_warm_start(tmp_path):
+    """A dose run that draws every birth cold starts each child as baldwinian."""
+    seed = 11
+    steps = 40
+    IntrinsicEvolutionExperiment(
+        _breeding_config(seed),
+        IntrinsicEvolutionExperimentConfig(
+            num_steps=steps,
+            snapshot_interval=steps,
+            install_default_initial_diversity=False,
+            initial_conditions=InitialConditionsConfig(profile="legacy"),
+            policy=IntrinsicEvolutionPolicy(
+                mutation_rate=0.0,
+                mutation_scale=0.0,
+                selection_pressure="none",
+                inheritance_mode="dose",
+                warmstart_dose=1.0,
+                cold_birth_share=1.0,
+                log_births=True,
+                seed=seed,
+            ),
+            output_dir=str(tmp_path),
+            seed=seed,
+        ),
+    ).run()
+
+    rows = _read_jsonl(tmp_path / BIRTH_LOG_FILENAME)
+    assert rows, "founders should have bred"
+    for row in rows:
+        assert row["mode"] == "baldwinian"
+        assert row["outcome"] == "cold"
+        assert row["dose"] is None
+
+    metadata = json.loads((tmp_path / "intrinsic_evolution_metadata.json").read_text(encoding="utf-8"))
+    metrics = metadata["policy_inheritance_metrics"]
+    assert metrics["warmstart_applied"] == 0
+    assert metrics["warmstart_skipped"] == 0
