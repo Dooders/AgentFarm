@@ -33,7 +33,6 @@ def main() -> None:
             unhealthy.append({"arm": rec["arm"], "seed": rec["seed"], "moved": rec.get("agents_moved"), "deaths": rec.get("deaths")})
         if int(rec.get("logged_range_mismatch") or 0) != 0:
             config_mismatches.append({"arm": rec["arm"], "seed": rec["seed"], "logged_range_mismatch": rec["logged_range_mismatch"]})
-    censuses = [(r["arm"], r["seed"], r["census"]) for r in records]
     unique_census_pairs = len({(r["seed"], r["census"]) for r in records if r["arm"] == "wide"})
     payload = {
         "planned_cells": len(SEEDS) * 2,
