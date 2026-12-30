@@ -1,0 +1,90 @@
+{
+  "n_ok": 10,
+  "n_failed": 0,
+  "seeds": [
+    9101,
+    9102,
+    9103,
+    9104,
+    9105
+  ],
+  "rows": [
+    {
+      "seed": 9101,
+      "local_census": 16,
+      "wide_census": 23,
+      "delta": -7.0,
+      "local_share_range": 6.0,
+      "wide_share_range": 30.0,
+      "local_success": 193,
+      "wide_success": 223,
+      "wide_beyond_6": 210,
+      "local_beyond_range": 21,
+      "local_deaths": 45,
+      "wide_deaths": 36
+    },
+    {
+      "seed": 9102,
+      "local_census": 20,
+      "wide_census": 20,
+      "delta": 0.0,
+      "local_share_range": 6.0,
+      "wide_share_range": 30.0,
+      "local_success": 172,
+      "wide_success": 207,
+      "wide_beyond_6": 197,
+      "local_beyond_range": 25,
+      "local_deaths": 41,
+      "wide_deaths": 37
+    },
+    {
+      "seed": 9103,
+      "local_census": 22,
+      "wide_census": 19,
+      "delta": 3.0,
+      "local_share_range": 6.0,
+      "wide_share_range": 30.0,
+      "local_success": 149,
+      "wide_success": 214,
+      "wide_beyond_6": 199,
+      "local_beyond_range": 8,
+      "local_deaths": 40,
+      "wide_deaths": 36
+    },
+    {
+      "seed": 9104,
+      "local_census": 19,
+      "wide_census": 20,
+      "delta": -1.0,
+      "local_share_range": 6.0,
+      "wide_share_range": 30.0,
+      "local_success": 179,
+      "wide_success": 174,
+      "wide_beyond_6": 157,
+      "local_beyond_range": 25,
+      "local_deaths": 46,
+      "wide_deaths": 45
+    },
+    {
+      "seed": 9105,
+      "local_census": 24,
+      "wide_census": 25,
+      "delta": -1.0,
+      "local_share_range": 6.0,
+      "wide_share_range": 30.0,
+      "local_success": 148,
+      "wide_success": 234,
+      "wide_beyond_6": 218,
+      "local_beyond_range": 18,
+      "local_deaths": 41,
+      "wide_deaths": 36
+    }
+  ],
+  "paired_sd": 3.6331804249169903,
+  "n_needed_80pct": 11.511690277045334,
+  "n_main": 20,
+  "pilot_wall_seconds": 1065.9656336020003,
+  "pilot_core_hours": 0.2961015648894445,
+  "manipulation_wide_beyond_6": 981,
+  "config_ok": true
+}

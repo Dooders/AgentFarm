@@ -181,6 +181,9 @@ simulations/
 !/experiments/veil_ceiling/results/**
 !/experiments/veil_ceiling/results_2026-12-26/
 !/experiments/veil_ceiling/results_2026-12-26/**
+!/experiments/share_range_census/
+!/experiments/share_range_census/**
+/experiments/share_range_census/raw/
 
 # Generated experiment outputs (regenerate via run_experiment.py / runners)
 /results/
