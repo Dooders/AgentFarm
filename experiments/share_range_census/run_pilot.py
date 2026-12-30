@@ -14,12 +14,13 @@ if os.environ.get("PYTHONHASHSEED") != "0":
     os.environ["PYTHONHASHSEED"] = "0"
     os.execv(sys.executable, [sys.executable, *sys.argv])
 
-from farm.cpu_thread_bootstrap import pin_cpu_math_threads
+# Delayed so CPU math threads are pinned before numpy/torch import.
+from farm.cpu_thread_bootstrap import pin_cpu_math_threads  # noqa: E402
 
 pin_cpu_math_threads(1)
 
-from farm.experiments.share_range_census.constants import ENGINE_COMMIT, PILOT_SEEDS
-from farm.experiments.share_range_census.runner import run_one
+from farm.experiments.share_range_census.constants import ENGINE_COMMIT, PILOT_SEEDS  # noqa: E402
+from farm.experiments.share_range_census.runner import run_one  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent
 RAW = ROOT / "raw" / "pilot"
