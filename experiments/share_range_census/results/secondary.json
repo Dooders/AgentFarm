@@ -1,0 +1,46 @@
+{
+  "successful_shares": {
+    "field": "successful_shares",
+    "mean_local": 168.15,
+    "mean_wide": 214.2,
+    "local_minus_wide": -46.05,
+    "ci_low": -58.72007668612147,
+    "ci_high": -33.37992331387852,
+    "p_value": 3.511048353895643e-07
+  },
+  "deaths": {
+    "field": "deaths",
+    "mean_local": 48.25,
+    "mean_wide": 37.7,
+    "local_minus_wide": 10.55,
+    "ci_low": 8.161291881735618,
+    "ci_high": 12.938708118264383,
+    "p_value": 1.838087226799644e-08
+  },
+  "failed_no_target": {
+    "field": "failed_no_target",
+    "mean_local": 91.85,
+    "mean_wide": 0.0,
+    "local_minus_wide": 91.85,
+    "ci_low": 86.28895596531582,
+    "ci_high": 97.41104403468417,
+    "p_value": 1.2816966154971809e-18
+  },
+  "births": {
+    "field": "births",
+    "mean_local": 39.55,
+    "mean_wide": 28.9,
+    "local_minus_wide": 10.65,
+    "ci_low": 8.345796592264586,
+    "ci_high": 12.954203407735415,
+    "p_value": 8.953098362414834e-09
+  },
+  "cap_hits": {
+    "local": 0,
+    "wide": 0
+  },
+  "extinctions": {
+    "local": 0,
+    "wide": 0
+  }
+}
