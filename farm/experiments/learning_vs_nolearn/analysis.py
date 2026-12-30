@@ -6,8 +6,6 @@ import json
 from pathlib import Path
 from typing import Any
 
-import numpy as np
-
 from farm.experiments.learning_vs_nolearn.constants import SESOI_AGENTS
 from farm.stats import cohens_dz, paired_ttest
 
