@@ -1,0 +1,11 @@
+{
+  "planned_cells": 40,
+  "present_cells": 40,
+  "missing": [],
+  "config_mismatches": [],
+  "unhealthy": [],
+  "wide_unique_seed_census_pairs": 20,
+  "n_records": 40,
+  "all_ok": true,
+  "wall_seconds": 4427.303555364
+}

@@ -1,0 +1,11 @@
+{
+  "n_effect_datasets": 200,
+  "n_null_datasets": 200,
+  "supported_when_effect": 199,
+  "supported_rate_when_effect": 0.995,
+  "false_alarms": 8,
+  "false_alarm_rate": 0.04,
+  "true_effect": -4.0,
+  "noise_sd": 4.0,
+  "n_seeds": 20
+}

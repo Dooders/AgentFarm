@@ -125,6 +125,15 @@ adaptation, and decision quality.
 Experiments that probe how population-level outcomes (dominance,
 cooperation, competition) emerge from agent and environment design.
 
+### Share range and late census
+
+Asks whether cutting the development share range from 30 to 6, with gathering range held at 6, changes the living census at step 400. On 20 paired seeds the difference was 0.10 agents (95% interval −1.97 to 2.17). The frozen verdict is that there is no effect that matters.
+
+- **Status:** Finished on 2026-12-30. Draft report; no person has checked it yet.
+- **Runner:** [`farm/experiments/share_range_census/`](../../farm/experiments/share_range_census/)
+- **Docs:** [Design](experiments/share_range_census/Design.md), [Results](experiments/share_range_census/RESULTS.md)
+- **Devlog:** [Cutting share range left late census unchanged](devlog/2026-12-30-share-range-census.md)
+
 ### One of a Kind
 
 A 500-iteration case study of dominance dynamics between System,

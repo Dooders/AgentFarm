@@ -1,0 +1,59 @@
+{
+  "arms": [
+    "wide",
+    "local"
+  ],
+  "content_hash": "fc72dd93797dd9a831e00cbe80d4deed6416ae2767977645e9bd7ca98859ecad",
+  "correction_method": "none; one primary comparison",
+  "created_at": "2026-12-30T19:21:55.197612+00:00",
+  "git_revision": "6b736a88687efc4bf3348e754e3a9c93cbc6f3be",
+  "hashed_fields": [
+    "schema_version",
+    "runner",
+    "primary_endpoint",
+    "arms",
+    "seeds",
+    "planned_analysis",
+    "correction_method",
+    "parameters"
+  ],
+  "parameters": {
+    "engine_commit": "b176317fbd56b9804e07056bc9dce2181bd576fe",
+    "gathering_range": 6.0,
+    "horizon": 400,
+    "local_share_range": 6.0,
+    "smallest_effect": 3.0,
+    "wide_share_range": 30.0
+  },
+  "planned_analysis": "paired t-test of local minus wide census; 95 percent interval; Cohen dz",
+  "primary_endpoint": {
+    "contrast": "local minus wide",
+    "formula": "count of agent_states rows at step 400",
+    "horizon": 400,
+    "name": "late_census"
+  },
+  "runner": "farm.experiments.share_range_census",
+  "schema_version": 1,
+  "seeds": [
+    2001,
+    2002,
+    2003,
+    2004,
+    2005,
+    2006,
+    2007,
+    2008,
+    2009,
+    2010,
+    2011,
+    2012,
+    2013,
+    2014,
+    2015,
+    2016,
+    2017,
+    2018,
+    2019,
+    2020
+  ]
+}
