@@ -97,6 +97,9 @@ notary = [
 media = [
     "moviepy>=2.0",
 ]
+intro = [
+    "manim>=0.18,<0.20",
+]
 
 [tool.setuptools.packages.find]
 where = ["."]
