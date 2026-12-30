@@ -180,6 +180,23 @@ FarmNotary; synthetic ballots stay under `private/` off the record.
 - **Official stamp:** [`experiments/consensus_paradigms/results/REPORT.md`](../../experiments/consensus_paradigms/results/REPORT.md)
   (250×400×8 two-cluster; aggregates only)
 
+## Learning and group census
+
+### Learning versus no learning
+
+Asks whether enabling DQN training changes the living census at step 400
+relative to the same seeds with training disabled, while action-weight
+priors stay on. A random-action arm is the floor. The primary contrast
+is paired by seed.
+
+- **Status:** Implemented and run (`farm.experiments.learning_vs_nolearn`).
+  Verdict: Supported. Mean difference 4.25 agents, 95% interval 1.78 to 6.72.
+- **CLI:** [`scripts/run_learning_vs_nolearn.py`](../../scripts/run_learning_vs_nolearn.py),
+  [`experiments/learning_vs_nolearn/run_main.py`](../../experiments/learning_vs_nolearn/run_main.py)
+- **Docs:** [Design](experiments/learning_vs_nolearn/Design.md),
+  [Results](experiments/learning_vs_nolearn/RESULTS.md)
+- **Devlog:** [DQN training raised late census by 4.25 agents](devlog/2026-12-30-learning-vs-nolearn.md)
+
 ## Observation and evaluation validity
 
 Experiments that ask whether behaviour under observation is informative

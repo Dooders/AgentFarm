@@ -1,0 +1,8 @@
+{
+  "n_datasets": 400,
+  "n_seeds": 20,
+  "true_effect": 4.0,
+  "noise_sd": 4.0,
+  "supported_when_effect_present": 0.9975,
+  "directional_alarm_when_null": 0.035
+}

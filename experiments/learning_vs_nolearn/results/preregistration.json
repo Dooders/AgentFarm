@@ -1,0 +1,56 @@
+{
+  "arms": [
+    "learning",
+    "no_learning",
+    "random"
+  ],
+  "content_hash": "d2edd448c944205f265f2a14ad97024ada589cba2264bbf4841774bb61e109e4",
+  "correction_method": "none",
+  "created_at": "2026-12-29T22:40:35.981929+00:00",
+  "git_revision": "4d2f7b1db961790aa0f2aff3334ab69eb853e598",
+  "hashed_fields": [
+    "schema_version",
+    "runner",
+    "primary_endpoint",
+    "arms",
+    "seeds",
+    "planned_analysis",
+    "correction_method",
+    "parameters"
+  ],
+  "parameters": {
+    "engine_commit": "959013a8ff87cbf69033cd7f07cad1c805560a17",
+    "horizon": 400
+  },
+  "planned_analysis": "paired_ttest",
+  "primary_endpoint": {
+    "contrast": "learning minus no_learning, paired by seed",
+    "formula": "count of agent_states rows at step_number == 400; extinct runs count as 0",
+    "name": "late_census_step_400",
+    "window": "step 400"
+  },
+  "runner": "learning_vs_nolearn",
+  "schema_version": 1,
+  "seeds": [
+    1001,
+    1002,
+    1003,
+    1004,
+    1005,
+    1006,
+    1007,
+    1008,
+    1009,
+    1010,
+    1011,
+    1012,
+    1013,
+    1014,
+    1015,
+    1016,
+    1017,
+    1018,
+    1019,
+    1020
+  ]
+}

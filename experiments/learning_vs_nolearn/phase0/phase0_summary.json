@@ -1,0 +1,22 @@
+{
+  "determinism_match": true,
+  "digest": "2ad6a95f0d7bb5f178e9e87306f649078c6c05f5f4aa1f5bba1484889254c7d9",
+  "run_a_moved": 47,
+  "run_a_resource_gain_events": 378,
+  "run_a_births_after_start": 19,
+  "run_a_deaths": 0,
+  "speed_wall_seconds": 163.866419866,
+  "speed_agent_steps": 8530,
+  "speed_ms_per_agent_step": 19.210600218757328,
+  "speed_deaths": 19,
+  "speed_death_span": [
+    147,
+    186
+  ],
+  "speed_final_census": 32,
+  "speed_share_rows": 268,
+  "speed_attack_rows": 372,
+  "speed_communicate_rows": 387,
+  "det_a_wall_seconds": 53.34823276100002,
+  "det_b_wall_seconds": 64.70226694800004
+}
