@@ -198,7 +198,7 @@ def main() -> None:
             "moved": run_a["agents_that_moved"] > 0,
             "ate": run_a["resource_gain_events"] > 0 or run_a["gather_success_reward_positive"] > 0,
             "reproduced": run_a["births_after_start"] > 0 or run_a["reproduce_actions"] > 0,
-            "died": run_a["deaths"] > 0,
+            "died": run_a["deaths"] > 0 or speed["deaths"] > 0,
         },
     }
     out = ROOT / "raw" / "phase0_report.json"

@@ -8,11 +8,33 @@ from pathlib import Path
 from typing import Any
 
 
+def clear_simulation_databases(run_dir: Path) -> None:
+    """Remove leftover simulation databases so a retry cannot measure a crashed run."""
+    if not run_dir.exists():
+        return
+    for path in run_dir.glob("simulation_*.db*"):
+        path.unlink()
+
+
 def find_db(run_dir: Path) -> Path:
-    candidates = sorted(run_dir.glob("simulation_*.db"))
+    candidates = sorted(path for path in run_dir.glob("simulation_*.db") if path.is_file())
     if not candidates:
         raise FileNotFoundError(f"no simulation DB in {run_dir}")
+    if len(candidates) > 1:
+        names = ", ".join(path.name for path in candidates)
+        raise RuntimeError(f"multiple simulation DBs in {run_dir}: {names}")
     return candidates[0]
+
+
+def resolve_run_dir(stored_path: str | Path, *, arm: str, seed: int, raw_main: Path) -> Path:
+    """Find a run directory from a stored path, or from the study's raw/main layout."""
+    stored = Path(stored_path)
+    if stored.is_dir():
+        return stored
+    fallback = raw_main / f"{arm}__{seed}"
+    if fallback.is_dir():
+        return fallback
+    raise FileNotFoundError(f"no run directory for {arm} seed {seed}: tried {stored} and {fallback}")
 
 
 def measure_run(db_path: Path, horizon: int) -> dict[str, Any]:

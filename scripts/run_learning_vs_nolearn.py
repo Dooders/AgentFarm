@@ -22,6 +22,7 @@ from farm.experiments.learning_vs_nolearn import constants as study_constants  #
 from farm.experiments.learning_vs_nolearn.constants import (  # noqa: E402
     ARMS,
     CORRECTION_METHOD,
+    ENGINE_COMMIT,
     HORIZON,
     PILOT_SEEDS,
     PLANNED_ANALYSIS,
@@ -68,12 +69,14 @@ def main() -> None:
         seeds = PILOT_SEEDS
         results_dir = ROOT / "experiments" / "learning_vs_nolearn" / "raw" / "pilot"
         arms = ARMS
+        single_run = False
     else:
         if args.arm is None or args.seed is None or args.output_dir is None:
             raise SystemExit("pass --pilot, or --arm --seed --output-dir")
         seeds = (args.seed,)
         results_dir = args.output_dir
         arms = (args.arm,)
+        single_run = True
 
     # Pilot runs are not evidence and are not the frozen main sample.
     if not args.pilot:
@@ -85,13 +88,13 @@ def main() -> None:
             primary_endpoint=PRIMARY_ENDPOINT,
             planned_analysis=PLANNED_ANALYSIS,
             correction_method=CORRECTION_METHOD,
-            parameters={"horizon": HORIZON, "pilot": False},
+            parameters={"horizon": HORIZON, "engine_commit": ENGINE_COMMIT},
         )
 
     records = []
     for seed in seeds:
         for arm in arms:
-            out = results_dir / f"{arm}__{seed}"
+            out = results_dir if single_run else results_dir / f"{arm}__{seed}"
             start_row = {
                 "arm": arm,
                 "seed": seed,

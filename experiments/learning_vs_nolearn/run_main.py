@@ -6,6 +6,7 @@ from __future__ import annotations
 import csv
 import json
 import os
+import shutil
 import sys
 from pathlib import Path
 
@@ -86,6 +87,8 @@ def main() -> None:
                     }
                 )
                 print(json.dumps({"arm": arm, "seed": seed, "status": "retry"}), flush=True)
+                if dest.exists():
+                    shutil.rmtree(dest)
                 record = run_one(arm=arm, seed=seed, output_dir=dest, horizon=HORIZON)
             records.append(record)
             _append(

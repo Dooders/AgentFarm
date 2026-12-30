@@ -9,7 +9,7 @@ from pathlib import Path
 import numpy as np
 
 from farm.experiments.learning_vs_nolearn.analysis import analyze_pairs
-from farm.experiments.learning_vs_nolearn.measure import find_db, measure_run
+from farm.experiments.learning_vs_nolearn.measure import find_db, measure_run, resolve_run_dir
 from farm.stats import paired_ttest
 
 ROOT = Path(__file__).resolve().parent
@@ -44,7 +44,13 @@ def main() -> None:
     alt_n = []
     for seed in seeds:
         for arm, bucket in (("learning", alt_l), ("no_learning", alt_n)):
-            db = find_db(Path(by_seed[seed][arm]["output_path"]))
+            run_dir = resolve_run_dir(
+                by_seed[seed][arm]["output_path"],
+                arm=arm,
+                seed=seed,
+                raw_main=ROOT / "raw" / "main",
+            )
+            db = find_db(run_dir)
             bucket.append(float(measure_run(db, 300)["late_census"]))
     alt = paired_ttest(alt_l, alt_n)
     payload = {

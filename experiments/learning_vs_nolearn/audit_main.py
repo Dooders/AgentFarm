@@ -47,11 +47,13 @@ def main() -> None:
             problems.append(f"no eating {row['arm']} {row['seed']}")
         if row["deaths"] <= 0:
             problems.append(f"no deaths {row['arm']} {row['seed']}")
-        last = row["training_last"]
-        if row["arm"] == "learning":
-            if last["alive"] and last["training_enabled"] != last["alive"]:
+        check = row.get("training_check") or row["training_last"]
+        if not check.get("alive"):
+            problems.append(f"no living snapshot for manipulation check {row['arm']} {row['seed']}")
+        elif row["arm"] == "learning":
+            if check["training_enabled"] != check["alive"]:
                 problems.append(f"learning flag {row['seed']}")
-        elif last["alive"] and (last["training_enabled"] != 0 or last["training_disabled"] != last["alive"]):
+        elif check["training_enabled"] != 0 or check["training_disabled"] != check["alive"]:
             problems.append(f"{row['arm']} flag {row['seed']}")
     distinct = {arm: len(set(vals)) for arm, vals in census_by_arm.items()}
     original = next(row for row in rows if row["arm"] == "learning" and int(row["seed"]) == 1001)

@@ -13,7 +13,7 @@ from farm.config import SimulationConfig
 from farm.core.simulation import run_simulation
 from farm.experiments.learning_vs_nolearn.constants import ENGINE_COMMIT, HORIZON
 from farm.experiments.learning_vs_nolearn.controls import apply_arm, training_snapshot
-from farm.experiments.learning_vs_nolearn.measure import find_db, measure_run
+from farm.experiments.learning_vs_nolearn.measure import clear_simulation_databases, find_db, measure_run
 
 
 def build_config(seed: int) -> SimulationConfig:
@@ -32,6 +32,7 @@ def run_one(
     horizon: int = HORIZON,
 ) -> dict[str, Any]:
     output_dir.mkdir(parents=True, exist_ok=True)
+    clear_simulation_databases(output_dir)
     started = datetime.now(UTC).isoformat()
     t0 = time.perf_counter()
     snapshots: list[dict[str, int]] = []
@@ -59,6 +60,8 @@ def run_one(
     db_path = find_db(output_dir)
     measures = measure_run(db_path, horizon)
     last = snapshots[-1] if snapshots else {}
+    living = [snapshot for snapshot in snapshots if snapshot.get("alive", 0) > 0]
+    training_check = living[-1] if living else last
     record = {
         "arm": arm,
         "seed": seed,
@@ -72,6 +75,7 @@ def run_one(
         "db_path": str(db_path),
         "pythonhashseed": os.environ.get("PYTHONHASHSEED"),
         "training_last": last,
+        "training_check": training_check,
         "training_any_enabled": any(s.get("training_enabled", 0) > 0 for s in snapshots),
         "training_any_disabled": any(s.get("training_disabled", 0) > 0 for s in snapshots),
         **measures,
