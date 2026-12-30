@@ -249,7 +249,7 @@ bash ladder_cpu_run.sh results stage2-trial   # download, then delete the machin
 ```
 
 Then do the same with `stage2`. It shows what the trial found before it asks, and does not
-start without a trial. If the trial changes the plan, set `SEEDS`, `STEPS`, `CAP` or
+start unless the trial checks passed and seed 11 matched Stage 1. If the trial changes the plan, set `SEEDS`, `STEPS`, `CAP` or
 `MAX_HOURS` in front of the command. To repeat the trial, first move its old folder in the
 bucket out of the way. `stage1` and `pilot` repeat the earlier runs and need no `COMMIT`.
 

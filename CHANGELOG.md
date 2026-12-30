@@ -46,6 +46,11 @@ Baseline packaged release at `0.1.0`. Detailed history is captured in the dated 
 
 #### Fixed
 
+- **Stage 2 trial gates and colony scoring** — the main run now starts only after
+  the trial checks pass and seed 11 matches Stage 1. Match colonies no longer
+  share a directory with trial colonies, finished colonies are reused only when
+  steps and cap match, dead all-cold colonies no longer lower the gathering
+  share, and a within-step population-cap hit is kept in the score.
 - **The ladder's cloud script used one CPU** — it asked `nproc` how many seeds to
   run together, and `nproc` follows `OMP_NUM_THREADS=1`. It now uses
   `nproc --all`. The large runs also default to `n2-standard-32`, because the

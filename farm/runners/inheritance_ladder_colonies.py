@@ -62,6 +62,25 @@ def _read_steps(con: sqlite3.Connection, num_steps: int) -> tuple[list[int], lis
     return population, food_left
 
 
+def _reached_cap(con: sqlite3.Connection, population: Sequence[int], max_population: int) -> bool:
+    """Return whether the colony ever hit the cap, including within a step.
+
+    End-of-step snapshots can fall back below the cap after a death. A refused
+    reproduce action still records the population that blocked the birth.
+    """
+    if max(population, default=0) >= max_population:
+        return True
+    for (details,) in con.execute(
+        "SELECT details FROM agent_actions WHERE action_type = 'reproduce' AND details IS NOT NULL"
+    ):
+        parsed = json.loads(details) or {}
+        current = parsed.get("current_population")
+        cap = parsed.get("max_population")
+        if current is not None and cap is not None and int(current) >= int(cap) >= max_population:
+            return True
+    return False
+
+
 def _read_gathers(con: sqlite3.Connection) -> dict[str, list[tuple[int, float]]]:
     """Return what each agent gathered, as ``(step, amount)`` pairs."""
     gathers: dict[str, list[tuple[int, float]]] = defaultdict(list)
@@ -100,6 +119,8 @@ def score_colony(colony_dir: str | Path) -> dict[str, Any]:
     - ``parent_training_updates``: how much its parent had trained by then.
 
     ``population``, ``food_left`` and ``food_gathered`` have one entry per step.
+    ``reached_cap`` is true if the population ever hit the cap, including a birth
+    that was refused after the cap was reached and before a later death.
 
     Raises ``ValueError`` if the colony is not finished, if its database is missing steps,
     or if a newborn did not get the start its birth rule gave it.
@@ -117,6 +138,7 @@ def score_colony(colony_dir: str | Path) -> dict[str, Any]:
         population, food_left = _read_steps(con, settings.num_steps)
         gathers = _read_gathers(con)
         deaths = dict(con.execute("SELECT agent_id, death_time FROM agents"))
+        reached_cap = _reached_cap(con, population, settings.max_population)
 
     births = _read_births(colony_dir)
     unknown = [birth["child_id"] for birth in births if birth["child_id"] not in deaths]
@@ -159,5 +181,6 @@ def score_colony(colony_dir: str | Path) -> dict[str, Any]:
         "population": population,
         "food_left": food_left,
         "food_gathered": [round(amount, 4) for amount in food_gathered],
+        "reached_cap": reached_cap,
         "newborns": newborns,
     }

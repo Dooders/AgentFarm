@@ -113,9 +113,18 @@ def run_colonies(args: argparse.Namespace) -> int:
                 print(f"colony {target}")
                 continue
             status = colony_status(target)
-            grown_with = args.births if status == "missing" else ColonySettings.read(target).births
+            grown = None if status == "missing" else ColonySettings.read(target)
+            grown_with = args.births if grown is None else grown.births
             if grown_with != args.births:
                 print(f"{target} has --births {grown_with}. Use another --output-dir for this rule.", file=sys.stderr)
+                unfinished += 1
+                continue
+            if grown is not None and (grown.num_steps, grown.max_population) != (args.num_steps, args.max_population):
+                print(
+                    f"{target} grew for {grown.num_steps} steps with cap {grown.max_population}. "
+                    "Use another --output-dir for these settings.",
+                    file=sys.stderr,
+                )
                 unfinished += 1
                 continue
             if status in ("ready", "died_out", "control"):

@@ -360,6 +360,16 @@ def test_a_colony_grown_under_another_birth_rule_is_not_taken_for_this_one(tmp_p
     assert (target / COLONY_FILENAME).exists()
 
 
+def test_a_finished_colony_with_other_steps_or_cap_is_not_reused(tmp_path, monkeypatch, capsys):
+    _colony(tmp_path, survivors=30)
+    monkeypatch.setattr(script, "run_donor_colony", pytest.fail)
+
+    command = ["colonies", "--output-dir", str(tmp_path), "--worlds", "patchy", "--seeds", "1"]
+    assert script.main([*command, "--num-steps", "4000", "--max-population", "96"]) == 1
+    err = capsys.readouterr().err
+    assert "grew for 3000 steps with cap 48" in err
+
+
 def test_score_saves_one_record_per_colony_and_names_the_ones_it_cannot(tmp_path, monkeypatch, capsys):
     colonies, scores = tmp_path / "colonies", tmp_path / "scores"
     for seed in (1, 2):
