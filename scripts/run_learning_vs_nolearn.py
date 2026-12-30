@@ -14,12 +14,12 @@ if os.environ.get("PYTHONHASHSEED") != "0":
     os.environ["PYTHONHASHSEED"] = "0"
     os.execv(sys.executable, [sys.executable, *sys.argv])
 
-from farm.cpu_thread_bootstrap import pin_cpu_math_threads
+from farm.cpu_thread_bootstrap import pin_cpu_math_threads  # noqa: E402
 
 pin_cpu_math_threads(1)
 
-from farm.experiments.learning_vs_nolearn import constants as study_constants
-from farm.experiments.learning_vs_nolearn.constants import (
+from farm.experiments.learning_vs_nolearn import constants as study_constants  # noqa: E402
+from farm.experiments.learning_vs_nolearn.constants import (  # noqa: E402
     ARMS,
     CORRECTION_METHOD,
     HORIZON,
@@ -28,8 +28,8 @@ from farm.experiments.learning_vs_nolearn.constants import (
     PRIMARY_ENDPOINT,
     RUNNER_NAME,
 )
-from farm.experiments.learning_vs_nolearn.runner import run_one
-from farm.provenance.preregistration import record_preregistration
+from farm.experiments.learning_vs_nolearn.runner import run_one  # noqa: E402
+from farm.provenance.preregistration import record_preregistration  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 RUNS_CSV = ROOT / "experiments" / "learning_vs_nolearn" / "runs.csv"

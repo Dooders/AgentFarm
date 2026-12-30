@@ -12,12 +12,12 @@ if os.environ.get("PYTHONHASHSEED") != "0":
     os.environ["PYTHONHASHSEED"] = "0"
     os.execv(sys.executable, [sys.executable, *sys.argv])
 
-from farm.cpu_thread_bootstrap import pin_cpu_math_threads
+from farm.cpu_thread_bootstrap import pin_cpu_math_threads  # noqa: E402
 
 pin_cpu_math_threads(1)
 
-from farm.experiments.learning_vs_nolearn.constants import ARMS, ENGINE_COMMIT, MAIN_SEEDS
-from farm.experiments.learning_vs_nolearn.runner import run_one
+from farm.experiments.learning_vs_nolearn.constants import ARMS, ENGINE_COMMIT, MAIN_SEEDS  # noqa: E402
+from farm.experiments.learning_vs_nolearn.runner import run_one  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent
 RECORDS = ROOT / "results" / "main_records.json"

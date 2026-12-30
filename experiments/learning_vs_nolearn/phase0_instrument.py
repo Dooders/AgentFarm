@@ -19,12 +19,12 @@ if os.environ.get("PYTHONHASHSEED") != "0":
     os.environ["PYTHONHASHSEED"] = "0"
     os.execv(sys.executable, [sys.executable, *sys.argv])
 
-from farm.cpu_thread_bootstrap import pin_cpu_math_threads
+from farm.cpu_thread_bootstrap import pin_cpu_math_threads  # noqa: E402
 
 pin_cpu_math_threads(1)
 
-from farm.config import SimulationConfig
-from farm.core.simulation import run_simulation
+from farm.config import SimulationConfig  # noqa: E402
+from farm.core.simulation import run_simulation  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent
 RAW = ROOT / "raw" / "phase0"
