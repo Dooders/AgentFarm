@@ -8,6 +8,25 @@ Each post can be read as a technical write-up or in plain language. Open a post 
 
 <ul class="posts">
   <li>
+    <a class="post-card" href="{{ '/research/devlog/2026-12-30-learning-vs-nolearn/' | relative_url }}">
+      <span class="post-card__date">2026-12-30</span>
+      <h3 class="post-card__title">DQN training raised late census by 4.25 agents</h3>
+      <p class="post-card__excerpt">
+        With action-weight priors left on, enabling DQN training raised the
+        living census at step 400 by 4.25 agents relative to no_learning
+        (95% interval 1.78 to 6.72; 20 paired seeds). The verdict is
+        Supported. The interval starts below the 3-agent threshold, and
+        no_learning did not clearly beat random actions.
+      </p>
+      <span class="post-card__more">Read the post</span>
+    </a>
+    <p class="post-card__excerpt">
+      Related docs:
+      <a href="{{ '/research/experiments/learning_vs_nolearn/Design/' | relative_url }}">Design</a>,
+      <a href="{{ '/research/experiments/learning_vs_nolearn/RESULTS/' | relative_url }}">Results</a>.
+    </p>
+  </li>
+  <li>
     <a class="post-card" href="{{ '/research/devlog/2026-12-24-intrinsic-thresholds-under-scarce-ecology/' | relative_url }}">
       <span class="post-card__date">2026-12-24</span>
       <h3 class="post-card__title">Scarce ecology crosses a persistence floor</h3>

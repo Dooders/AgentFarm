@@ -53,9 +53,9 @@ def main() -> None:
     # Two-sided 5% test, 80% power, normal approximation, then round up.
     z = stats.norm.ppf(0.975) + stats.norm.ppf(0.80)
     n_raw = (z * sd / SESOI) ** 2 if sd > 0 else 2.0
-    n_needed = int(math.ceil(n_raw))
+    n_needed = math.ceil(n_raw)
     # Five-seed SD is noisy; inflate by 50% and keep a floor of 12.
-    n_planned = max(12, int(math.ceil(n_needed * 1.5)))
+    n_planned = max(12, math.ceil(n_needed * 1.5))
     summary = {
         "n_pilot_seeds": len(diffs),
         "paired_diffs": diffs,
