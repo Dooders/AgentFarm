@@ -156,6 +156,19 @@ dominant strategy.
   specified ahead of implementation.
 - **Docs:** [Design](experiments/rabbits_foot/Design.md)
 
+### Movement step and lineage assortment
+
+Asks whether cutting `max_movement` from 8 to 2 raises founding-lineage
+spatial assortment late in the development ecology. Offspring are born on
+the parent. The primary measure is chance-corrected nearest-neighbour
+lineage assortment over steps 300 to 399, not living census.
+
+- **Status:** Draft research report. Frozen verdict: Supported.
+- **Runner:** [`farm/experiments/movement_lineage_assortment/`](../../farm/experiments/movement_lineage_assortment/)
+- **Docs:** [Design](experiments/movement_lineage_assortment/Design.md),
+  [Results](experiments/movement_lineage_assortment/RESULTS.md)
+- **Devlog:** [A shorter move step keeps lineages closer together](devlog/2027-01-01-movement-lineage-assortment.md)
+
 ## Collective choice
 
 Experiments that vary how a population selects a steward and how that

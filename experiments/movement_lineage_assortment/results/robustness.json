@@ -1,0 +1,158 @@
+{
+  "leave_one_out": [
+    {
+      "left_out_seed": 3001,
+      "mean_diff": 0.0698145095821427,
+      "ci_low": 0.051887696970598376,
+      "ci_high": 0.08774132219368704,
+      "verdict": "Supported"
+    },
+    {
+      "left_out_seed": 3002,
+      "mean_diff": 0.07364181758669548,
+      "ci_low": 0.05695573595024396,
+      "ci_high": 0.090327899223147,
+      "verdict": "Supported"
+    },
+    {
+      "left_out_seed": 3003,
+      "mean_diff": 0.07208632296710524,
+      "ci_low": 0.05438858460448647,
+      "ci_high": 0.089784061329724,
+      "verdict": "Supported"
+    },
+    {
+      "left_out_seed": 3004,
+      "mean_diff": 0.07017073562154953,
+      "ci_low": 0.0521863644510516,
+      "ci_high": 0.08815510679204747,
+      "verdict": "Supported"
+    },
+    {
+      "left_out_seed": 3005,
+      "mean_diff": 0.07067599384423069,
+      "ci_low": 0.052669476881546565,
+      "ci_high": 0.08868251080691482,
+      "verdict": "Supported"
+    },
+    {
+      "left_out_seed": 3006,
+      "mean_diff": 0.0725439236890995,
+      "ci_low": 0.055067059219597564,
+      "ci_high": 0.09002078815860143,
+      "verdict": "Supported"
+    },
+    {
+      "left_out_seed": 3007,
+      "mean_diff": 0.07121113673402693,
+      "ci_low": 0.05325707572071943,
+      "ci_high": 0.08916519774733443,
+      "verdict": "Supported"
+    },
+    {
+      "left_out_seed": 3008,
+      "mean_diff": 0.0724700662523214,
+      "ci_low": 0.05495339580647435,
+      "ci_high": 0.08998673669816845,
+      "verdict": "Supported"
+    },
+    {
+      "left_out_seed": 3009,
+      "mean_diff": 0.0698323816410207,
+      "ci_low": 0.05190184987315684,
+      "ci_high": 0.08776291340888455,
+      "verdict": "Supported"
+    },
+    {
+      "left_out_seed": 3010,
+      "mean_diff": 0.0699032204073509,
+      "ci_low": 0.051958813478170815,
+      "ci_high": 0.087847627336531,
+      "verdict": "Supported"
+    },
+    {
+      "left_out_seed": 3011,
+      "mean_diff": 0.0698016677645884,
+      "ci_low": 0.05187758195785781,
+      "ci_high": 0.087725753571319,
+      "verdict": "Supported"
+    },
+    {
+      "left_out_seed": 3012,
+      "mean_diff": 0.06998448709349658,
+      "ci_low": 0.05202586345484038,
+      "ci_high": 0.08794311073215279,
+      "verdict": "Supported"
+    },
+    {
+      "left_out_seed": 3013,
+      "mean_diff": 0.06611970954234787,
+      "ci_low": 0.05106895242708182,
+      "ci_high": 0.08117046665761393,
+      "verdict": "Supported"
+    },
+    {
+      "left_out_seed": 3014,
+      "mean_diff": 0.07129483149264171,
+      "ci_low": 0.053356066846845907,
+      "ci_high": 0.08923359613843751,
+      "verdict": "Supported"
+    },
+    {
+      "left_out_seed": 3015,
+      "mean_diff": 0.06912292358674184,
+      "ci_low": 0.051408415990909215,
+      "ci_high": 0.08683743118257446,
+      "verdict": "Supported"
+    },
+    {
+      "left_out_seed": 3016,
+      "mean_diff": 0.0719649934423046,
+      "ci_low": 0.054218856040244005,
+      "ci_high": 0.08971113084436519,
+      "verdict": "Supported"
+    },
+    {
+      "left_out_seed": 3017,
+      "mean_diff": 0.07334255415790499,
+      "ci_low": 0.05640262149926679,
+      "ci_high": 0.09028248681654319,
+      "verdict": "Supported"
+    },
+    {
+      "left_out_seed": 3018,
+      "mean_diff": 0.06992222769197798,
+      "ci_low": 0.051974332957600775,
+      "ci_high": 0.08787012242635518,
+      "verdict": "Supported"
+    },
+    {
+      "left_out_seed": 3019,
+      "mean_diff": 0.0710311829281895,
+      "ci_low": 0.05305074620953858,
+      "ci_high": 0.08901161964684041,
+      "verdict": "Supported"
+    },
+    {
+      "left_out_seed": 3020,
+      "mean_diff": 0.06674917879424487,
+      "ci_low": 0.050870049707797085,
+      "ci_high": 0.08262830788069266,
+      "verdict": "Supported"
+    }
+  ],
+  "early_window_50_99": {
+    "n": 20,
+    "mean_slow": 0.12935023982257227,
+    "mean_fast": 0.018925485044082764,
+    "mean_diff_slow_minus_fast": 0.11042475477848952,
+    "ci_low": 0.09820243775692777,
+    "ci_high": 0.12264707180005127,
+    "p_value": 8.80049135783106e-14,
+    "statistic": 18.90980798041721,
+    "cohens_dz": 4.228361608568089,
+    "smallest_effect": 0.05,
+    "manipulation_ok": true,
+    "verdict": "Supported"
+  }
+}

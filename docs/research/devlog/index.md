@@ -8,6 +8,24 @@ Each post can be read as a technical write-up or in plain language. Open a post 
 
 <ul class="posts">
   <li>
+    <a class="post-card" href="{{ '/research/devlog/2027-01-01-movement-lineage-assortment/' | relative_url }}">
+      <span class="post-card__date">2027-01-01</span>
+      <h3 class="post-card__title">A shorter move step keeps lineages closer together</h3>
+      <p class="post-card__excerpt">
+        Cutting max_movement from 8 to 2 raised late founding-lineage
+        assortment by 0.0706 (95% interval 0.0536 to 0.0876; 20 paired
+        seeds). Late census barely moved. This is spatial assortment, not
+        cooperation.
+      </p>
+      <span class="post-card__more">Read the post</span>
+    </a>
+    <p class="post-card__excerpt">
+      Related docs:
+      <a href="{{ '/research/experiments/movement_lineage_assortment/Design/' | relative_url }}">Pre-registered design</a>,
+      <a href="{{ '/research/experiments/movement_lineage_assortment/RESULTS/' | relative_url }}">Results</a>.
+    </p>
+  </li>
+  <li>
     <a class="post-card" href="{{ '/research/devlog/2026-12-24-intrinsic-thresholds-under-scarce-ecology/' | relative_url }}">
       <span class="post-card__date">2026-12-24</span>
       <h3 class="post-card__title">Scarce ecology crosses a persistence floor</h3>
