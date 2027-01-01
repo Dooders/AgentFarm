@@ -1,0 +1,23 @@
+verdict: Supported
+n: 20
+mean_slow: 0.08099340048615765
+mean_fast: 0.010409207245158583
+mean_diff_slow_minus_fast: 0.07058419324099907
+ci_low: 0.05356484480510416
+ci_high: 0.08760354167689399
+p_value: 4.8837700095283346e-08
+cohens_dz: 1.9409920084039964
+display_diff: 0.0706
+display_ci: 0.0536 to 0.0876
+display_diff_headline: 0.0706
+recompute_diff: 0.07058419324099909
+recompute_ci: 0.05356484480510417 to 0.08760354167689399
+census_diff: {'mean_slow': 21.333, 'mean_fast': 21.5965, 'mean_diff_slow_minus_fast': -0.2635000000000005, 'ci_low': -1.5482003532400388, 'ci_high': 1.0212003532400378, 'p_value': 0.672539151771461}
+deaths_diff: {'mean_slow': 7.05, 'mean_fast': 5.35, 'mean_diff_slow_minus_fast': 1.7, 'ci_low': -0.7109257857521143, 'ci_high': 4.110925785752114, 'p_value': 0.1563677929532371}
+kin_share_diff: {'mean_slow': 0.0942839309383427, 'mean_fast': 0.02624048745372275, 'mean_diff_slow_minus_fast': 0.06804344348461996, 'ci_low': 0.018395538606743582, 'ci_high': 0.11769134836249634, 'p_value': 0.00983494470109994}
+early_diff: {'mean_slow': 0.12935023982257227, 'mean_fast': 0.018925485044082764, 'mean_diff_slow_minus_fast': 0.11042475477848952, 'ci_low': 0.09820243775692777, 'ci_high': 0.12264707180005127, 'p_value': 8.80049135783106e-14}
+early_robustness_verdict: Supported
+loo_verdicts: ['Supported', 'Supported', 'Supported', 'Supported', 'Supported', 'Supported', 'Supported', 'Supported', 'Supported', 'Supported', 'Supported', 'Supported', 'Supported', 'Supported', 'Supported', 'Supported', 'Supported', 'Supported', 'Supported', 'Supported']
+n_seeds_slow_higher: 20
+residual_after_census: 0.0695997252050097
+residual_ci: 0.053271217229487036 to 0.08592823318053237

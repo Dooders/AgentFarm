@@ -1,0 +1,34 @@
+{
+  "census_window_mean": {
+    "mean_slow": 21.333,
+    "mean_fast": 21.5965,
+    "mean_diff_slow_minus_fast": -0.2635000000000005,
+    "ci_low": -1.5482003532400388,
+    "ci_high": 1.0212003532400378,
+    "p_value": 0.672539151771461
+  },
+  "deaths_window": {
+    "mean_slow": 7.05,
+    "mean_fast": 5.35,
+    "mean_diff_slow_minus_fast": 1.7,
+    "ci_low": -0.7109257857521143,
+    "ci_high": 4.110925785752114,
+    "p_value": 0.1563677929532371
+  },
+  "kin_share_fraction_window": {
+    "mean_slow": 0.0942839309383427,
+    "mean_fast": 0.02624048745372275,
+    "mean_diff_slow_minus_fast": 0.06804344348461996,
+    "ci_low": 0.018395538606743582,
+    "ci_high": 0.11769134836249634,
+    "p_value": 0.00983494470109994
+  },
+  "assortment_early": {
+    "mean_slow": 0.12935023982257227,
+    "mean_fast": 0.018925485044082764,
+    "mean_diff_slow_minus_fast": 0.11042475477848952,
+    "ci_low": 0.09820243775692777,
+    "ci_high": 0.12264707180005127,
+    "p_value": 8.80049135783106e-14
+  }
+}

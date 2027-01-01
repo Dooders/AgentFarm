@@ -1,0 +1,16 @@
+{
+  "n": 20,
+  "mean_slow": 0.08099340048615765,
+  "mean_fast": 0.010409207245158583,
+  "mean_diff_slow_minus_fast": 0.07058419324099907,
+  "ci_low": 0.05356484480510416,
+  "ci_high": 0.08760354167689399,
+  "p_value": 4.8837700095283346e-08,
+  "statistic": 8.68038014915036,
+  "cohens_dz": 1.9409920084039964,
+  "smallest_effect": 0.05,
+  "manipulation_ok": true,
+  "verdict": "Supported",
+  "missing_seeds": [],
+  "n_records": 40
+}

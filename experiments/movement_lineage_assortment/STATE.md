@@ -1,8 +1,9 @@
 # STATE
 
-- Phase: 4 freeze, then Phase 5
-- Done: pilot finished; manipulation check passed; sample size 20; Design.md written
-- Next: commit and push the freeze, then run main seeds 3001–3020. Do not look at the primary measure until all main runs finish.
-- Budget used: Phase 0 ~0.02; aborted parallel pilot ~0.27; sequential speed check ~0.02; sequential pilot 0.185; total about 0.50 of 40 core-hours. Pilot share is under 20%.
+- Phase: 8 (write up and submit)
+- Done: main runs, audit, frozen analysis, recompute, rival checks, opponent review, RESULTS and devlog drafts
+- Next: merge latest `dev` without rerunning, check docs links, lint, tests, commit, push, open draft PR
+- Budget used: about 1.05 of 40 core-hours (Phase 0, aborted parallel pilot, sequential pilot, main runs, one reproduction rerun)
 - Engine commit: `b176317fbd56b9804e07056bc9dce2181bd576fe`
+- Freeze commit: `a167190777229fb05ec2c4819f79fc8715045675`
 - Date: 2027-01-01

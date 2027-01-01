@@ -1,0 +1,63 @@
+{
+  "arms": [
+    "fast",
+    "slow"
+  ],
+  "content_hash": "674f8fbfc4fa476f9fe856567b92f8355127ed78c4668ef606b0302059978f01",
+  "correction_method": "none; one primary comparison",
+  "created_at": "2027-01-01T05:18:14.608894+00:00",
+  "git_revision": "a167190777229fb05ec2c4819f79fc8715045675",
+  "hashed_fields": [
+    "schema_version",
+    "runner",
+    "primary_endpoint",
+    "arms",
+    "seeds",
+    "planned_analysis",
+    "correction_method",
+    "parameters"
+  ],
+  "parameters": {
+    "engine_commit": "b176317fbd56b9804e07056bc9dce2181bd576fe",
+    "horizon": 400,
+    "k_neighbors": 4,
+    "max_movement": {
+      "fast": 8,
+      "slow": 2
+    }
+  },
+  "planned_analysis": "paired_ttest of slow minus fast late excess assortment; 95% interval; Cohen dz",
+  "primary_endpoint": {
+    "contrast": "slow_minus_fast",
+    "name": "late_founding_lineage_excess_assortment",
+    "smallest_effect": 0.05,
+    "window": [
+      300,
+      399
+    ]
+  },
+  "runner": "farm.experiments.movement_lineage_assortment",
+  "schema_version": 1,
+  "seeds": [
+    3001,
+    3002,
+    3003,
+    3004,
+    3005,
+    3006,
+    3007,
+    3008,
+    3009,
+    3010,
+    3011,
+    3012,
+    3013,
+    3014,
+    3015,
+    3016,
+    3017,
+    3018,
+    3019,
+    3020
+  ]
+}
