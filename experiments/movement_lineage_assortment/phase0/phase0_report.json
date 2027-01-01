@@ -1,0 +1,358 @@
+{
+  "commit": "b176317fbd56b9804e07056bc9dce2181bd576fe",
+  "determinism_match": true,
+  "det_a": {
+    "label": "det_a",
+    "seed": 424242,
+    "steps": 80,
+    "commit": "b176317fbd56b9804e07056bc9dce2181bd576fe",
+    "start": "2027-01-01T04:51:25.576110+00:00",
+    "end": "2027-01-01T04:51:42.714715+00:00",
+    "wall_seconds": 17.120208997999995,
+    "digest": "1d71b42d6287c95c83bad3ac095f9f1d297ff3ef71f743336ba6fd8a1d6894a6",
+    "db_path": "/agent/repos/AgentFarm/experiments/_draft/raw/phase0/det_a/simulation_sim_Wextr5XRiE.db",
+    "ms_per_agent_step": 5.400696844794951,
+    "pythonhashseed": "0",
+    "agents_that_changed_position": 48,
+    "action_counts": {
+      "attack": 163,
+      "communicate": 171,
+      "defend": 497,
+      "gather": 1088,
+      "move": 901,
+      "pass": 74,
+      "reproduce": 85,
+      "share": 123
+    },
+    "successful_gather_like_success_true": 0,
+    "gather_with_target": 317,
+    "births_after_step_0": 19,
+    "deaths": 0,
+    "n_agents_ever": 49,
+    "max_step": 80,
+    "agent_steps": 3170,
+    "census_at_last_logged_step": 49,
+    "sample_action_details": [
+      {
+        "action_type": "defend",
+        "details": "{\"duration\": 3, \"healing\": 0.1, \"healing_applied\": 0.0, \"cost\": 0, \"resources_before\": 4.85, \"resources_after\": 4.85, \"health_before\": 100.0, \"health_after\": 100.0, \"was_defending_before\": false, \"defense_timer_before\": 0, \"reward_earned\": 0.02, \"action_taken\": 5, \"action_taken_mapped\": \"defend\"}"
+      },
+      {
+        "action_type": "gather",
+        "details": "{\"amount_gathered\": 3, \"resource_before\": 30, \"resource_after\": 27.0, \"agent_resources_before\": 4.85, \"agent_resources_after\": 7.85, \"distance\": 0.5316224942701412, \"gathering_range\": 6, \"resource_id\": \"resource_0df876d012\", \"resource_depleted\": false, \"action_taken\": 2, \"action_taken_mapped\": \"gather\"}"
+      },
+      {
+        "action_type": "move",
+        "details": "{\"old_position\": [17, 42], \"new_position\": [9, 42], \"distance\": 8, \"direction\": [-1, 0], \"movement_vector\": [-8, 0], \"position_changed\": true, \"action_taken\": 1, \"action_taken_mapped\": \"move\"}"
+      },
+      {
+        "action_type": "move",
+        "details": "{\"old_position\": [44, 35], \"new_position\": [44, 43], \"distance\": 8, \"direction\": [0, 1], \"movement_vector\": [0, 8], \"position_changed\": true, \"action_taken\": 1, \"action_taken_mapped\": \"move\"}"
+      },
+      {
+        "action_type": "share",
+        "details": "{\"agent_resources\": 4.85, \"required_total\": 7, \"share_amount\": 2, \"min_keep\": 5, \"action_taken\": 4, \"action_taken_mapped\": \"share\"}"
+      },
+      {
+        "action_type": "move",
+        "details": "{\"old_position\": [22, 7], \"new_position\": [22, 15], \"distance\": 8, \"direction\": [0, 1], \"movement_vector\": [0, 8], \"position_changed\": true, \"action_taken\": 1, \"action_taken_mapped\": \"move\"}"
+      },
+      {
+        "action_type": "gather",
+        "details": "{\"amount_gathered\": 3, \"resource_before\": 30, \"resource_after\": 27.0, \"agent_resources_before\": 4.85, \"agent_resources_after\": 7.85, \"distance\": 0.4045826932827575, \"gathering_range\": 6, \"resource_id\": \"resource_5b2e08b7b0\", \"resource_depleted\": false, \"action_taken\": 2, \"action_taken_mapped\": \"gather\"}"
+      },
+      {
+        "action_type": "defend",
+        "details": "{\"duration\": 3, \"healing\": 0.1, \"healing_applied\": 0.0, \"cost\": 0, \"resources_before\": 4.85, \"resources_after\": 4.85, \"health_before\": 100.0, \"health_after\": 100.0, \"was_defending_before\": false, \"defense_timer_before\": 0, \"reward_earned\": 0.02, \"action_taken\": 5, \"action_taken_mapped\": \"defend\"}"
+      }
+    ],
+    "genome_sample": [
+      {
+        "agent_id": "agent_1406b8dae8",
+        "genome_id": "::1",
+        "generation": 0,
+        "birth_time": 0
+      },
+      {
+        "agent_id": "agent_3fbe427200",
+        "genome_id": "::2",
+        "generation": 0,
+        "birth_time": 0
+      },
+      {
+        "agent_id": "agent_acd81e91c2",
+        "genome_id": "::3",
+        "generation": 0,
+        "birth_time": 0
+      },
+      {
+        "agent_id": "agent_2c1a886a54",
+        "genome_id": "::4",
+        "generation": 0,
+        "birth_time": 0
+      },
+      {
+        "agent_id": "agent_4cc764e688",
+        "genome_id": "::5",
+        "generation": 0,
+        "birth_time": 0
+      },
+      {
+        "agent_id": "agent_109165cc39",
+        "genome_id": "::6",
+        "generation": 0,
+        "birth_time": 0
+      },
+      {
+        "agent_id": "agent_6641f65ff5",
+        "genome_id": "::7",
+        "generation": 0,
+        "birth_time": 0
+      },
+      {
+        "agent_id": "agent_02b39b3308",
+        "genome_id": "::8",
+        "generation": 0,
+        "birth_time": 0
+      }
+    ]
+  },
+  "det_b": {
+    "label": "det_b",
+    "seed": 424242,
+    "steps": 80,
+    "commit": "b176317fbd56b9804e07056bc9dce2181bd576fe",
+    "start": "2027-01-01T04:51:42.714872+00:00",
+    "end": "2027-01-01T04:51:54.950933+00:00",
+    "wall_seconds": 12.217917251000003,
+    "digest": "1d71b42d6287c95c83bad3ac095f9f1d297ff3ef71f743336ba6fd8a1d6894a6",
+    "db_path": "/agent/repos/AgentFarm/experiments/_draft/raw/phase0/det_b/simulation_sim_YFjELJzFjr.db",
+    "ms_per_agent_step": 3.8542325712933763,
+    "pythonhashseed": "0",
+    "agents_that_changed_position": 48,
+    "action_counts": {
+      "attack": 163,
+      "communicate": 171,
+      "defend": 497,
+      "gather": 1088,
+      "move": 901,
+      "pass": 74,
+      "reproduce": 85,
+      "share": 123
+    },
+    "successful_gather_like_success_true": 0,
+    "gather_with_target": 317,
+    "births_after_step_0": 19,
+    "deaths": 0,
+    "n_agents_ever": 49,
+    "max_step": 80,
+    "agent_steps": 3170,
+    "census_at_last_logged_step": 49,
+    "sample_action_details": [
+      {
+        "action_type": "defend",
+        "details": "{\"duration\": 3, \"healing\": 0.1, \"healing_applied\": 0.0, \"cost\": 0, \"resources_before\": 4.85, \"resources_after\": 4.85, \"health_before\": 100.0, \"health_after\": 100.0, \"was_defending_before\": false, \"defense_timer_before\": 0, \"reward_earned\": 0.02, \"action_taken\": 5, \"action_taken_mapped\": \"defend\"}"
+      },
+      {
+        "action_type": "gather",
+        "details": "{\"amount_gathered\": 3, \"resource_before\": 30, \"resource_after\": 27.0, \"agent_resources_before\": 4.85, \"agent_resources_after\": 7.85, \"distance\": 0.5316224942701412, \"gathering_range\": 6, \"resource_id\": \"resource_0df876d012\", \"resource_depleted\": false, \"action_taken\": 2, \"action_taken_mapped\": \"gather\"}"
+      },
+      {
+        "action_type": "move",
+        "details": "{\"old_position\": [17, 42], \"new_position\": [9, 42], \"distance\": 8, \"direction\": [-1, 0], \"movement_vector\": [-8, 0], \"position_changed\": true, \"action_taken\": 1, \"action_taken_mapped\": \"move\"}"
+      },
+      {
+        "action_type": "move",
+        "details": "{\"old_position\": [44, 35], \"new_position\": [44, 43], \"distance\": 8, \"direction\": [0, 1], \"movement_vector\": [0, 8], \"position_changed\": true, \"action_taken\": 1, \"action_taken_mapped\": \"move\"}"
+      },
+      {
+        "action_type": "share",
+        "details": "{\"agent_resources\": 4.85, \"required_total\": 7, \"share_amount\": 2, \"min_keep\": 5, \"action_taken\": 4, \"action_taken_mapped\": \"share\"}"
+      },
+      {
+        "action_type": "move",
+        "details": "{\"old_position\": [22, 7], \"new_position\": [22, 15], \"distance\": 8, \"direction\": [0, 1], \"movement_vector\": [0, 8], \"position_changed\": true, \"action_taken\": 1, \"action_taken_mapped\": \"move\"}"
+      },
+      {
+        "action_type": "gather",
+        "details": "{\"amount_gathered\": 3, \"resource_before\": 30, \"resource_after\": 27.0, \"agent_resources_before\": 4.85, \"agent_resources_after\": 7.85, \"distance\": 0.4045826932827575, \"gathering_range\": 6, \"resource_id\": \"resource_5b2e08b7b0\", \"resource_depleted\": false, \"action_taken\": 2, \"action_taken_mapped\": \"gather\"}"
+      },
+      {
+        "action_type": "defend",
+        "details": "{\"duration\": 3, \"healing\": 0.1, \"healing_applied\": 0.0, \"cost\": 0, \"resources_before\": 4.85, \"resources_after\": 4.85, \"health_before\": 100.0, \"health_after\": 100.0, \"was_defending_before\": false, \"defense_timer_before\": 0, \"reward_earned\": 0.02, \"action_taken\": 5, \"action_taken_mapped\": \"defend\"}"
+      }
+    ],
+    "genome_sample": [
+      {
+        "agent_id": "agent_1406b8dae8",
+        "genome_id": "::1",
+        "generation": 0,
+        "birth_time": 0
+      },
+      {
+        "agent_id": "agent_3fbe427200",
+        "genome_id": "::2",
+        "generation": 0,
+        "birth_time": 0
+      },
+      {
+        "agent_id": "agent_acd81e91c2",
+        "genome_id": "::3",
+        "generation": 0,
+        "birth_time": 0
+      },
+      {
+        "agent_id": "agent_2c1a886a54",
+        "genome_id": "::4",
+        "generation": 0,
+        "birth_time": 0
+      },
+      {
+        "agent_id": "agent_4cc764e688",
+        "genome_id": "::5",
+        "generation": 0,
+        "birth_time": 0
+      },
+      {
+        "agent_id": "agent_109165cc39",
+        "genome_id": "::6",
+        "generation": 0,
+        "birth_time": 0
+      },
+      {
+        "agent_id": "agent_6641f65ff5",
+        "genome_id": "::7",
+        "generation": 0,
+        "birth_time": 0
+      },
+      {
+        "agent_id": "agent_02b39b3308",
+        "genome_id": "::8",
+        "generation": 0,
+        "birth_time": 0
+      }
+    ]
+  },
+  "speed": {
+    "label": "speed",
+    "seed": 424243,
+    "steps": 200,
+    "commit": "b176317fbd56b9804e07056bc9dce2181bd576fe",
+    "start": "2027-01-01T04:51:54.951080+00:00",
+    "end": "2027-01-01T04:52:33.082884+00:00",
+    "wall_seconds": 38.07453384499999,
+    "digest": "530c331c9014b0351c2156adc66216508b401ca3670ab8942c35dacae8f9e59c",
+    "db_path": "/agent/repos/AgentFarm/experiments/_draft/raw/phase0/speed/simulation_sim_apZn6Fz72d.db",
+    "ms_per_agent_step": 4.523527841867648,
+    "pythonhashseed": "0",
+    "agents_that_changed_position": 51,
+    "action_counts": {
+      "attack": 335,
+      "communicate": 338,
+      "defend": 1161,
+      "gather": 3552,
+      "move": 2320,
+      "pass": 205,
+      "reproduce": 158,
+      "share": 308
+    },
+    "successful_gather_like_success_true": 0,
+    "gather_with_target": 520,
+    "births_after_step_0": 21,
+    "deaths": 16,
+    "n_agents_ever": 51,
+    "max_step": 200,
+    "agent_steps": 8417,
+    "census_at_last_logged_step": 35,
+    "sample_action_details": [
+      {
+        "action_type": "move",
+        "details": "{\"old_position\": [2, 1], \"new_position\": [10, 1], \"distance\": 8, \"direction\": [1, 0], \"movement_vector\": [8, 0], \"position_changed\": true, \"action_taken\": 1, \"action_taken_mapped\": \"move\"}"
+      },
+      {
+        "action_type": "gather",
+        "details": "{\"amount_gathered\": 3, \"resource_before\": 30, \"resource_after\": 27.0, \"agent_resources_before\": 4.85, \"agent_resources_after\": 7.85, \"distance\": 0.7795080857745943, \"gathering_range\": 6, \"resource_id\": \"resource_28b39581e1\", \"resource_depleted\": false, \"action_taken\": 2, \"action_taken_mapped\": \"gather\"}"
+      },
+      {
+        "action_type": "move",
+        "details": "{\"old_position\": [48, 32], \"new_position\": [48, 40], \"distance\": 8, \"direction\": [0, 1], \"movement_vector\": [0, 8], \"position_changed\": true, \"action_taken\": 1, \"action_taken_mapped\": \"move\"}"
+      },
+      {
+        "action_type": "share",
+        "details": "{\"agent_resources\": 4.85, \"required_total\": 7, \"share_amount\": 2, \"min_keep\": 5, \"action_taken\": 4, \"action_taken_mapped\": \"share\"}"
+      },
+      {
+        "action_type": "move",
+        "details": "{\"old_position\": [16, 17], \"new_position\": [24, 17], \"distance\": 8, \"direction\": [1, 0], \"movement_vector\": [8, 0], \"position_changed\": true, \"action_taken\": 1, \"action_taken_mapped\": \"move\"}"
+      },
+      {
+        "action_type": "gather",
+        "details": "{\"amount_gathered\": 3, \"resource_before\": 30, \"resource_after\": 27.0, \"agent_resources_before\": 4.85, \"agent_resources_after\": 7.85, \"distance\": 0.54293817040577, \"gathering_range\": 6, \"resource_id\": \"resource_bb82f3ea1d\", \"resource_depleted\": false, \"action_taken\": 2, \"action_taken_mapped\": \"gather\"}"
+      },
+      {
+        "action_type": "defend",
+        "details": "{\"duration\": 3, \"healing\": 0.1, \"healing_applied\": 0.0, \"cost\": 0, \"resources_before\": 4.85, \"resources_after\": 4.85, \"health_before\": 100.0, \"health_after\": 100.0, \"was_defending_before\": false, \"defense_timer_before\": 0, \"reward_earned\": 0.02, \"action_taken\": 5, \"action_taken_mapped\": \"defend\"}"
+      },
+      {
+        "action_type": "move",
+        "details": "{\"old_position\": [4, 44], \"new_position\": [12, 44], \"distance\": 8, \"direction\": [1, 0], \"movement_vector\": [8, 0], \"position_changed\": true, \"action_taken\": 1, \"action_taken_mapped\": \"move\"}"
+      }
+    ],
+    "genome_sample": [
+      {
+        "agent_id": "agent_ecd0a0b267",
+        "genome_id": "::1",
+        "generation": 0,
+        "birth_time": 0
+      },
+      {
+        "agent_id": "agent_2373960a82",
+        "genome_id": "::2",
+        "generation": 0,
+        "birth_time": 0
+      },
+      {
+        "agent_id": "agent_d41d55dbf7",
+        "genome_id": "::3",
+        "generation": 0,
+        "birth_time": 0
+      },
+      {
+        "agent_id": "agent_4430dd4c62",
+        "genome_id": "::4",
+        "generation": 0,
+        "birth_time": 0
+      },
+      {
+        "agent_id": "agent_7f59baf693",
+        "genome_id": "::5",
+        "generation": 0,
+        "birth_time": 0
+      },
+      {
+        "agent_id": "agent_92f7f7e273",
+        "genome_id": "::6",
+        "generation": 0,
+        "birth_time": 0
+      },
+      {
+        "agent_id": "agent_d0ed3499ef",
+        "genome_id": "::7",
+        "generation": 0,
+        "birth_time": 0
+      },
+      {
+        "agent_id": "agent_7abfd18916",
+        "genome_id": "::8",
+        "generation": 0,
+        "birth_time": 0
+      }
+    ]
+  },
+  "behaviors": {
+    "moved": true,
+    "ate": true,
+    "reproduced": true,
+    "died": false
+  }
+}

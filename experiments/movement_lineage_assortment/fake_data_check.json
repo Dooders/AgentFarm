@@ -1,0 +1,6 @@
+{
+  "n_sim": 400,
+  "n_pairs": 20,
+  "true_effect_supported_rate": 1.0,
+  "null_interval_excludes_zero_rate": 0.0575
+}
